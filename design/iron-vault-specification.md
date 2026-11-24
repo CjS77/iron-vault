@@ -274,8 +274,9 @@ restriction.
 
 `add` must reject an existing name. 
 
-`replace`, `rm`, and login over an existing record require owner presence through
-the [approval mechanism](config-approval.md). 
+`replace`, `rm`, and a `login` that moves a record to another account or client, or widens its scopes or origins,
+require owner presence through the [approval mechanism](config-approval.md). A login again to the same
+provider-verified account needs none, since it can hand the record to no one else ([oauth.md](oauth.md#login)). 
 Removal MUST NOT let a caller silently rebind the old name to an attacker's account. 
 The service records replacement as a new authorized record identity and checks affected grants. Only the service may
 plant or index encrypted record files: `age` encryption does not authenticate the sender of a newly created file.
@@ -945,7 +946,7 @@ release check in [implementation spec §3](implementation-specification.md#3-imp
 | `iron-vault export <bundle>` / `import <bundle>` | Authorize migration with an existing source factor before export; require the bundle passphrase on import           | v0                                        |
 | `iron-vault forget-machine`                      | Check recipient removal and guide administrator-led TPM clearing and decommissioning                                 | v0                                        |
 | `iron-vault reset`                               | Require explicit owner or administrator action; discard the vault and rebuild from reissued credentials              | v0                                        |
-| `iron-vault login <name>`                        | Run service-owned OAuth consent; require presence before replacing an existing account                               | v1                                        |
+| `iron-vault login <name>`                        | Run paste-back OAuth consent; require presence to change the account or client, or widen scopes or origins           | v1                                        |
 | `iron-vault sync`                                | Import approved records from a supported password manager without returning secrets to the CLI                       | Later                                     |
 
 The service must never place secret input in process arguments. 

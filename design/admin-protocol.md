@@ -855,7 +855,8 @@ The credential list is one entry per credential in the vault manifest, in creden
 | 2 | `u16` count `r` of routes this credential makes unavailable |
 | `r` times | route name length (1 byte) then the route name, in route-name order |
 
-A healthy credential makes no route unavailable. A needs-login standing joins this table with OAuth (v1).
+A healthy credential makes no route unavailable. A [needs login](oauth.md#needs-login) standing joins this table
+with OAuth (v1), with its cause.
 
 The credential list shares the [64 KiB frame bound](#frame) with the rest of the report. A report that would not fit
 is never truncated; `status` has no error to give for it yet, so the service closes the connection, which the CLI

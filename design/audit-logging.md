@@ -600,7 +600,8 @@ version from its own step, before it signs, rather than only in the result of th
 
 Fields named in [Shared field names](#shared-field-names) have the types given there, and the others are typed in
 [Event fields](#event-fields). "Not yet emitted" marks an event whose operation does not exist yet; its ticket emits it
-with these fields.
+with these fields. OAuth's events and its two request reason codes, `credential_needs_login` and `token_unavailable`,
+are listed in [oauth.md](oauth.md#audit-events) and join this catalogue with the tickets that emit them.
 
 **Service and lock state:**
 

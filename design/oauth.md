@@ -1,0 +1,409 @@
+# OAuth login and refresh
+
+This document decides how Iron Vault signs a provider account in and keeps a fresh access token for it, so that a
+caller reaches an OAuth-protected API at a base URL with a placeholder, as it does with a static key
+([future spec §1](future-specifications.md#1-v1-oauth-login-and-refresh)). It covers who does what, the four
+processes (client enrollment, login, refresh, removal), the two built-in provider profiles, what the records hold, how
+the request path gets a token without blocking on a passphrase, how rotation survives a crash, the failures and their
+answers, the audit events, the threats and the release checks.
+
+The first user is Naomi's back office, which calls Gmail and Google Calendar as Naomi's own Workspace user (Naomi's
+EP-MVP1-6). The second profile, GitHub App, exists because its refresh tokens rotate, which exercises the rotation
+transaction against a real provider.
+
+This document introduces nine terms, defined in the [glossary](glossary.md): *Provider profile*, *OAuth client
+record*, *OAuth account record*, *Verified account*, *Paste-back login*, *Refresh marker*, *Token slot*, *Provider
+request* and *Needs login*.
+
+## Owner decisions (2026-11-24)
+
+1. **Paste-back login.** Google's device authorization flow allows only `openid`, `email`, `profile`, `drive.file`,
+   `drive.appdata` and two YouTube scopes, so it can't carry Gmail or Calendar
+   ([Google: allowed scopes](https://developers.google.com/identity/protocols/oauth2/limited-input-device#allowedscopes)).
+   The Compose profile publishes no ports ([docker-compose.md](docker-compose.md)), so no browser can reach a redirect
+   listener inside the service. The owner instead pastes back the loopback address the browser was sent to; the
+   service checks it and redeems the code with its own PKCE verifier. This amends future spec §1.1, which had the
+   service own a redirect listener.
+2. **No passphrase for refresh, ever, and none for signing the same account in again.** A refresh, rotated or not,
+   asks for nothing: the service seals records to the vault public key and MACs the manifest with a key from the
+   in-memory vault identity ([storage-formats.md](storage-formats.md#macd-file-frame)), so it writes while Ready. A
+   first login, and a login again to the same verified account, need no owner presence. Moving a record to another
+   account, or widening its scopes or origins, needs owner presence. The route that names the record is approved with
+   `config approve` as any route is. This amends spec §6 and §16, which asked for owner presence before any login over
+   an existing record.
+3. **The rotation transaction is built now** ([future spec §1.3](future-specifications.md#13-refresh-token-rotation-and-crash-recovery)),
+   and the GitHub App profile exercises it.
+4. **Revocation is in v1**, best effort: `rm`, and a login that abandons a grant, revoke the old refresh token at the
+   provider. A failed revocation is reported and audited and never fails the command.
+5. **Provider endpoints are compiled in.** The owner picks a provider profile by name; no command or config takes an
+   endpoint URL. A record can't be pointed at another token endpoint because there is nothing to point.
+
+## Who does what
+
+| Party | Does | Never |
+|---|---|---|
+| **Owner** (or the support person installing Naomi) | Creates the provider app: for Google, an Internal consent screen and a Desktop client in the business's own Cloud project; for GitHub, a GitHub App with expiring user tokens. Enrolls the client (`add --kind oauth-client`). Runs `login` and consents in a browser. Writes the route and approves the config. Signs in again when a credential needs login. | Holds an access or refresh token |
+| **CLI** | Sends the `login` request, shows the consent URL, reads the pasted address, shows the verified account and the outcome | Receives a verifier, refresh token, access token or client secret in any admin response |
+| **Service** | Makes the PKCE verifier and state; redeems the code; verifies the account; writes the records; caches access tokens; refreshes, with the rotation transaction where the provider rotates; marks a credential needs-login; revokes; injects the token into the route's slot; scrubs responses; writes audit events; reports standings | Sends a provider request to a URL its profile doesn't name; replays a caller's request |
+| **Caller** (Naomi) | Calls the base URL with a placeholder. On `503` with reason `credential_needs_login`, tells support. On `401`, may send its own request again, since the service has dropped the token it used; whether a send is safe to repeat is the caller's call. Keeps its own content rules, such as mail only to owners. | Holds OAuth code, a client secret or a token |
+| **Provider** | Shows consent, issues, refreshes and revokes tokens | |
+
+## Provider profiles
+
+A **provider profile** is a compiled-in description of one OAuth provider: its endpoints, what it adds to the consent
+URL, how it proves the account, whether it rotates refresh tokens, its timing constants and the hosts its resource
+origins may name. Rust: `ProviderProfile` in `iron-vault-policy`.
+
+| | `google` | `github-app` |
+|---|---|---|
+| Authorization | `https://accounts.google.com/o/oauth2/v2/auth` | `https://github.com/login/oauth/authorize` |
+| Token | `https://oauth2.googleapis.com/token` | `https://github.com/login/oauth/access_token` |
+| Revocation | `POST https://oauth2.googleapis.com/revoke`, form `token` | `DELETE https://api.github.com/applications/{client_id}/grant`, Basic client credentials, JSON `access_token` (*to verify*) |
+| Account | `id_token` in the token response (`openid email` added to the scopes) | `GET https://api.github.com/user`: numeric `id`, `login` |
+| Consent URL extras | `access_type=offline`, `prompt=consent` | none |
+| Scopes | full scope URLs, from `--scope` | none: a GitHub App's permissions are set on the app, so `--scope` is refused |
+| Rotates refresh tokens | no | yes, every refresh; the old one stops working at once |
+| Access token lifetime | `expires_in` (3600 s today) | `expires_in` (28 800 s today) |
+| Refresh starts | 5 min before expiry | at half the lifetime, so a long admin prompt can't starve it ([Rotating refresh](#rotating-refresh)) |
+| Minimum retry interval | 60 s | 300 s |
+| Resource hosts allowed | `*.googleapis.com` | `api.github.com` |
+| Errors | HTTP 400 with `error` | may be HTTP 200 with `error`; any `error` field is an error |
+| Extra request headers | none | `Accept: application/json`; `User-Agent: iron-vault` on `api.github.com` |
+
+Both use the authorization-code flow with PKCE (`S256`) and send the client secret in the form body. Lifetimes come
+from each response's `expires_in`; the table's numbers are only what the providers send today.
+
+**Redirect.** Both use `http://127.0.0.1:42213/`. Nothing listens there: the browser shows a connection error, and its
+address bar holds the code and state the owner pastes back. Google accepts any loopback port for a Desktop client.
+GitHub's flexible loopback port is documented for OAuth Apps but not for GitHub Apps, so the GitHub App's callback URL
+is registered as exactly this address. If some program on the owner's machine does listen on that port, it sees a
+code it can't redeem ([Threats](#threats)).
+
+**Google setup.** In a Workspace, use the **Internal** user type: Google gives a refresh token that expires after seven
+days only to an External app in Testing
+([Google: refresh token expiration](https://developers.google.com/identity/protocols/oauth2#expiration)). Gmail
+scopes are revoked when the user changes their password. A token unused for six months expires, which a working route
+never reaches. There are at most 100 live refresh tokens per account per client; a new login past that silently
+retires the oldest, which is one more reason to refuse two records for one client and account.
+
+## Records
+
+Two new kinds of credential record, both in the vault like any other record.
+
+**OAuth client record** (kind `oauth_client`): one provider app's client ID and client secret, and its provider
+profile. Its permitted origins are the profile's provider endpoints, set by the service, never typed. No route may
+name it: `CredentialKind::OAuthClient` fills no slot, so activation refuses such a route. It is the
+"client-credential reference" of spec §6, kept in its own record so the secret is never in config and several
+accounts can share one app.
+
+**OAuth account record** (kind `oauth_refresh`): one signed-in account. It holds:
+
+- the refresh token;
+- the client record's record ID (never its name, so a name can't be rebound to another app);
+- the provider profile (must equal the client record's);
+- the granted scopes, as the provider reported them;
+- the permitted origins: the resource hosts the access token may be sent to, given at login and within the profile's
+  resource hosts;
+- the **verified account**: the provider's issuer, the account's subject identifier (Google `sub`, GitHub numeric
+  `id`), and a display name (Google `email`, GitHub `login`), plus Google's `hd` when present;
+- the **refresh marker**, set only while a rotating refresh is in flight ([Rotating refresh](#rotating-refresh)).
+
+The access token is never in a record.
+
+**Payload version 2.** Both kinds need fields version 1 doesn't have, so the record payload moves to version 2 for
+every kind, and the version 1 reader goes: nothing is in production, so there is no vault to carry forward. The
+byte layout is settled in [storage-formats.md](storage-formats.md) by the ticket that implements it, under the same
+rules as version 1: one encoding per record, decoding refuses anything that isn't that encoding, and errors never
+name a secret byte.
+
+**Record file names carry the digest.** Today a record file is `record-<record id>.age`. A rotation must replace an
+account record's refresh token and keep its record ID, so that its routes and token slot stay with it. Rewriting
+`record-<id>.age` in place would overwrite the live file before the manifest commit, and a crash between the two
+would leave a digest mismatch, read as a substituted record. Record files are therefore named
+`record-<record id>-<first 8 bytes of the manifest digest, hex>.age`. A write makes the new file under its new name,
+commits the manifest, then removes the old file, as `replace` does now. The manifest format doesn't change, since
+each entry already holds the ID and the digest. Migration bundles carry the same names.
+
+## Client enrollment
+
+```sh
+sudo iron-vault add google_client --kind oauth-client --provider google
+```
+
+The service prompts for the client ID and then the client secret, with echo off for the secret. Like `add`, it needs
+no owner presence: a client record on its own reaches nothing. `rm` and `replace` of a client record that an account
+record still references are refused; to change a client secret, enroll a new client record and sign each account in
+again with it.
+
+## Login
+
+```sh
+sudo iron-vault login google_naomi --client google_client \
+    --scope https://www.googleapis.com/auth/gmail.send \
+    --scope https://www.googleapis.com/auth/calendar.events \
+    --scope https://www.googleapis.com/auth/calendar.freebusy \
+    --origin gmail.googleapis.com --origin www.googleapis.com \
+    --account naomi@example.com
+```
+
+`--account` is the account the owner means to sign in: Google's email, or GitHub's login. Login is one admin exchange.
+
+```mermaid
+sequenceDiagram
+    participant O as Owner and browser
+    participant C as CLI
+    participant S as Service
+    participant P as Provider
+    C ->> S: login request (name, client, scopes, origins, account)
+    S ->> S: check state, records, profile, scopes, origins; make verifier, challenge, state
+    S -->> C: notice: consent URL
+    C -->> O: shows the URL
+    O ->> P: consents
+    P -->> O: redirect to http://127.0.0.1:42213/?code=..&state=.. (nothing listens)
+    S -->> C: prompt: paste the address
+    O ->> C: pastes the address
+    C ->> S: owner input
+    S ->> S: state must match; no error parameter
+    S -->> C: notice: exchanging the code
+    S ->> P: token request (code, verifier, client secret)
+    P -->> S: refresh token, access token, id_token or none
+    S ->> P: GitHub only: GET /user
+    S ->> S: verify the account; check granted scopes; presence if needed
+    S ->> S: write the record; config check
+    S -->> C: success: verified account, granted scopes
+```
+
+1. **Checks before any prompt.** The vault is Ready. The client record exists, is healthy and is a client record. Each
+   scope is allowed for the profile. Each origin is HTTPS on port 443 and inside the profile's resource hosts. If the
+   name is taken, it must be an account record for the same client.
+2. **Consent URL.** The service makes a 32-byte verifier and a 32-byte state from the OS random source, and keeps both
+   in the exchange only. A notice carries the URL: client ID, redirect, scopes (plus the profile's), challenge,
+   state and the profile's extras.
+3. **Paste.** The prompt waits for the address under the [prompt deadline](admin-protocol.md#prompt-kind-2). The
+   service parses it as a URL, requires the redirect's scheme, host, port and path, and exactly one `state` and one
+   `code`, or an `error`. A state that doesn't match ends the exchange; there is no second try.
+4. **Redemption.** A notice ("exchanging the code") goes out first, so the CLI's read timeout starts again. The
+   service sends one [provider request](#provider-requests) to the token endpoint.
+5. **Verifying the account.**
+   - Google: the response must carry an `id_token`. The service decodes its claims and checks `iss` is
+     `https://accounts.google.com` or `accounts.google.com`, `aud` is the client ID, `exp` is in the future by the
+     wall clock, and `email_verified` is true. It doesn't check the token's signature: the token came straight from
+     the token endpoint over verified TLS, which OpenID Connect accepts in place of the signature
+     ([OIDC Core §3.1.3.7](https://openid.net/specs/openid-connect-core-1_0.html#IDTokenValidation), item 6).
+     The claims are never taken from anywhere else.
+   - GitHub: one provider request to `GET /user` with the new access token; its numeric `id` and `login`.
+   - The display name must equal `--account`, ignoring ASCII case. A mismatch ends the exchange and revokes the new
+     grant.
+   - The granted scopes (Google's `scope` field) must include every requested scope; Google lets the user untick
+     some. Missing scopes end the exchange and revoke the new grant.
+6. **Writing.**
+   - A new name: a new account record, as `add` writes one.
+   - An existing record, same verified account (issuer and subject), same client, no new scopes or origins: the
+     record is replaced with no owner presence. Signing the same account in again can't hand anything to anyone else.
+   - An existing record and a different account, a different client, an added scope or an added origin: the service
+     shows a summary of the change (old and new account, added scopes, added origins) and asks for
+     [owner presence](credential-commands.md#owner-presence). Presence comes after verification because the account
+     isn't known before. If presence fails, the new grant is revoked and the record is left as it was.
+   - Either way, a login whose verified account and client already belong to another account record is refused.
+7. **Revocation.** The old grant is revoked when the login abandons it: a different account or a different client.
+   A login again to the same account and client doesn't revoke, because a provider may revoke the whole grant,
+   new token included. Google documents revocation per token; whether it ends the grant is *to verify*
+   ([Release checks](#release-checks)).
+8. **Settling.** A config check runs, as after `replace`, so routes naming the record serve with it, and the old
+   record's token slot goes.
+
+The success response carries the verified display name, the issuer and the granted scopes; never a token.
+
+## Refresh
+
+A refresh happens on the request path, unattended, when a request on a route that names an account record finds no
+usable access token. It asks for nothing.
+
+### Where the token lives
+
+A **token slot** holds one account record's working state in service memory: the access token and the `Instant` it
+expires, a generation number, a rotated refresh token newer than the one in the serving snapshot's copy of the record,
+the needs-login cause if any, and when the last refresh attempt started. Token slots are owned by the service context,
+keyed by record ID, and handed to each serving snapshot behind an `Arc`, so a reload doesn't lose them. Each slot sits
+behind a `tokio::sync::Mutex`, which makes refresh single-flight: requests that find a refresh running wait for its
+result in order. A new snapshot keeps only the slots of its own healthy account records. `lock`, a failed config check
+and Unavailable clear all slots; the snapshot dropping is not enough, since the slots outlive it.
+
+### Request path
+
+The request pipeline splits around the one step that may wait:
+
+1. **Admit** (synchronous, as today): identify the caller, authorize the route, sanitize headers, charge the rate
+   limit and look the record up. A request refused here never causes a refresh.
+2. **Acquire** (asynchronous, only for an account record): take the slot. A token with more than the profile's margin
+   left is used. Otherwise one refresh runs, unless the last attempt started within the minimum retry interval, in
+   which case a still-valid token is used and an expired one gets `503`.
+3. **Build** (synchronous, as today): resolve the access token into the slot, assemble, run the final check. The
+   account record resolves only a token from its own slot.
+
+An account record fills a header slot only; `slot = { header = "Authorization", format = "Bearer {}" }` is the usual
+one.
+
+### Non-rotating refresh
+
+For `google`: one provider request, `grant_type=refresh_token` with the client ID and secret. The access token and its
+expiry go into the slot. Nothing is written to disk and no lock is taken. If a response does carry a refresh token,
+the service stores it with the rotating write below, without the marker: the provider hasn't retired the old one, so
+there is nothing to lose before it's stored.
+
+### Rotating refresh
+
+For `github-app`, the transaction of [future spec §1.3](future-specifications.md#13-refresh-token-rotation-and-crash-recovery):
+
+```mermaid
+sequenceDiagram
+    participant R as Waiting requests
+    participant S as Token slot
+    participant V as Vault
+    participant P as Token endpoint
+    R ->> S: need a token
+    S ->> S: try the service-wide lock
+    S ->> V: write the record with the refresh marker set
+    S ->> P: one refresh request
+    P -->> S: access token, new refresh token
+    S ->> V: write the record with the new refresh token, marker cleared
+    S -->> R: publish the access token
+```
+
+1. Try the service-wide lock without waiting. If an admin command holds it (`config approve` and `export` can hold it
+   for minutes), use the current token if it is still valid, else answer `503` with `token_unavailable`. Starting at
+   half the token's lifetime leaves hours for the lock to come free.
+2. Write the record with the refresh marker set, keeping its record ID, through the digest-named write.
+3. Send one refresh request. Never send it twice.
+4. On success, write the record with the new refresh token and the marker cleared, then put the access token and the
+   new refresh token in the slot. Only then do waiting requests get the token.
+5. On failure, see [Failures](#failures).
+
+A record loaded with its marker set is needs-login: the service can't know whether the provider retired the token it
+holds, and trying it to find out could make a provider treat it as stolen. `rm` and `replace` can't interleave with
+the transaction, since both take the same lock.
+
+### Needs login
+
+**Needs login** is a credential standing: the account record holds no refresh token the service may use, and only a
+new login clears it. Routes naming it answer `503` with reason `credential_needs_login`, other routes keep serving,
+and `status` and `list` show it with its cause.
+
+- Durable when the record's marker is set: found again at every start until a login.
+- Otherwise held in the token slot only. After a restart the service tries the refresh token again and, if the
+  provider still refuses it, finds needs-login again at the cost of one provider request.
+
+### Upstream 401
+
+A `401` from the upstream on a route that names an account record drops the slot's access token if, and only if, the
+slot still holds the generation the request used, so a late `401` can't discard a token refreshed since. The `401` goes
+to the caller; the request is never sent again, because request bodies stream and a send may already have had its
+effect. This takes up future spec §1.2's "may refresh once and retry once" as "doesn't retry in v1". The minimum retry
+interval stops a caller that keeps getting `401` from causing a refresh per request.
+
+## Failures
+
+| What happens | Answer |
+|---|---|
+| Provider refuses the refresh token (`invalid_grant`, GitHub `bad_refresh_token`) | Needs login, cause *refused*. Rotating: the marker stays set, so it is durable |
+| Refresh request timed out or failed after it may have been delivered | Rotating: needs login, cause *uncertain*. Non-rotating: `503` for this request, retry after the minimum interval |
+| Refresh request certainly not delivered (connect or TLS failure) | Rotating: clear the marker (one more write). Both: `503` for this request, retry after the minimum interval |
+| Provider answers 5xx, or a response that doesn't parse | As *certainly not delivered* for a non-rotating profile; as *uncertain* for a rotating one |
+| Record loaded with the marker set | Needs login, cause *uncertain* |
+| Client record damaged or missing | The account record is unusable; its routes are unavailable, as for a damaged record |
+| Service-wide lock busy and the token expired (rotating) | `503`, `token_unavailable` |
+| Login: state mismatch, `error` in the pasted address, account mismatch, scopes missing, presence refused | The exchange fails with its own error; no record changes; a newly issued grant is revoked |
+| Revocation fails | A notice to the CLI and an audit event; the command still succeeds |
+
+## Provider requests
+
+A **provider request** is a request the service itself sends to a provider endpoint: a token request, an account
+request (GitHub `/user`) or a revocation. Caller requests never become provider requests, and the reverse.
+
+- `iron-vault-policy` builds and checks it, purely: the URL must equal one of the profile's endpoints (GitHub's
+  revocation URL takes the client ID as its one, percent-encoded, path parameter); HTTPS on port 443, no user info,
+  query or fragment; the endpoint's one method; headers from a fixed set; a form body built from a closed set of
+  fields; and the URL's origin must be among the client record's permitted origins. The result is a
+  `CheckedProviderRequest`, which only that check makes.
+- The upstream client sends it with a sibling of `send`, built-in roots only (never a route's pinned CA), no
+  redirects, and reads at most 16 KiB of response into zeroizing memory. A provider response is never relayed to a
+  caller or the CLI.
+- This is the one place a secret may go into a body (spec [§9](iron-vault-specification.md#9-url-header-and-slot-rules)).
+
+## Scrubbing
+
+A response on a route that names an account record is scrubbed of the access token it carried, in every encoding the
+static kind uses, and also of the refresh token and the client secret, which should never appear there.
+
+## Removal
+
+`rm` of an account record needs owner presence, as now. The service removes the record durably first, then revokes
+with the material it still holds in memory. GitHub's revocation needs an access token: the slot's if it has one, else
+one refresh first, which is harmless since the record is already gone.
+
+## Migration
+
+Record files go into a bundle byte for byte, so account records travel with their refresh tokens. A Google token then
+works on both machines. A GitHub token rotates on its first refresh, so if both machines run, the slower one finds its
+token refused and its record needs login. That fails closed; the migration recipe says to stop the source first.
+
+## Audit events
+
+New events, in the `credential` subject, named in [audit-logging.md](audit-logging.md#catalogue) by the tickets that
+emit them:
+
+| Event | When | Fields beyond the usual |
+|---|---|---|
+| `credential.oauth-client-added` | A client record is enrolled | name, profile |
+| `credential.login` | A login wrote a record | name, profile, verified display name, outcome: `added`, `same-account`, `account-changed`, `widened` |
+| `credential.login-refused` | A login ended without writing | name, profile, reason |
+| `credential.refreshed` | A refresh succeeded | name, profile, rotated |
+| `credential.refresh-failed` | A refresh failed without needs-login | name, profile, failure category, provider HTTP status |
+| `credential.needs-login` | A credential became needs-login | name, profile, cause |
+| `credential.revoked`, `credential.revoke-failed` | A revocation was sent | name, profile, failure category |
+
+New request reason codes: `credential_needs_login` and `token_unavailable`, both `503`. No event carries a token, code,
+state, verifier, client secret or provider response body.
+
+## Threats
+
+- **A compromised CLI sees the pasted address.** It holds a code and the state, but redeeming the code needs the
+  verifier, which never leaves the service, and the client secret. The same holds for a program listening on the
+  redirect port.
+- **Account substitution.** A compromised CLI can see the PKCE challenge in the consent URL, start its own consent with
+  that challenge for an account it controls, and paste that code back, which the service's verifier would redeem.
+  Defences: the verified account must equal `--account`; a login that changes the account of an existing record
+  needs owner presence; and the [approval summary](config-approval.md) of a route that names an account record shows
+  its verified account, so the owner sees whose mailbox a route reaches before approving it.
+- **Token endpoint substitution.** No input names an endpoint; a provider request's URL must equal a compiled-in one
+  and be in the client record's origins.
+- **Sending the token elsewhere.** An access token goes only into a caller request that passed the final check against
+  the account record's origins, which are inside the profile's resource hosts.
+- **Refresh storms.** The rate limit is charged before acquiring; refresh is single-flight; the minimum retry interval
+  bounds retries; a `401` drops only the generation it was answered with.
+- **Old backups and bundles.** A Google refresh token in an old bundle works until revoked. `rm` revokes; the owner can
+  also remove the app's access in the Google account.
+- **Crash during rotation.** The marker makes the outcome needs-login, never a retry of a token the provider may have
+  retired.
+
+## Release checks
+
+From [future spec §1.5](future-specifications.md#15-v1-release-checks), as this design meets them:
+
+- A Google login and a GitHub App login, by paste-back, through a Compose deployment and through a remote one.
+- No admin response carries a verifier, code, refresh token, access token or client secret.
+- Login again to the same account (no presence), to another account (presence), with an added scope (presence); a
+  state that doesn't match; an `error` in the address; an account that doesn't match `--account`; scopes unticked.
+- A provider request to any URL not in the profile is refused before it is sent.
+- Concurrent requests during a refresh make one provider request; the minimum retry interval holds under a stream of
+  `401`s.
+- Crashes before the refresh request, after the provider's response, during the record write and after the directory
+  fsync, by the fault filesystem, each ending with a usable token or needs-login, never a retry of the old token.
+- A live run: the refresh token survives a week of unattended running with the Internal user type; revoking one Google
+  refresh token, does it revoke the grant (decides [Login](#login) step 7); GitHub's revocation endpoint and its
+  loopback callback rule.
+
+## Open questions
+
+None open. Request-content restrictions ([future spec §1.4](future-specifications.md#14-request-content-restrictions))
+are their own epic.

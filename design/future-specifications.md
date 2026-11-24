@@ -8,26 +8,32 @@ restrict request content ([§1.4](#14-request-content-restrictions)), for every 
 
 ### 1.1 Service-owned consent
 
-`iron-vault login <name>` asks the service to start an authorization-code flow with PKCE and a loopback redirect,
-or a device-code flow on a headless machine. The service generates and retains the verifier, authorization state,
-and pending login identity. It owns the redirect listener, validates the returned state and transaction, and redeems
-the code at the credential record's authorized token endpoint. The browser performs consent; the CLI only displays
-the service-provided authorization URL or device instructions and login status.
+`iron-vault login <name>` asks the service to start an authorization-code flow with PKCE (`S256`) by
+[paste-back login](oauth.md#login): the service generates and retains the verifier, the authorization state and the
+pending login identity, and shows a consent URL whose redirect is a loopback address that nothing listens on. The
+owner consents in a browser and pastes back the address the browser was sent to. The service validates its state and
+redeems the code at the provider profile's token endpoint. The browser performs consent; the CLI only displays the
+service-provided authorization URL, relays the pasted address, and shows login status.
 
-For a remote service, prefer device-code login or explicitly forward the service's loopback callback through SSH.
-Do not move the verifier or code redemption into the remote CLI. Use a short-lived, transaction-specific callback
-listener and reject callbacks for completed, expired, or unrelated login transactions. A redirect listener does
-not become a general request proxy or admin listener.
+Paste-back works the same for a local, Compose or remote service, so the service runs no redirect listener. The
+verifier and code redemption never move into the CLI; a pasted address without the verifier is useless. A paste
+whose state does not match the pending exchange ends it. There is no device-code login: Google's device flow does not
+allow Gmail or Calendar scopes ([Google: allowed scopes](https://developers.google.com/identity/protocols/oauth2/limited-input-device#allowedscopes)).
 
-The owner supplies or approves the token endpoint, scopes, permitted resource origins, and OAuth-client reference
-when enrolling the record. Store a confidential client's ID and secret in their own credential record; never place
-the client secret in ordinary config. An OAuth record may reference that record but cannot redirect its secret to
-another token endpoint. All token requests use the same controlled HTTPS client and final destination check.
+The owner picks a compiled-in [provider profile](oauth.md#provider-profiles), which fixes the authorization, token,
+revocation and account endpoints; no command or config names an endpoint. The owner supplies scopes, permitted
+resource origins inside the profile's resource hosts, and the OAuth client record at login. Store a confidential
+client's ID and secret in their own [OAuth client record](oauth.md#records); never place the client secret in ordinary
+config. An OAuth account record references that record by record ID and cannot send its secret to another endpoint.
+All provider requests use the same controlled HTTPS client and a destination check against the profile.
 
-`login` over an existing credential requires owner presence before replacement. Store a provider-verified account
-identifier, such as issuer and `sub`, and a display email when the provider supplies them. Show the account in
-`list` and in the service-generated replacement summary. Do not infer verified identity from an unvalidated JWT
-payload or a caller-supplied email. Narrowed or changed scopes require explicit re-consent where the provider needs it.
+A first login, and a login again to the same verified account (issuer and subject) with the same client and no added
+scopes or origins, need no owner presence. A login that moves a record to another account or client, or widens its
+scopes or origins, requires owner presence after the account is verified and before replacement. Store a
+provider-verified account identifier, such as issuer and `sub`, and a display email when the provider supplies them.
+Show the account in `list` and in the service-generated replacement summary. Do not infer verified identity from a
+JWT that did not come straight from the token endpoint over verified TLS, or from a caller-supplied email. Narrowed
+or changed scopes require explicit re-consent where the provider needs it.
 
 ### 1.2 Token cache and request retry
 
@@ -35,17 +41,24 @@ The service caches access tokens only inside protected service memory and renews
 It serializes refresh per credential; concurrent requests wait for one result instead of rotating the same refresh
 token multiple times. A configurable expiry margin must account for clock and network uncertainty.
 
-On an upstream `401`, the service may invalidate the cached access token, refresh once, and retry once only if it
-can replay the original body and the operation's retry policy permits another attempt. It must not buffer arbitrary
-streaming uploads solely to make them replayable without an explicit size limit. If it cannot replay safely, it
-returns a clear error rather than sending a partial or changed body. It must not create an automatic retry loop
-for an API operation that may already have caused a side effect.
+On an upstream `401`, v1 invalidates the cached access token only if it is still the one the request used, and
+returns the `401` to the caller without sending the request again ([oauth.md](oauth.md#upstream-401)). The caller
+decides whether its own request is safe to repeat; the next request gets a fresh token. A later version may refresh
+once and retry once, but only if it can replay the original body and the operation's retry policy permits another
+attempt. It must not buffer arbitrary streaming uploads solely to make them replayable without an explicit size
+limit, and must not create an automatic retry loop for an API operation that may already have caused a side effect.
 
 ### 1.3 Refresh-token rotation and crash recovery
 
 The provider may invalidate the previous refresh token as soon as it issues a new one. No local transaction can
 make that remote update atomic with a filesystem write. The service must narrow the failure window and treat an
 uncertain outcome as a new-login requirement.
+
+The transaction applies to a provider profile that rotates refresh tokens (`github-app` in v1). A non-rotating profile
+(`google`) writes nothing on refresh and sets no marker; if its response carries a refresh token anyway, the service
+stores it with the completion write alone. The per-credential refresh lock is the [token slot](oauth.md#where-the-token-lives)'s
+mutex; the record writes also need the service-wide lock, which a refresh only tries and never waits on
+([oauth.md](oauth.md#rotating-refresh)).
 
 ```mermaid
 sequenceDiagram
@@ -114,11 +127,11 @@ make every allowed call safe.
 
 ### 1.5 v1 release checks
 
-- Run authorization-code/PKCE and headless device-code login through the service, including a remote deployment.
+- Run paste-back authorization-code/PKCE login through the service for a local, a Compose and a remote deployment.
 - Prove that the CLI and callers never receive verifier, authorization code, refresh token, or minted access token through an admin
   response.
-- Exercise account replacement, changed scopes, wrong-state callbacks, expired transactions, and token-endpoint substitution attempts.
-- Exercise concurrent refresh, expiry-margin behavior, one permitted `401` retry, and a body that cannot be replayed.
+- Exercise account replacement, changed scopes, wrong-state pastes, expired transactions, and token-endpoint substitution attempts.
+- Exercise concurrent refresh, expiry-margin behavior, and a `401` that drops only the token the request used and is never retried.
 - Cut power or inject failures before the refresh request, after the provider response, during record replacement, and after directory
   fsync. Recover to either a valid durable token or `needs login`, never an uncertain old-token retry.
 - Refuse a disallowed query value or body field, a repeated parameter, a duplicated JSON key, a missing restricted
@@ -205,7 +218,8 @@ caller marker works regardless of whether the service uses a stored key, a minte
 |----------------------------|-------------------------------------------------------------------------------------------------------|-------------------------------------------------------------------------------------------------|-------|
 | `static`                   | Provider key                                                                                          | Fill the selected header or query slot; apply an optional fixed format such as `Bearer {}`      | v0    |
 | `basic`                    | Username and password                                                                                 | Write `Authorization: Basic base64(user:pass)`                                                  | v0    |
-| `oauth_refresh`            | Refresh token, token endpoint, scopes, resource origins, account identity, and OAuth-client reference | Cache an access token and refresh through the service-owned transaction                         | v1    |
+| `oauth_client`             | Client ID, client secret, and provider profile                                                        | None: no route may name it; `oauth_refresh` records reference it                                | v1    |
+| `oauth_refresh`            | Refresh token, provider profile, scopes, resource origins, verified account, OAuth-client reference   | Cache an access token and refresh through the service-owned transaction; header slots only      | v1    |
 | `oauth_client_credentials` | Client ID, client secret, token endpoint, resource origins, and scopes                                | Obtain and cache an access token                                                                | Later |
 | `jwt_bearer`               | Signing key, issuer/audience/claims policy, and permitted exchange endpoint                           | Sign an assertion and exchange it for an access token, for example for a Google service account | Later |
 | `jwt_self_signed`          | Signing key and bounded claim policy                                                                  | Mint a short-lived JWT for direct upstream use, such as an Apple APNs token                     | Later |

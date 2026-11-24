@@ -121,8 +121,9 @@ A longer file is a damaged record and is never read in full.
 ### Versions
 
 Payload version 1 holds no provider settings or operational state. Specification [§6](iron-vault-specification.md#6-credential-records-and-configuration) lists both, and both arrive
-with OAuth in product phase v1 ([future spec §1](future-specifications.md#1-v1-oauth-login-and-refresh)). Adding them means a new version byte with its own layout, and a reader for every
-version still on disk. A reader never guesses at a version it does not know.
+with OAuth in product phase v1 ([future spec §1](future-specifications.md#1-v1-oauth-login-and-refresh)). Adding them means a new version byte with its own layout. A reader never guesses at a version it does not know.
+[oauth.md](oauth.md#records) settles that OAuth moves every kind to payload version 2 and drops the version 1
+reader, since no vault is in production.
 
 ## MAC'd file frame
 
@@ -303,7 +304,8 @@ Each entry:
 | 32   | File digest: BLAKE2b-256 (unkeyed, 32-byte output) of the record file's ciphertext bytes |
 
 The digest covers the record file exactly as it sits on disk, so a record file replaced by a different ciphertext,
-even one that decrypts to the same record, no longer matches its entry. Record files are named `record-<record id>.age`.
+even one that decrypts to the same record, no longer matches its entry. Record files are named `record-<record id>.age`; OAuth renames them
+`record-<record id>-<digest prefix>.age`, so a record can be rewritten under its own ID ([oauth.md](oauth.md#records)).
 
 A new vault's first manifest is at state generation 1 with peer generation 0 and no entries, written before any record
 file and before the approval state. Every later manifest takes its state generation from the
