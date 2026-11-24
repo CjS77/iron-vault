@@ -82,8 +82,10 @@ pub(crate) fn resolve(
 }
 
 /// Builds the patterns scrubbed from a response on an account record's route: the access token in every encoding the
-/// `static` kind uses, since it was sent verbatim, and the refresh token and client secret as sent and URL-encoded,
-/// the forms a token request carries them in. Neither belongs in a resource response, so an echo of either is a leak.
+/// `static` kind uses, since it was sent verbatim, and the refresh token and client secret as sent and URL-encoded.
+/// Neither of those two is ever sent on a caller's route: they go only to the provider's token endpoint, in a form
+/// body or, for `client_secret_basic`, base64-encoded with the client ID in `Authorization: Basic`, and provider
+/// responses are never relayed, so the raw and URL-encoded forms cover an accidental echo.
 fn scrub_set(account: &OAuthAccount, client: &OAuthClient, token: &AccessToken) -> ScrubPatterns {
     let mut patterns = ScrubPatterns::default();
     patterns.insert_encodings(token.expose_secret());

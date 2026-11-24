@@ -34,6 +34,9 @@ the `Debug` rule with a marker secret. Adding a type to this table means adding 
 | `ProviderRequestPlan` | policy | borrows of the secrets one provider request needs: the client secret, an authorization code and PKCE verifier, a refresh token, or an access token | not an owner: the `SecretString`s it borrows | `secret_types_tests` |
 | `CheckedProviderRequest` | policy | a provider request's form body, which may hold the client secret, a code, a verifier or a refresh token, and its headers, among them the `Authorization` `HeaderValue` holding Basic client credentials or the access token | the body by `Zeroizing<String>`, the headers by `HeaderValue`. The `Zeroizing` field is safe because the type has a hand-written `Debug` that shows header values and the body by length only, and no `Clone` | `secret_types_tests` |
 | `CredentialMaterial` | kinds | a static key, or a username and password | `SecretString` per field | `secret_types_tests` |
+| `OAuthClient` | kinds | an OAuth client record's client secret, beside its client ID and provider definition, which are not secret | `SecretString` for the client secret | `secret_types_tests` |
+| `OAuthAccount` | kinds | an OAuth account record's refresh token, beside its client record ID, scopes, verified account and refresh marker, which are not secret | `SecretString` for the refresh token | `secret_types_tests` |
+| `AccessToken` | kinds | an access token and the record ID it was issued for | `SecretString`; a hand-written `Debug` shows the record ID only | `secret_types_tests` |
 | `ScrubPatterns` | kinds | every encoded form of the injected secret | `Zeroizing<Vec<u8>>` per pattern | `secret_types_tests` |
 | `Resolution` | kinds | a `SlotValue` and its `ScrubPatterns` | its fields | `secret_types_tests` |
 | `VaultIdentity` | store | the vault's X25519 private key | `age::x25519::Identity`, which zeroizes on drop | `secret_types_tests` |

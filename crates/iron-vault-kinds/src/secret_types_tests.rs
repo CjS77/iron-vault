@@ -6,18 +6,24 @@
 //! A type that gains `Clone`, `Copy`, `Display` or a serde impl would start copying, printing or writing the secret it
 //! holds; each assertion below turns that change into a build failure.
 
+use std::collections::BTreeSet;
 use std::fmt::{Debug, Display};
 
-use iron_vault_policy::SlotValue;
+use iron_vault_policy::{ProviderDefinition, SlotValue};
 use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
 use static_assertions::assert_not_impl_any;
 
-use crate::{CredentialMaterial, Resolution, ScrubPatterns};
+use crate::{
+    AccessToken, CredentialMaterial, OAuthAccount, OAuthClient, RecordId, RefreshMarker, Resolution, ScrubPatterns, VerifiedAccount,
+};
 
 assert_not_impl_any!(CredentialMaterial: Clone, Copy, Display, Serialize, Deserialize<'static>);
 assert_not_impl_any!(ScrubPatterns: Clone, Copy, Display, Serialize, Deserialize<'static>);
 assert_not_impl_any!(Resolution: Clone, Copy, Display, Serialize, Deserialize<'static>);
+assert_not_impl_any!(OAuthClient: Clone, Copy, Display, Serialize, Deserialize<'static>);
+assert_not_impl_any!(OAuthAccount: Clone, Copy, Display, Serialize, Deserialize<'static>);
+assert_not_impl_any!(AccessToken: Clone, Copy, Display, Serialize, Deserialize<'static>);
 
 /// Distinctive enough that a match in `Debug` output can only be the secret leaking.
 const MARKER: &str = "MARKER-secret-5d1c9e";
@@ -53,4 +59,34 @@ fn scrub_patterns_debug_hides_every_pattern() {
 #[test]
 fn resolution_debug_hides_the_value_and_patterns() {
     assert_redacted(&Resolution::new(SlotValue::new(SecretString::from(MARKER)).unwrap(), patterns()));
+}
+
+const RECORD: &str = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
+
+fn record() -> RecordId {
+    RECORD.parse().unwrap()
+}
+
+#[test]
+fn oauth_client_debug_hides_the_client_secret() {
+    let provider = ProviderDefinition::from_toml(ProviderDefinition::shipped("google").unwrap()).unwrap();
+    assert_redacted(&OAuthClient::new("client-id".to_owned(), SecretString::from(MARKER), provider).unwrap());
+}
+
+#[test]
+fn oauth_account_debug_hides_the_refresh_token() {
+    let account = VerifiedAccount::new(
+        "https://accounts.google.com".to_owned(),
+        "1084".to_owned(),
+        "a@example.com".to_owned(),
+    )
+    .unwrap();
+    assert_redacted(&OAuthAccount::new(SecretString::from(MARKER), record(), BTreeSet::new(), account, RefreshMarker::Set).unwrap());
+}
+
+#[test]
+fn access_token_debug_shows_its_record_only() {
+    let token = AccessToken::new(record(), SecretString::from(MARKER)).unwrap();
+    assert_redacted(&token);
+    assert!(format!("{token:?}").contains(RECORD));
 }
