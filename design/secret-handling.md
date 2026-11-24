@@ -30,6 +30,9 @@ the `Debug` rule with a marker secret. Adding a type to this table means adding 
 | `UpstreamTarget` | policy | the upstream URL, whose query may hold a filled query slot | not cleared: see residual copies | `secret_types_tests` |
 | `OutgoingRequest` | policy | an `UpstreamTarget` and `OutgoingHeaders` | its fields | `secret_types_tests` |
 | `CheckedRequest` | policy | the final URL and `OutgoingHeaders` | headers by `HeaderValue`; URL not cleared | `secret_types_tests` |
+| `ClientCredentials` | policy | a borrow of an OAuth client record's client ID and client secret | not an owner: the `SecretString` it borrows | `secret_types_tests` |
+| `ProviderRequestPlan` | policy | borrows of the secrets one provider request needs: the client secret, an authorization code and PKCE verifier, a refresh token, or an access token | not an owner: the `SecretString`s it borrows | `secret_types_tests` |
+| `CheckedProviderRequest` | policy | a provider request's form body, which may hold the client secret, a code, a verifier or a refresh token, and its headers, among them the `Authorization` `HeaderValue` holding Basic client credentials or the access token | the body by `Zeroizing<String>`, the headers by `HeaderValue`. The `Zeroizing` field is safe because the type has a hand-written `Debug` that shows header values and the body by length only, and no `Clone` | `secret_types_tests` |
 | `CredentialMaterial` | kinds | a static key, or a username and password | `SecretString` per field | `secret_types_tests` |
 | `ScrubPatterns` | kinds | every encoded form of the injected secret | `Zeroizing<Vec<u8>>` per pattern | `secret_types_tests` |
 | `Resolution` | kinds | a `SlotValue` and its `ScrubPatterns` | its fields | `secret_types_tests` |
@@ -103,6 +106,9 @@ operation.
 | Record payload | `record::encode` | `Zeroizing<Vec<u8>>` | Sized before filling. |
 | Basic `user:pass` | `basic_kind::join` | `Zeroizing<String>` | Sized before filling. |
 | Filled query and its encoding | `outgoing_request::filled_query`, `final_check` | `Zeroizing<String>` | Sized before filling; the `url::Url` it is copied into is a residual copy. |
+| Basic client credentials | `form::basic_authorization` in `provider_request/form.rs` | `Zeroizing<String>`, then `Zeroizing<Vec<u8>>` | The joined, form-encoded `id:secret`, sized before filling; then the `Basic …` value, sized with `base64::encoded_len` and written by `encode_slice` straight into the buffer, since `encode_string`'s chunked encoder leaves an unwiped stack copy. The value is copied once into the `HeaderValue`. |
+| Bearer access token | `form::bearer_authorization` in `provider_request/form.rs` | `Zeroizing<String>` | The `Bearer …` value, sized before filling and copied once into the `HeaderValue`. |
+| Provider request form body | `form::form_body` in `provider_request/form.rs` | `Zeroizing<String>` | Sized before filling from each field's form-encoded length, so it never reallocates; it moves into the `CheckedProviderRequest`. |
 | CLI line buffer | `read_raw_line` in `cli/console.rs` | `Zeroizing<Vec<u8>>` | Holds the line the owner types, filled one byte at a time and sized once for the longest line, so it never reallocates. With its line ending stripped it becomes the `OwnerInput`. Stdin is read through a duplicate of its descriptor, bypassing `io::Stdin`'s buffer, which is never cleared. |
 | CLI owner-input frame | `send_input` in `cli/client.rs` | `Zeroizing<Vec<u8>>` | The encoded frame, sized for it before encoding; dropped with the `OwnerInput` as soon as it is written to the socket. |
 | Administrator-installed file | `admin_file::read` in `admin_file.rs` | `Zeroizing<Vec<u8>>` | Holds a TLS listener key (or certificate) read from disk. Sized from the open file's `fstat` length before reading, so it never reallocates; a file that grows or shrinks while being read is refused. Returned to the caller, which must parse it and drop it within the same listener setup. |

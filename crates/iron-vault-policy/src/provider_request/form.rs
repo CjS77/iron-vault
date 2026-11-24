@@ -8,7 +8,7 @@ use secrecy::zeroize::Zeroizing;
 use secrecy::{ExposeSecret, SecretString};
 use url::form_urlencoded::byte_serialize;
 
-use super::ClientCredentials;
+use super::{ClientCredentials, ProviderRequestError};
 use crate::header_value::{HeaderValue, HeaderValueError};
 
 /// The form fields a provider request may carry, and the only ones it can. None needs encoding.
@@ -46,7 +46,7 @@ pub(super) fn form_body(pairs: &[(FormField, &str)]) -> Zeroizing<String> {
     let separators = pairs.len().saturating_sub(1);
     let len = pairs
         .iter()
-        .map(|(field, value)| field.as_str().len() + 1 + encoded_len(value))
+        .map(|(field, value)| field.as_str().len() + 1 + form_encoded_len(value))
         .sum::<usize>()
         + separators;
     pairs
@@ -65,17 +65,23 @@ pub(super) fn form_body(pairs: &[(FormField, &str)]) -> Zeroizing<String> {
 
 /// `Basic` with the client ID and secret each form-encoded before they are joined
 /// ([RFC 6749 §2.3.1](https://www.rfc-editor.org/rfc/rfc6749#section-2.3.1)), so a `:` in the ID cannot move the split.
-pub(super) fn basic_authorization(client: ClientCredentials<'_>) -> Result<HeaderValue, HeaderValueError> {
+///
+/// The value is encoded straight into its wiped buffer with `encode_slice`: `encode_string` goes through base64's
+/// chunked encoder, which leaves an unwiped stack copy of the joined pair.
+pub(super) fn basic_authorization(client: &ClientCredentials<'_>) -> Result<HeaderValue, ProviderRequestError> {
     let secret = client.secret.expose_secret();
-    let mut pair = Zeroizing::new(String::with_capacity(encoded_len(client.id) + 1 + encoded_len(secret)));
+    let mut pair = Zeroizing::new(String::with_capacity(form_encoded_len(client.id) + 1 + form_encoded_len(secret)));
     push_encoded(&mut pair, client.id);
     pair.push(':');
     push_encoded(&mut pair, secret);
-    let prefix = "Basic ";
-    let mut value = Zeroizing::new(String::with_capacity(prefix.len() + pair.len().div_ceil(3) * 4));
-    value.push_str(prefix);
-    STANDARD.encode_string(pair.as_bytes(), &mut value);
-    header(&value)
+    let prefix = b"Basic ";
+    let encoded = base64::encoded_len(pair.len(), true).ok_or(ProviderRequestError::BasicEncoding)?;
+    let mut value = Zeroizing::new(vec![0; prefix.len() + encoded]);
+    value[..prefix.len()].copy_from_slice(prefix);
+    STANDARD
+        .encode_slice(pair.as_bytes(), &mut value[prefix.len()..])
+        .map_err(|_| ProviderRequestError::BasicEncoding)?;
+    Ok(HeaderValue::try_from(value.as_slice())?)
 }
 
 /// `Bearer` with the access token as the provider returned it.
@@ -93,7 +99,7 @@ pub(super) fn header(text: &str) -> Result<HeaderValue, HeaderValueError> {
     HeaderValue::try_from(text)
 }
 
-fn encoded_len(value: &str) -> usize {
+fn form_encoded_len(value: &str) -> usize {
     byte_serialize(value.as_bytes()).map(str::len).sum()
 }
 

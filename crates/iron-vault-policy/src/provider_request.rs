@@ -38,8 +38,9 @@ use crate::provider_definition::{AccountMechanism, ClientAuth, ProviderDefinitio
 
 use form::{FormField, basic_authorization, bearer_authorization, form_body, header};
 
-/// The OAuth client record's client ID and client secret, borrowed for one provider request.
-#[derive(Debug, Clone, Copy)]
+/// The OAuth client record's client ID and client secret, borrowed for one provider request. No `Clone` or `Copy`, as
+/// for every secret-bearing type, so it is passed by reference.
+#[derive(Debug)]
 pub struct ClientCredentials<'a> {
     /// The client ID, which the consent URL shows too, so it is not a secret.
     pub id: &'a str,
@@ -144,6 +145,10 @@ pub enum ProviderRequestError {
     /// The access token cannot go in a header: it holds CR, LF, NUL or another control character.
     #[error("provider request: a header value is invalid: {0}")]
     HeaderValue(#[from] HeaderValueError),
+    /// The Basic credentials are too long to base64-encode. A buffer sized by `base64::encoded_len` rules this out, but it
+    /// is an error rather than a panic.
+    #[error("provider request: the Basic credentials cannot be encoded")]
+    BasicEncoding,
 }
 
 /// A provider request that passed [`check_provider_request`]; the only form the provider client sends.
@@ -251,9 +256,9 @@ impl ProviderRequestPlan<'_> {
     }
 
     /// The client whose secret goes in the form or the Basic header; the account request carries none.
-    fn client(&self) -> Option<ClientCredentials<'_>> {
+    fn client(&self) -> Option<&ClientCredentials<'_>> {
         match self {
-            Self::AuthorizationCode { client, .. } | Self::Refresh { client, .. } | Self::Revocation { client, .. } => Some(*client),
+            Self::AuthorizationCode { client, .. } | Self::Refresh { client, .. } | Self::Revocation { client, .. } => Some(client),
             Self::Account { .. } => None,
         }
     }
@@ -267,7 +272,7 @@ impl ProviderRequestPlan<'_> {
                 (FormField::ClientId, client.id),
                 (FormField::ClientSecret, client.secret.expose_secret()),
             ],
-            _ => Vec::new(),
+            (Some(_), ClientAuth::SecretBasic) | (None, _) => Vec::new(),
         };
         Some(own.into_iter().chain(client).collect())
     }
@@ -296,12 +301,14 @@ impl ProviderRequestPlan<'_> {
     fn headers(&self, auth: ClientAuth) -> Result<Vec<(ProviderHeader, HeaderValue)>, ProviderRequestError> {
         let content_type = match self {
             Self::Account { .. } => None,
-            _ => Some((ProviderHeader::ContentType, header("application/x-www-form-urlencoded")?)),
+            Self::AuthorizationCode { .. } | Self::Refresh { .. } | Self::Revocation { .. } => {
+                Some((ProviderHeader::ContentType, header("application/x-www-form-urlencoded")?))
+            }
         };
         let authorization = match (self, self.client(), auth) {
             (Self::Account { access_token, .. }, _, _) => Some(bearer_authorization(access_token)?),
             (_, Some(client), ClientAuth::SecretBasic) => Some(basic_authorization(client)?),
-            _ => None,
+            (_, Some(_), ClientAuth::SecretPost) | (_, None, _) => None,
         };
         Ok([
             content_type,

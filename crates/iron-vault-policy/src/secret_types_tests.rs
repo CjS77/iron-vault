@@ -17,9 +17,9 @@ use crate::activation::{ActivePolicy, CatalogEntry, CredentialCatalog, activate}
 use crate::spec_example::SPEC_EXAMPLE;
 use crate::test_accounts::FakeAccounts;
 use crate::{
-    AuthorizedRequest, BoundCredential, CallerToken, CheckedRequest, CredentialKind, CredentialName, HeaderName, HeaderValue, Host, Method,
-    OutgoingHeaders, OutgoingRequest, ParsedConfig, Port, RequestTarget, Slot, SlotValue, UpstreamTarget, ValidatedConfig, authorize,
-    final_check,
+    AuthorizedRequest, BoundCredential, CallerToken, CheckedProviderRequest, CheckedRequest, ClientCredentials, CredentialKind,
+    CredentialName, HeaderName, HeaderValue, Host, Method, OutgoingHeaders, OutgoingRequest, ParsedConfig, Port, ProviderDefinition,
+    ProviderRequestPlan, RequestTarget, Slot, SlotValue, UpstreamTarget, ValidatedConfig, authorize, check_provider_request, final_check,
 };
 
 assert_not_impl_any!(CallerToken: Clone, Copy, Display, Serialize, Deserialize<'static>);
@@ -27,6 +27,9 @@ assert_not_impl_any!(SlotValue: Clone, Copy, Display, Serialize, Deserialize<'st
 assert_not_impl_any!(OutgoingRequest: Clone, Copy, Display, Serialize, Deserialize<'static>);
 assert_not_impl_any!(BoundCredential<'static>: Clone, Copy, Display, Serialize, Deserialize<'static>);
 assert_not_impl_any!(CheckedRequest: Clone, Copy, Display, Serialize, Deserialize<'static>);
+assert_not_impl_any!(ClientCredentials<'static>: Clone, Copy, Display, Serialize, Deserialize<'static>);
+assert_not_impl_any!(ProviderRequestPlan<'static>: Clone, Copy, Display, Serialize, Deserialize<'static>);
+assert_not_impl_any!(CheckedProviderRequest: Clone, Copy, Display, Serialize, Deserialize<'static>);
 
 assert_not_impl_any!(HeaderValue: Clone, Copy, Display, Serialize, Deserialize<'static>);
 assert_not_impl_any!(OutgoingHeaders: Clone, Copy, Display, Serialize, Deserialize<'static>);
@@ -185,4 +188,72 @@ fn outgoing_request_debug_hides_a_filled_query_or_header_slot() {
 #[test]
 fn checked_request_debug_hides_a_filled_query_or_header_slot() {
     pipelines().iter().for_each(|pipeline| assert_redacted(&pipeline.checked()));
+}
+
+/// A provider definition that names a token, a `userinfo` account and an `rfc7009` revocation endpoint, so every plan
+/// passes the check.
+const PROVIDER: &str = r#"
+authorize = "https://auth.example/authorize"
+token = "https://auth.example/token"
+scopes = "optional"
+account = { style = "userinfo", url = "https://api.example/user", subject = "id", display = "login" }
+rotation = "never"
+client_auth = "client_secret_post"
+revoke = { style = "rfc7009", url = "https://auth.example/revoke" }
+resource_hosts = ["api.example"]
+"#;
+
+/// One plan per purpose, each holding [`MARKER`] in every secret it carries.
+fn provider_plans(secret: &SecretString) -> [ProviderRequestPlan<'_>; 4] {
+    let url = |raw: &str| raw.parse().unwrap();
+    [
+        ProviderRequestPlan::AuthorizationCode {
+            url: url("https://auth.example/token"),
+            client: ClientCredentials { id: "app.id", secret },
+            code: secret,
+            verifier: secret,
+        },
+        ProviderRequestPlan::Refresh {
+            url: url("https://auth.example/token"),
+            client: ClientCredentials { id: "app.id", secret },
+            refresh_token: secret,
+        },
+        ProviderRequestPlan::Account {
+            url: url("https://api.example/user"),
+            access_token: secret,
+        },
+        ProviderRequestPlan::Revocation {
+            url: url("https://auth.example/revoke"),
+            client: ClientCredentials { id: "app.id", secret },
+            refresh_token: secret,
+        },
+    ]
+}
+
+#[test]
+fn client_credentials_debug_hides_the_secret() {
+    let secret = SecretString::from(MARKER);
+    assert_redacted(&ClientCredentials {
+        id: "app.id",
+        secret: &secret,
+    });
+}
+
+#[test]
+fn provider_request_plan_debug_hides_every_secret() {
+    let secret = SecretString::from(MARKER);
+    provider_plans(&secret).iter().for_each(assert_redacted);
+}
+
+/// Under both client authentications, so the form body and the Basic and Bearer headers are all covered.
+#[test]
+fn checked_provider_request_debug_hides_the_body_and_authorization() {
+    let secret = SecretString::from(MARKER);
+    ["client_secret_post", "client_secret_basic"].into_iter().for_each(|auth| {
+        let definition = ProviderDefinition::from_toml(&PROVIDER.replace("client_secret_post", auth)).unwrap();
+        let origins = definition.endpoint_origins();
+        provider_plans(&secret)
+            .into_iter()
+            .for_each(|plan| assert_redacted(&check_provider_request(plan, &definition, &origins).unwrap()));
+    });
 }
