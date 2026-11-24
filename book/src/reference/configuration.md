@@ -397,7 +397,7 @@ change can never send an existing key to a new host. Only `iron-vault replace` c
 ```text
 route venice uses credential venice, which the vault does not hold
 route brave sends credential brave to an origin its record does not permit
-route tickets uses a static credential, tickets, on a slot that kind cannot fill
+route tickets uses credential tickets, of kind static, on a slot that kind cannot fill: a static key fills a header or query slot
 ```
 
 ### `methods`

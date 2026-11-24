@@ -51,7 +51,7 @@ fn encode_entries(credentials: &[CredentialStanding]) -> Result<Vec<u8>, FrameEr
         if (credential.standing == Standing::Healthy) != summary.is_some() {
             return Err(INVALID_ENTRIES);
         }
-        out.push(summary.map_or(KIND_UNKNOWN, |summary| kind_code(summary.kind)));
+        out.push(summary.map_or(Ok(KIND_UNKNOWN), |summary| kind_code(summary.kind))?);
         out.push(summary.map_or(Ok(0), |summary| u8::try_from(summary.origins.len()).map_err(|_| INVALID_ENTRIES))?);
         summary.iter().flat_map(|summary| &summary.origins).try_for_each(|(host, port)| {
             let host = host.to_string();
@@ -96,10 +96,12 @@ fn take_origin(rest: &mut &[u8]) -> Result<(Host, Port), FrameError> {
     Ok((host, Port::try_from(u16::from_be_bytes(port)).map_err(|_| INVALID_ENTRIES)?))
 }
 
-fn kind_code(kind: CredentialKind) -> u8 {
+/// The kind's code. The list wire has no code for an OAuth kind yet, so such an entry is refused, never misreported.
+fn kind_code(kind: CredentialKind) -> Result<u8, FrameError> {
     match kind {
-        CredentialKind::Static => KIND_STATIC,
-        CredentialKind::Basic => KIND_BASIC,
+        CredentialKind::Static => Ok(KIND_STATIC),
+        CredentialKind::Basic => Ok(KIND_BASIC),
+        CredentialKind::OAuthClient | CredentialKind::OAuthRefresh => Err(INVALID_ENTRIES),
     }
 }
 

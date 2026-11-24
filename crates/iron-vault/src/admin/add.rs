@@ -131,6 +131,9 @@ pub(super) async fn ask_material<C: Future<Output = ()>>(
             };
             username.and_then(|username| password.map(|password| CredentialMaterial::Basic { username, password }))
         }
+        CredentialKind::OAuthClient | CredentialKind::OAuthRefresh => {
+            Err(format!("{} records are not made by add or replace", kind.as_str()))
+        }
     };
     let checked = material.and_then(|material| match material.validate() {
         Ok(()) => Ok(material),

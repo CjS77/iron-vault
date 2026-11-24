@@ -1024,6 +1024,28 @@ fn add_has_command_id_8_and_the_documented_encoding() {
 }
 
 #[test]
+fn add_and_replace_refuse_to_encode_an_oauth_kind() {
+    [CredentialKind::OAuthClient, CredentialKind::OAuthRefresh]
+        .into_iter()
+        .for_each(|kind| {
+            let origins = vec![fx_origin()];
+            let add = AdminRequest::Add {
+                name: "fx".to_owned(),
+                kind,
+                origins: origins.clone(),
+            };
+            let replace = AdminRequest::Replace {
+                name: "fx".to_owned(),
+                kind,
+                origins,
+            };
+            [add, replace]
+                .into_iter()
+                .for_each(|request| assert_eq!(encode(&Frame::Request(request), &mut Vec::new()), Err(FrameError::InvalidValue(3))));
+        });
+}
+
+#[test]
 fn the_add_result_carries_the_raw_record_id() {
     let record_id = v4([7; 16]);
     let expected = body(&[field(1, &[0, 8]), field(2, record_id.as_bytes())]);

@@ -135,3 +135,13 @@ fn a_list_too_long_for_one_frame_is_refused_never_truncated() {
 fn a_healthy_entry_without_its_summary_is_not_encoded() {
     assert_eq!(encoded(Some(vec![entry("a", Standing::Healthy, None)])), Err(INVALID_ENTRIES));
 }
+
+#[test]
+fn an_oauth_entry_is_not_encoded_until_the_wire_names_its_kind() {
+    [CredentialKind::OAuthClient, CredentialKind::OAuthRefresh]
+        .into_iter()
+        .for_each(|kind| {
+            let entry = healthy_entry("a", kind, &[("api.github.com", 443)]);
+            assert_eq!(encoded(Some(vec![entry])), Err(INVALID_ENTRIES), "{kind:?}");
+        });
+}

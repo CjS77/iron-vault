@@ -123,7 +123,7 @@ pub enum ActivationError {
     },
     /// The route's slot cannot be filled by its credential's kind, so every request to it would fail
     /// ([future spec §2.2](../../../design/future-specifications.md#22-credential-kinds)).
-    #[error("route {route} uses a {} credential, {credential}, on a slot that kind cannot fill", .kind.as_str())]
+    #[error("route {route} uses credential {credential}, of kind {}, on a slot that kind cannot fill: {}", .kind.as_str(), .kind.slot_rule())]
     SlotMismatch {
         /// The route.
         route: RouteName,
@@ -559,7 +559,7 @@ mod tests {
         );
         assert_eq!(
             err[0].to_string(),
-            "route fx uses a static credential, fx_key, on a slot that kind cannot fill"
+            "route fx uses credential fx_key, of kind static, on a slot that kind cannot fill: a static key fills a header or query slot"
         );
     }
 
@@ -580,5 +580,54 @@ mod tests {
             },
         ];
         assert_eq!(err, expected);
+    }
+
+    /// Activates the spec example with `credential`'s record of kind `kind`, every other record static.
+    fn activate_with_kind(credential: &str, kind: CredentialKind) -> Result<ActivePolicy, Vec<ActivationError>> {
+        let host = [
+            ("fx_key", "api.fx.example"),
+            ("venice", "api.venice.ai"),
+            ("brave", "api.search.brave.com"),
+        ]
+        .into_iter()
+        .find_map(|(name, host)| (name == credential).then_some(host))
+        .unwrap();
+        let catalog = spec_catalog(&[(credential, with_kind(usable(&[(host, 443)]), kind))]);
+        activate(&config(SPEC_EXAMPLE), &catalog, &FakeAccounts::host())
+    }
+
+    #[test]
+    fn an_oauth_client_record_on_any_route_is_refused() {
+        let err = activate_with_kind("brave", CredentialKind::OAuthClient).unwrap_err();
+        let expected = ActivationError::SlotMismatch {
+            route: n("brave"),
+            credential: n("brave"),
+            kind: CredentialKind::OAuthClient,
+        };
+        assert_eq!(err, [expected]);
+        assert_eq!(
+            err[0].to_string(),
+            "route brave uses credential brave, of kind oauth_client, on a slot that kind cannot fill: an OAuth client record \
+             fills no slot; a route names an OAuth account record"
+        );
+        assert!(activate_with_kind("fx_key", CredentialKind::OAuthClient).is_err());
+    }
+
+    #[test]
+    fn an_oauth_account_record_fills_a_header_slot_only() {
+        assert!(activate_with_kind("brave", CredentialKind::OAuthRefresh).is_ok());
+        assert!(activate_with_kind("venice", CredentialKind::OAuthRefresh).is_ok());
+        let err = activate_with_kind("fx_key", CredentialKind::OAuthRefresh).unwrap_err();
+        let expected = ActivationError::SlotMismatch {
+            route: n("fx"),
+            credential: n("fx_key"),
+            kind: CredentialKind::OAuthRefresh,
+        };
+        assert_eq!(err, [expected]);
+        assert_eq!(
+            err[0].to_string(),
+            "route fx uses credential fx_key, of kind oauth_refresh, on a slot that kind cannot fill: an OAuth account record \
+             fills only a header slot"
+        );
     }
 }

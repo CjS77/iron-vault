@@ -24,7 +24,7 @@ pub(super) fn encode_request(command: u16, name: &str, kind: CredentialKind, ori
     let mut out = Vec::new();
     fields::put(&mut out, TAG_COMMAND, &command.to_be_bytes());
     fields::put(&mut out, TAG_NAME, name.as_bytes());
-    fields::put(&mut out, TAG_KIND, &[kind_byte(kind)]);
+    fields::put(&mut out, TAG_KIND, &[kind_byte(kind)?]);
     fields::put(&mut out, TAG_ORIGINS, &encode_origins(TAG_ORIGINS, origins)?);
     Ok(out)
 }
@@ -59,10 +59,13 @@ pub(super) fn decode_result(fields: &[Field<'_>]) -> Result<RecordId, FrameError
         .ok_or(FrameError::InvalidValue(TAG_RECORD_ID))
 }
 
-fn kind_byte(kind: CredentialKind) -> u8 {
+/// The kind's code. `add` and `replace` carry only the kinds whose material the owner types; OAuth records are made by
+/// enrollment and login ([oauth.md § Records](../../../../../design/oauth.md#records)).
+fn kind_byte(kind: CredentialKind) -> Result<u8, FrameError> {
     match kind {
-        CredentialKind::Static => KIND_STATIC,
-        CredentialKind::Basic => KIND_BASIC,
+        CredentialKind::Static => Ok(KIND_STATIC),
+        CredentialKind::Basic => Ok(KIND_BASIC),
+        CredentialKind::OAuthClient | CredentialKind::OAuthRefresh => Err(FrameError::InvalidValue(TAG_KIND)),
     }
 }
 

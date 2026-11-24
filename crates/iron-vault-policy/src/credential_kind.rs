@@ -15,12 +15,21 @@ pub enum CredentialKind {
     Static,
     /// A username and password, sent as `Authorization: Basic` (`kind = "basic"`).
     Basic,
+    /// An OAuth client record: one provider app's client ID and secret and its sealed provider definition
+    /// (`kind = "oauth_client"`, [oauth.md § Records](../../../design/oauth.md#records)).
+    OAuthClient,
+    /// An OAuth account record: one signed-in account, whose access token is injected
+    /// (`kind = "oauth_refresh"`, [oauth.md § Records](../../../design/oauth.md#records)).
+    OAuthRefresh,
 }
 
 impl CredentialKind {
     /// Returns `true` if and only if a credential of this kind can fill `slot`. A [`Static`](Self::Static) key fills a
     /// header or query slot. A [`Basic`](Self::Basic) credential fills only a [`Slot::Basic`], since anywhere else its
-    /// token would travel without its `Basic` scheme.
+    /// token would travel without its `Basic` scheme. An [`OAuthClient`](Self::OAuthClient) record fills no slot: its
+    /// secret goes only to its provider's endpoints. An [`OAuthRefresh`](Self::OAuthRefresh) record fills only a header
+    /// slot, since a bearer token in a query parameter lands in logs and `Referer` headers
+    /// ([RFC 6750 §5.3](https://www.rfc-editor.org/rfc/rfc6750#section-5.3)).
     ///
     /// The match names every kind and slot, so a new kind, such as an HMAC secret, does not compile until it has its
     /// own rule and cannot fall into a header or query slot by default.
@@ -30,6 +39,19 @@ impl CredentialKind {
             (CredentialKind::Static, Slot::Basic) => false,
             (CredentialKind::Basic, Slot::Basic) => true,
             (CredentialKind::Basic, Slot::Header(_) | Slot::Query(_)) => false,
+            (CredentialKind::OAuthClient, Slot::Header(_) | Slot::Query(_) | Slot::Basic) => false,
+            (CredentialKind::OAuthRefresh, Slot::Header(_)) => true,
+            (CredentialKind::OAuthRefresh, Slot::Query(_) | Slot::Basic) => false,
+        }
+    }
+
+    /// The slots this kind fills, as a sentence an activation error ends with.
+    pub fn slot_rule(self) -> &'static str {
+        match self {
+            CredentialKind::Static => "a static key fills a header or query slot",
+            CredentialKind::Basic => "a basic credential fills only a basic slot",
+            CredentialKind::OAuthClient => "an OAuth client record fills no slot; a route names an OAuth account record",
+            CredentialKind::OAuthRefresh => "an OAuth account record fills only a header slot",
         }
     }
 
@@ -38,6 +60,8 @@ impl CredentialKind {
         match self {
             CredentialKind::Static => "static",
             CredentialKind::Basic => "basic",
+            CredentialKind::OAuthClient => "oauth_client",
+            CredentialKind::OAuthRefresh => "oauth_refresh",
         }
     }
 }
@@ -64,6 +88,12 @@ mod tests {
             (CredentialKind::Basic, &header, false),
             (CredentialKind::Basic, &query, false),
             (CredentialKind::Basic, &Slot::Basic, true),
+            (CredentialKind::OAuthClient, &header, false),
+            (CredentialKind::OAuthClient, &query, false),
+            (CredentialKind::OAuthClient, &Slot::Basic, false),
+            (CredentialKind::OAuthRefresh, &header, true),
+            (CredentialKind::OAuthRefresh, &query, false),
+            (CredentialKind::OAuthRefresh, &Slot::Basic, false),
         ];
         table
             .iter()
