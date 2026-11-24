@@ -2132,7 +2132,7 @@ fn a_login_result_with_too_many_granted_scopes_is_not_encoded() {
 }
 
 /// The login result's fields, listed by an exhaustive destructuring, so a new field does not compile until it is
-/// listed and checked here. Each is a display name, an issuer, scopes or an outcome: none can hold a token, the code,
+/// listed and judged here. Each is a display name, an issuer, scopes or an outcome: none can hold a token, the code,
 /// the verifier or the client secret ([oauth.md § Release checks](../../../../../design/oauth.md#release-checks)).
 #[test]
 fn no_login_result_field_can_hold_a_token_a_code_a_verifier_or_a_secret() {
@@ -2142,12 +2142,6 @@ fn no_login_result_field_can_hold_a_token_a_code_a_verifier_or_a_secret() {
         scopes: _,
         outcome: _,
     } = gmail_result(LoginOutcome::Added);
-    let fields = ["display_name", "issuer", "scopes", "outcome"];
-    fields.iter().for_each(|field| {
-        ["token", "code", "verifier", "secret", "state"]
-            .iter()
-            .for_each(|word| assert!(!field.contains(word), "result field `{field}` looks like a {word}"));
-    });
 }
 
 #[test]

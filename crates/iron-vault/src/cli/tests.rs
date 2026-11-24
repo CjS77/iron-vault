@@ -306,6 +306,108 @@ fn add_needs_an_origin_and_at_most_32() {
     assert_eq!(add(&enough).unwrap().2.len(), 32);
 }
 
+/// What `login` parsed: the name, the client, the scopes, the origins as text and port, and the account.
+type LoginArgs = (String, String, Vec<String>, Vec<(String, u16)>, String);
+
+fn login(args: &[&str]) -> Result<LoginArgs, clap::Error> {
+    match parse(&[&["login"], args].concat())?.command {
+        Command::Login {
+            name,
+            client,
+            scopes,
+            origins,
+            account,
+        } => Ok((
+            name,
+            client,
+            scopes,
+            origins.iter().map(|(host, port)| (host.to_string(), port.get())).collect(),
+            account,
+        )),
+        other => panic!("parsed as {other:?}"),
+    }
+}
+
+/// `login`'s required flags, with `extra` before the account; a test drops or repeats parts of it.
+fn login_args<'a>(extra: &[&'a str]) -> Vec<&'a str> {
+    [
+        &["gmail", "--client", "google_client", "--origin", "gmail.googleapis.com"],
+        extra,
+        &["--account", "naomi@example.com"],
+    ]
+    .concat()
+}
+
+#[test]
+fn login_takes_a_name_a_client_scopes_origins_and_an_account() {
+    let parsed = login(&login_args(&[
+        "--scope",
+        "email",
+        "--scope",
+        "openid",
+        "--origin",
+        "www.googleapis.com:8443",
+    ]))
+    .unwrap();
+    assert_eq!(
+        parsed,
+        (
+            "gmail".to_owned(),
+            "google_client".to_owned(),
+            vec!["email".to_owned(), "openid".to_owned()],
+            vec![("gmail.googleapis.com".to_owned(), 443), ("www.googleapis.com".to_owned(), 8443)],
+            "naomi@example.com".to_owned(),
+        )
+    );
+    assert!(login(&login_args(&[])).unwrap().2.is_empty(), "a login may ask for no scope");
+}
+
+#[test]
+fn login_needs_its_name_client_origin_and_account() {
+    [
+        vec!["--client", "c", "--origin", "x", "--account", "a"],
+        vec!["gmail", "--origin", "x", "--account", "a"],
+        vec!["gmail", "--client", "c", "--account", "a"],
+        vec!["gmail", "--client", "c", "--origin", "x"],
+    ]
+    .iter()
+    .for_each(|args| {
+        let error = login(args).unwrap_err();
+        assert_eq!(
+            (error.kind(), error.exit_code()),
+            (ErrorKind::MissingRequiredArgument, 2),
+            "{args:?}"
+        );
+    });
+}
+
+#[test]
+fn login_takes_at_most_32_origins_and_64_scopes() {
+    let origins = login_args(&["--origin", "x"].repeat(31));
+    assert_eq!(login(&origins).unwrap().3.len(), 32);
+    let too_many_origins = login_args(&["--origin", "x"].repeat(32));
+    let error = login(&too_many_origins).unwrap_err();
+    assert_eq!((error.kind(), error.exit_code()), (ErrorKind::TooManyValues, 2));
+    let scopes = login_args(&["--scope", "s"].repeat(64));
+    assert_eq!(login(&scopes).unwrap().2.len(), 64);
+    let too_many_scopes = login_args(&["--scope", "s"].repeat(65));
+    let error = login(&too_many_scopes).unwrap_err();
+    assert_eq!((error.kind(), error.exit_code()), (ErrorKind::TooManyValues, 2));
+}
+
+#[test]
+fn login_refuses_an_empty_or_overlong_scope_without_echoing_it() {
+    let longest = "s".repeat(255);
+    assert_eq!(login(&login_args(&["--scope", &longest])).unwrap().2, [longest]);
+    let overlong = format!("MARKER-{}", "s".repeat(249));
+    assert_eq!(overlong.len(), 256);
+    ["", overlong.as_str()].into_iter().for_each(|scope| {
+        let error = login(&login_args(&["--scope", scope])).unwrap_err();
+        assert_eq!((error.kind(), error.exit_code()), (ErrorKind::ValueValidation, 2), "{scope}");
+        assert!(!error.to_string().contains("MARKER"), "{error}");
+    });
+}
+
 #[test]
 fn replace_takes_adds_arguments() {
     let parsed = parse(&[
