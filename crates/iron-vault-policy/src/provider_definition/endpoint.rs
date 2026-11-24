@@ -13,9 +13,6 @@ use crate::host::Host;
 use crate::port::Port;
 use crate::upstream::{UpstreamUrl, UpstreamUrlError};
 
-/// The redirect a definition gets when it names none: the port both shipped definitions register.
-const DEFAULT_REDIRECT_PORT: u16 = 42213;
-
 /// An endpoint the service sends provider requests to, or the browser visits: an HTTPS URL with no user info, query or
 /// fragment.
 ///
@@ -111,7 +108,7 @@ impl Redirect {
 impl Default for Redirect {
     /// `http://127.0.0.1:42213/`.
     fn default() -> Self {
-        Self(Port::try_from(DEFAULT_REDIRECT_PORT).unwrap_or(Port::HTTPS))
+        Self(Port::OAUTH_REDIRECT)
     }
 }
 

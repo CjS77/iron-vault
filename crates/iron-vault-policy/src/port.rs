@@ -32,6 +32,10 @@ impl Port {
     /// The default HTTPS port, applied whenever an upstream URL omits its port.
     pub const HTTPS: Port = Port(NonZeroU16::MIN.saturating_add(442));
 
+    /// The loopback port both shipped provider definitions register as their redirect, and the default for one that
+    /// names none ([oauth.md § Shipped definitions](../../../design/oauth.md#shipped-definitions)).
+    pub const OAUTH_REDIRECT: Port = Port(NonZeroU16::MIN.saturating_add(42212));
+
     /// The port number.
     pub fn get(self) -> u16 {
         self.0.get()

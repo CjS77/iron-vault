@@ -24,7 +24,7 @@ pub use endpoint::{ProviderEndpoint, ProviderEndpointError, Redirect, RedirectEr
 pub use host_pattern::{HostPattern, HostPatternError};
 pub use mechanism::{AccountMechanism, ClientAuth, Revocation, Rotation, ScopeRequirement};
 
-use crate::config::{Location, at};
+use crate::config::{Location, at, parse_failure};
 use crate::display::{escaped, quoted};
 use crate::host::Host;
 use crate::port::Port;
@@ -261,7 +261,10 @@ impl ProviderDefinition {
 }
 
 fn read(text: &str, suffixes: PublicSuffixCheck) -> Result<ProviderDefinition, ProviderDefinitionError> {
-    let raw: RawDefinition = toml::from_str(text).map_err(|e| invalid(text, &e))?;
+    let raw: RawDefinition = toml::from_str(text).map_err(|e| {
+        let (message, location) = parse_failure(text, &e);
+        ProviderDefinitionError::Invalid { message, location }
+    })?;
     check_authorize_params(&raw.authorize_params)?;
     let refresh_margin_seconds = raw.refresh_margin_seconds.unwrap_or(DEFAULT_REFRESH_MARGIN_SECONDS);
     if !REFRESH_MARGIN_SECONDS.contains(&refresh_margin_seconds) {
@@ -313,12 +316,4 @@ fn check_public_suffixes(patterns: &BTreeSet<HostPattern>) -> Result<(), Provide
                 pattern: pattern.to_string(),
             })
         })
-}
-
-/// Keeps the parser's message and position but not its rendering of the input line.
-fn invalid(text: &str, err: &toml::de::Error) -> ProviderDefinitionError {
-    ProviderDefinitionError::Invalid {
-        message: escaped(err.message().trim_end()),
-        location: err.span().map(|span| Location::new(text, span)),
-    }
 }

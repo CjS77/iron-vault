@@ -158,7 +158,7 @@ impl Location {
     }
 
     /// Locates `span` within `text`.
-    pub(crate) fn new(text: &str, span: Range<usize>) -> Self {
+    fn new(text: &str, span: Range<usize>) -> Self {
         let before = text.get(..span.start).unwrap_or(text);
         let line = before.matches('\n').count() + 1;
         let column = before.rsplit('\n').next().map_or(0, |tail| tail.chars().count()) + 1;
@@ -237,10 +237,13 @@ fn not_utf8(bytes: &[u8], valid_up_to: usize) -> ConfigError {
 
 /// Keeps the parser's message and position but not its rendering of the input line.
 fn invalid(text: &str, err: &toml::de::Error) -> ConfigError {
-    ConfigError::Invalid {
-        message: escaped(err.message().trim_end()),
-        location: err.span().map(|span| Location::new(text, span)),
-    }
+    let (message, location) = parse_failure(text, err);
+    ConfigError::Invalid { message, location }
+}
+
+/// The parser's message, escaped, and its position in `text`, without the parser's rendering of the input line.
+pub(crate) fn parse_failure(text: &str, err: &toml::de::Error) -> (String, Option<Location>) {
+    (escaped(err.message().trim_end()), err.span().map(|span| Location::new(text, span)))
 }
 
 /// Renders `" at <location>"`, or nothing when the parser gave no position.

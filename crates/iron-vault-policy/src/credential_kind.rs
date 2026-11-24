@@ -6,6 +6,8 @@
 //! The kinds themselves live in `iron-vault-kinds`; this crate only names them so activation can refuse a route whose
 //! slot its credential's kind cannot fill.
 
+use std::fmt;
+
 use crate::slot::Slot;
 
 /// The kind a credential record declares.
@@ -63,6 +65,13 @@ impl CredentialKind {
             CredentialKind::OAuthClient => "oauth_client",
             CredentialKind::OAuthRefresh => "oauth_refresh",
         }
+    }
+}
+
+/// The kind's name as a record declares it.
+impl fmt::Display for CredentialKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
     }
 }
 

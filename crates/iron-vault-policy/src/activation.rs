@@ -123,7 +123,7 @@ pub enum ActivationError {
     },
     /// The route's slot cannot be filled by its credential's kind, so every request to it would fail
     /// ([future spec §2.2](../../../design/future-specifications.md#22-credential-kinds)).
-    #[error("route {route} uses credential {credential}, of kind {}, on a slot that kind cannot fill: {}", .kind.as_str(), .kind.slot_rule())]
+    #[error("route {route} uses credential {credential}, of kind {kind}, on a slot that kind cannot fill: {}", .kind.slot_rule())]
     SlotMismatch {
         /// The route.
         route: RouteName,
