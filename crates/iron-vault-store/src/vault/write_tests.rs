@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::io;
 use std::path::PathBuf;
 
-use iron_vault_policy::Port;
+use iron_vault_policy::{CredentialKind, Port};
 use secrecy::ExposeSecret;
 use tracing::Level;
 
@@ -436,6 +436,36 @@ fn an_update_in_place_refuses_a_record_under_another_name_and_touches_no_file() 
             found: n(name),
         };
         assert_update_refused(&setup, &fs, &mut vault, id, record, refused);
+    });
+}
+
+#[test]
+fn an_update_in_place_refuses_a_change_of_kind_and_touches_no_file() {
+    let setup = Setup::new("write-update-kind");
+    let (fs, mut vault) = setup.seeded(&SEEDED);
+    let id = vault.record_id_of(&n("target")).unwrap();
+    let basic = CredentialMaterial::Basic {
+        username: "long-username".into(),
+        password: "long-password".into(),
+    };
+    let refused = VaultError::RecordKindChanged {
+        id,
+        expected: CredentialKind::Static,
+        found: CredentialKind::Basic,
+    };
+    assert_update_refused(&setup, &fs, &mut vault, id, record_under(id, "target", basic), refused);
+}
+
+#[test]
+fn an_update_in_place_refuses_other_or_wider_origins_and_touches_no_file() {
+    let setup = Setup::new("write-update-origins");
+    let (fs, mut vault) = setup.seeded(&SEEDED);
+    let id = vault.record_id_of(&n("target")).unwrap();
+    let other = origins("elsewhere");
+    let wider = PermittedOrigins::new(origins("target").as_set().union(other.as_set()).cloned().collect()).unwrap();
+    [other, wider].into_iter().for_each(|origins| {
+        let record = CredentialRecord::new(id, n("target"), material("target", 2), origins, Source::DirectEntry).unwrap();
+        assert_update_refused(&setup, &fs, &mut vault, id, record, VaultError::RecordOriginsChanged { id });
     });
 }
 

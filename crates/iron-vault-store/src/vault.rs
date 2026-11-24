@@ -45,7 +45,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use iron_vault_kinds::{CredentialMaterial, KindError};
-use iron_vault_policy::{CatalogEntry, CredentialCatalog, CredentialName};
+use iron_vault_policy::{CatalogEntry, CredentialCatalog, CredentialKind, CredentialName};
 use thiserror::Error;
 
 use crate::{
@@ -115,6 +115,25 @@ pub enum VaultError {
         expected: CredentialName,
         /// The new record's name.
         found: CredentialName,
+    },
+    /// An update in place was given a record of another kind. An update runs unattended, so it changes material only; a
+    /// change of kind goes through `replace` or `login`, which assign a new record ID.
+    #[error("credential record {id} cannot change its kind from {expected} to {found} in an update in place")]
+    RecordKindChanged {
+        /// The record ID the update names.
+        id: RecordId,
+        /// The kind of the record held under it.
+        expected: CredentialKind,
+        /// The new record's kind.
+        found: CredentialKind,
+    },
+    /// An update in place was given a record with other permitted origins. An update runs unattended, and widening
+    /// where a secret may be sent needs owner presence
+    /// ([oauth.md, owner decision 2](../../../design/oauth.md#owner-decisions-2026-11-24)).
+    #[error("credential record {id} cannot change its permitted origins in an update in place")]
+    RecordOriginsChanged {
+        /// The record ID the update names.
+        id: RecordId,
     },
     /// The material breaks its kind's rules, so no record was built.
     #[error("the credential material is invalid: {0}")]

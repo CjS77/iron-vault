@@ -117,8 +117,11 @@ impl Vault {
     /// ([oauth.md § Rotating refresh](../../../../design/oauth.md#rotating-refresh)). `replace` assigns a new record ID
     /// by design; this is the write a refresh uses to store a new refresh token or refresh marker.
     ///
-    /// Refuses a record ID the manifest does not list, a damaged record (only `replace` repairs one), and a record
-    /// whose ID or name differs, each before any file is touched. The new file takes a new digest-named name, so the
+    /// An update in place changes only the record's material. It runs unattended, so it refuses a change of ID, name,
+    /// kind or permitted origins: widening origins needs owner presence
+    /// ([oauth.md, owner decision 2](../../../../design/oauth.md#owner-decisions-2026-11-24)), and a change of kind goes through
+    /// `replace` or `login`. It also refuses a record ID the manifest does not list and a damaged record (only `replace`
+    /// repairs one). Every refusal comes before any file is touched. The new file takes a new digest-named name, so the
     /// live file stays untouched until the commit. The report names any short secret in the new record.
     pub fn update_in_place(
         &mut self,
@@ -222,26 +225,15 @@ impl Vault {
     }
 
     /// Checks that `record` may update the record under `id` in place: the manifest lists `id`, its record is healthy,
-    /// and `record` keeps both its ID and its name.
+    /// and `record` differs from it in material only.
     fn check_in_place(&self, id: RecordId, record: &CredentialRecord) -> Result<(), VaultError> {
         let name = self.manifest.entries().get(&id).ok_or(VaultError::UnknownRecord(id))?.name();
-        if self.healthy.get(name).is_none_or(|held| held.id() != id) {
-            return Err(VaultError::RecordDamaged(name.clone()));
-        }
-        if record.id() != id {
-            return Err(VaultError::RecordIdChanged {
-                expected: id,
-                found: record.id(),
-            });
-        }
-        match record.name() == name {
-            true => Ok(()),
-            false => Err(VaultError::RecordNameChanged {
-                id,
-                expected: name.clone(),
-                found: record.name().clone(),
-            }),
-        }
+        let held = self
+            .healthy
+            .get(name)
+            .filter(|held| held.id() == id)
+            .ok_or_else(|| VaultError::RecordDamaged(name.clone()))?;
+        check_material_only(held, record)
     }
 
     /// Returns the record ID the manifest lists under `name`, whether its record is healthy or damaged.
@@ -361,6 +353,36 @@ pub(super) fn commit_manifest(lock: &StateDirLock, fs: &impl StoreFs, bytes: &[u
         } => VaultError::CommitUncertain(error),
         other => VaultError::Write(other),
     })
+}
+
+/// Refuses `record` unless it keeps `held`'s record ID, name, kind and permitted origins, so an update in place changes
+/// material only.
+fn check_material_only(held: &CredentialRecord, record: &CredentialRecord) -> Result<(), VaultError> {
+    let id = held.id();
+    if record.id() != id {
+        return Err(VaultError::RecordIdChanged {
+            expected: id,
+            found: record.id(),
+        });
+    }
+    if record.name() != held.name() {
+        return Err(VaultError::RecordNameChanged {
+            id,
+            expected: held.name().clone(),
+            found: record.name().clone(),
+        });
+    }
+    if record.kind() != held.kind() {
+        return Err(VaultError::RecordKindChanged {
+            id,
+            expected: held.kind(),
+            found: record.kind(),
+        });
+    }
+    match record.origins() == held.origins() {
+        true => Ok(()),
+        false => Err(VaultError::RecordOriginsChanged { id }),
+    }
 }
 
 fn new_record(name: CredentialName, material: CredentialMaterial, origins: PermittedOrigins) -> Result<CredentialRecord, VaultError> {
