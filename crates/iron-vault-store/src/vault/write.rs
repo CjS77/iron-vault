@@ -3,7 +3,7 @@
 //! ([spec §6](../../../../design/iron-vault-specification.md#6-credential-records-and-configuration),
 //! [spec §12](../../../../design/iron-vault-specification.md#12-configuration-approval-and-reload),
 //! [spec §13](../../../../design/iron-vault-specification.md#13-vault-structure-and-durable-writes)). The service runs
-//! them for `add`, `replace`, `rm` and `init`.
+//! them for `add`, `replace`, `rm` and `init`, and updates a record in place when a refresh stores its new state.
 //!
 //! Every write runs the same steps ([storage formats, "Writes"](../../../../design/storage-formats.md#writes)):
 //!
@@ -112,6 +112,29 @@ impl Vault {
         Ok((id, report.with_short_secrets(short)))
     }
 
+    /// Writes `record` over the healthy record the manifest lists under `id`, keeping its record ID and name, so the
+    /// routes and token slot keyed by that ID stay with it
+    /// ([oauth.md § Rotating refresh](../../../../design/oauth.md#rotating-refresh)). `replace` assigns a new record ID
+    /// by design; this is the write a refresh uses to store a new refresh token or refresh marker.
+    ///
+    /// Refuses a record ID the manifest does not list, a damaged record (only `replace` repairs one), and a record
+    /// whose ID or name differs, each before any file is touched. The new file takes a new digest-named name, so the
+    /// live file stays untouched until the commit. The report names any short secret in the new record.
+    pub fn update_in_place(
+        &mut self,
+        lock: &StateDirLock,
+        fs: &impl StoreFs,
+        id: RecordId,
+        record: CredentialRecord,
+    ) -> Result<WriteReport, VaultError> {
+        self.ensure_same_dir(lock)?;
+        self.check_in_place(id, &record)?;
+        let short = record.material().short_secrets();
+        let name = record.name().clone();
+        let report = self.write(lock, fs, self.prepare(lock, fs, Some(name), Some(record), Some(id))?)?;
+        Ok(report.with_short_secrets(short))
+    }
+
     /// Removes the record named `name`, healthy or damaged: commits a manifest without it, then removes its file.
     ///
     /// This performs an already authorized change: the caller checks owner presence and the routes that use the
@@ -196,6 +219,29 @@ impl Vault {
         let approval = approval_generations(lock, fs, &self.identity, &self.manifest)?;
         refuse_partial_restore(&self.manifest, approval)?;
         Ok(approval.map(|(state, _)| state))
+    }
+
+    /// Checks that `record` may update the record under `id` in place: the manifest lists `id`, its record is healthy,
+    /// and `record` keeps both its ID and its name.
+    fn check_in_place(&self, id: RecordId, record: &CredentialRecord) -> Result<(), VaultError> {
+        let name = self.manifest.entries().get(&id).ok_or(VaultError::UnknownRecord(id))?.name();
+        if self.healthy.get(name).is_none_or(|held| held.id() != id) {
+            return Err(VaultError::RecordDamaged(name.clone()));
+        }
+        if record.id() != id {
+            return Err(VaultError::RecordIdChanged {
+                expected: id,
+                found: record.id(),
+            });
+        }
+        match record.name() == name {
+            true => Ok(()),
+            false => Err(VaultError::RecordNameChanged {
+                id,
+                expected: name.clone(),
+                found: record.name().clone(),
+            }),
+        }
     }
 
     /// Returns the record ID the manifest lists under `name`, whether its record is healthy or damaged.

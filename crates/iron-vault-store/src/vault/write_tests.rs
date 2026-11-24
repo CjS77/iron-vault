@@ -178,12 +178,16 @@ fn replace_target(setup: &Setup, fs: &FaultFs, vault: &mut Vault) -> Result<(), 
     setup.replace(fs, vault, "target", 2).map(|_| ())
 }
 
+/// A record named `name` under `id` holding `material`.
+fn record_under(id: RecordId, name: &str, material: CredentialMaterial) -> CredentialRecord {
+    CredentialRecord::new(id, n(name), material, origins(name), Source::DirectEntry).unwrap()
+}
+
 /// Writes version 2 of `target` under its own record ID, as a rotating refresh rewrites an account record.
-fn rewrite_target(setup: &Setup, fs: &FaultFs, vault: &mut Vault) -> Result<(), VaultError> {
+fn update_target(setup: &Setup, fs: &FaultFs, vault: &mut Vault) -> Result<(), VaultError> {
     let id = vault.record_id_of(&n("target")).unwrap();
-    let record = CredentialRecord::new(id, n("target"), material("target", 2), origins("target"), Source::DirectEntry).unwrap();
-    let prepared = vault.prepare(&setup.lock, fs, Some(n("target")), Some(record), Some(id))?;
-    vault.write(&setup.lock, fs, prepared).map(|_| ())
+    let record = record_under(id, "target", material("target", 2));
+    vault.update_in_place(&setup.lock, fs, id, record).map(|_| ())
 }
 
 fn remove_target(setup: &Setup, fs: &FaultFs, vault: &mut Vault) -> Result<(), VaultError> {
@@ -201,7 +205,12 @@ fn operations() -> [(&'static str, Op, State, State); 4] {
             expected(&[("fresh", 1), ("keep", 1), ("target", 1)]),
         ),
         ("replace", replace_target, old.clone(), expected(&[("keep", 1), ("target", 2)])),
-        ("rewrite", rewrite_target, old.clone(), expected(&[("keep", 1), ("target", 2)])),
+        (
+            "update in place",
+            update_target,
+            old.clone(),
+            expected(&[("keep", 1), ("target", 2)]),
+        ),
         ("remove", remove_target, old, expected(&[("keep", 1)])),
     ]
 }
@@ -242,15 +251,19 @@ fn add_replace_and_remove_work_end_to_end_on_disk() {
 }
 
 #[test]
-fn a_rewrite_under_the_same_record_id_writes_a_new_file_and_removes_the_old_after_the_commit() {
-    let setup = Setup::new("write-rewrite");
+fn an_update_in_place_keeps_the_record_id_writes_a_new_file_and_removes_the_old_after_the_commit() {
+    let setup = Setup::new("write-update");
     let (fs, mut vault) = setup.seeded(&SEEDED);
     let id = vault.record_id_of(&n("target")).unwrap();
     let old = indexed_file(&vault, id);
+    let generation = vault.manifest().state_generation().get();
     let calls = fs.trace().len();
 
-    rewrite_target(&setup, &fs, &mut vault).unwrap();
+    update_target(&setup, &fs, &mut vault).unwrap();
 
+    assert_eq!(vault.manifest().state_generation().get(), generation + 1);
+    assert_eq!(vault.record(&n("target")).map(CredentialRecord::id), Some(id));
+    assert_eq!(state(&vault), expected(&[("keep", 1), ("target", 2)]));
     let new = indexed_file(&vault, id);
     assert_ne!(new, old);
     assert_eq!(StateFileName::record_parts(new.as_str()).map(|(file_id, _)| file_id), Some(id));
@@ -366,6 +379,112 @@ fn replace_and_remove_refuse_an_unknown_name_and_touch_no_file() {
         VaultError::UnknownName(n("venice"))
     );
     assert_eq!((fs.trace().len(), snapshot(&vault)), before);
+}
+
+/// Runs an update in place of `target` that must be refused with `refused`, checking it touched no file and left
+/// memory as it was.
+fn assert_update_refused(setup: &Setup, fs: &FaultFs, vault: &mut Vault, id: RecordId, record: CredentialRecord, refused: VaultError) {
+    let before = (fs.trace().len(), snapshot(vault));
+    assert_eq!(vault.update_in_place(&setup.lock, fs, id, record).unwrap_err(), refused);
+    assert_eq!((fs.trace().len(), snapshot(vault)), before);
+}
+
+#[test]
+fn an_update_in_place_refuses_an_unknown_record_id_and_touches_no_file() {
+    let setup = Setup::new("write-update-unknown");
+    let (fs, mut vault) = setup.seeded(&SEEDED);
+    let unknown = RecordId::new_random();
+    let record = record_under(unknown, "target", material("target", 2));
+    assert_update_refused(&setup, &fs, &mut vault, unknown, record, VaultError::UnknownRecord(unknown));
+}
+
+#[test]
+fn an_update_in_place_refuses_a_damaged_record_and_touches_no_file() {
+    let setup = Setup::new("write-update-damaged");
+    let (fs, vault) = setup.seeded(&SEEDED);
+    let id = vault.record_id_of(&n("target")).unwrap();
+    fs.remove_file(&setup.record_path(&vault, id)).unwrap();
+    let (mut vault, _) = setup.open(&fs).unwrap();
+    let record = record_under(id, "target", material("target", 2));
+    assert_update_refused(&setup, &fs, &mut vault, id, record, VaultError::RecordDamaged(n("target")));
+}
+
+#[test]
+fn an_update_in_place_refuses_a_record_under_another_id_and_touches_no_file() {
+    let setup = Setup::new("write-update-id");
+    let (fs, mut vault) = setup.seeded(&SEEDED);
+    let id = vault.record_id_of(&n("target")).unwrap();
+    let keep = vault.record_id_of(&n("keep")).unwrap();
+    let other = RecordId::new_random();
+    [other, keep].into_iter().for_each(|found| {
+        let record = record_under(found, "target", material("target", 2));
+        let refused = VaultError::RecordIdChanged { expected: id, found };
+        assert_update_refused(&setup, &fs, &mut vault, id, record, refused);
+    });
+}
+
+#[test]
+fn an_update_in_place_refuses_a_record_under_another_name_and_touches_no_file() {
+    let setup = Setup::new("write-update-name");
+    let (fs, mut vault) = setup.seeded(&SEEDED);
+    let id = vault.record_id_of(&n("target")).unwrap();
+    ["keep", "renamed"].into_iter().for_each(|name| {
+        let record = record_under(id, name, material(name, 2));
+        let refused = VaultError::RecordNameChanged {
+            id,
+            expected: n("target"),
+            found: n(name),
+        };
+        assert_update_refused(&setup, &fs, &mut vault, id, record, refused);
+    });
+}
+
+#[test]
+fn a_crash_at_each_point_of_an_update_in_place_opens_the_old_or_the_new_record_under_the_same_id() {
+    let setup = Setup::new("write-update-crash");
+    let trace = setup.op_trace(update_target);
+    let commit = setup.commit_index(&trace);
+    let record_rename = trace[..commit].iter().rposition(|call| call.op() == FsOp::Rename).unwrap();
+    let removal = trace.iter().rposition(|call| call.op() == FsOp::RemoveFile).unwrap();
+    // A step is durable once the directory fsync after it returns.
+    let synced = |i: usize| i + 2 + trace[i + 1..].iter().position(|call| call.op() == FsOp::SyncDir).unwrap();
+    let (old, new) = (expected(&[("keep", 1), ("target", 1)]), expected(&[("keep", 1), ("target", 2)]));
+    // Before the new file, after it, after the manifest commit, and after the old file's removal.
+    [0, synced(record_rename), synced(commit), synced(removal)]
+        .into_iter()
+        .for_each(|k| {
+            let context = format!("power cut after {k} calls");
+            let (fs, mut vault) = setup.seeded(&SEEDED);
+            let id = vault.record_id_of(&n("target")).unwrap();
+            fs.cut_power_after(fs.trace().len() + k);
+            let result = update_target(&setup, &fs, &mut vault);
+            fs.crash();
+            let (reopened, _) = setup.open(&fs).unwrap();
+            assert_eq!(reopened.record(&n("target")).map(CredentialRecord::id), Some(id), "{context}");
+            let state = setup.reopen_whole(&fs, &context);
+            let wanted = match k > commit {
+                true => &new,
+                false => &old,
+            };
+            assert_eq!(&state, wanted, "{context}");
+            assert!(result.is_err() || state == new, "{context}: an update that returned Ok was lost");
+        });
+}
+
+#[test]
+fn an_update_in_place_reports_a_short_secret_in_the_new_record() {
+    let setup = Setup::new("write-update-short");
+    let (fs, mut vault) = setup.seeded(&SEEDED);
+    let id = vault.record_id_of(&n("target")).unwrap();
+    let record = record_under(id, "target", CredentialMaterial::Static { key: "q7z".into() });
+    let report = vault.update_in_place(&setup.lock, &fs, id, record).unwrap();
+    assert_eq!(
+        report.short_secrets(),
+        [ShortSecret {
+            field: SecretField::Key,
+            len: 3
+        }]
+    );
 }
 
 #[test]

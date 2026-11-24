@@ -90,6 +90,32 @@ pub enum VaultError {
     /// `replace` and `remove` need a name the manifest lists.
     #[error("credential {0} does not exist")]
     UnknownName(CredentialName),
+    /// An update in place needs a record ID the manifest lists.
+    #[error("credential record {0} does not exist")]
+    UnknownRecord(RecordId),
+    /// An update in place refuses a damaged record: its contents are unknown, so only `replace` repairs it, under a
+    /// new record ID.
+    #[error("credential {0} is damaged; only replace repairs it")]
+    RecordDamaged(CredentialName),
+    /// An update in place was given a record under another record ID than the one it updates.
+    #[error("credential record {expected} cannot be updated in place by a record with ID {found}")]
+    RecordIdChanged {
+        /// The record ID the update names.
+        expected: RecordId,
+        /// The new record's ID.
+        found: RecordId,
+    },
+    /// An update in place was given a record under another name than the manifest lists for its record ID: a rename
+    /// would move the record's routes to another credential.
+    #[error("credential record {id} is named {expected}, so it cannot be updated in place under the name {found}")]
+    RecordNameChanged {
+        /// The record ID the update names.
+        id: RecordId,
+        /// The name the manifest lists for it.
+        expected: CredentialName,
+        /// The new record's name.
+        found: CredentialName,
+    },
     /// The material breaks its kind's rules, so no record was built.
     #[error("the credential material is invalid: {0}")]
     InvalidMaterial(KindError),
