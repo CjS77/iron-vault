@@ -12,7 +12,7 @@ restrict request content ([§1.4](#14-request-content-restrictions)), for every 
 [paste-back login](oauth.md#login): the service generates and retains the verifier, the authorization state and the
 pending login identity, and shows a consent URL whose redirect is a loopback address that nothing listens on. The
 owner consents in a browser and pastes back the address the browser was sent to. The service validates its state and
-redeems the code at the provider profile's token endpoint. The browser performs consent; the CLI only displays the
+redeems the code at the token endpoint of the client record's provider definition. The browser performs consent; the CLI only displays the
 service-provided authorization URL, relays the pasted address, and shows login status.
 
 Paste-back works the same for a local, Compose or remote service, so the service runs no redirect listener. The
@@ -20,12 +20,14 @@ verifier and code redemption never move into the CLI; a pasted address without t
 whose state does not match the pending exchange ends it. There is no device-code login: Google's device flow does not
 allow Gmail or Calendar scopes ([Google: allowed scopes](https://developers.google.com/identity/protocols/oauth2/limited-input-device#allowedscopes)).
 
-The owner picks a compiled-in [provider profile](oauth.md#provider-profiles), which fixes the authorization, token,
-revocation and account endpoints; no command or config names an endpoint. The owner supplies scopes, permitted
-resource origins inside the profile's resource hosts, and the OAuth client record at login. Store a confidential
+The owner supplies or approves the token endpoint when enrolling the client: a [provider definition](oauth.md#provider-definitions)
+file, shipped or written by the owner, names the authorization, token, revocation and account endpoints and picks from
+a few compiled-in mechanisms, and enrollment seals it into the OAuth client record. No config names an endpoint, and
+adding a provider needs no code. The owner supplies scopes, permitted resource origins within the definition's
+resource hosts, and the OAuth client record at login. Store a confidential
 client's ID and secret in their own [OAuth client record](oauth.md#records); never place the client secret in ordinary
 config. An OAuth account record references that record by record ID and cannot send its secret to another endpoint.
-All provider requests use the same controlled HTTPS client and a destination check against the profile.
+All provider requests use the same controlled HTTPS client and a destination check against the sealed definition.
 
 A first login, and a login again to the same verified account (issuer and subject) with the same client and no added
 scopes or origins, need no owner presence. A login that moves a record to another account or client, or widens its
@@ -54,8 +56,8 @@ The provider may invalidate the previous refresh token as soon as it issues a ne
 make that remote update atomic with a filesystem write. The service must narrow the failure window and treat an
 uncertain outcome as a new-login requirement.
 
-The transaction applies to a provider profile that rotates refresh tokens (`github-app` in v1). A non-rotating profile
-(`google`) writes nothing on refresh and sets no marker; if its response carries a refresh token anyway, the service
+The transaction applies to a provider definition with `rotation = "always"` (GitHub App in v1). One with `never`
+(Google) writes nothing on refresh and sets no marker; if its response carries a refresh token anyway, the service
 stores it with the completion write alone. The per-credential refresh lock is the [token slot](oauth.md#where-the-token-lives)'s
 mutex; the record writes also need the service-wide lock, which a refresh only tries and never waits on
 ([oauth.md](oauth.md#rotating-refresh)).
@@ -218,8 +220,8 @@ caller marker works regardless of whether the service uses a stored key, a minte
 |----------------------------|-------------------------------------------------------------------------------------------------------|-------------------------------------------------------------------------------------------------|-------|
 | `static`                   | Provider key                                                                                          | Fill the selected header or query slot; apply an optional fixed format such as `Bearer {}`      | v0    |
 | `basic`                    | Username and password                                                                                 | Write `Authorization: Basic base64(user:pass)`                                                  | v0    |
-| `oauth_client`             | Client ID, client secret, and provider profile                                                        | None: no route may name it; `oauth_refresh` records reference it                                | v1    |
-| `oauth_refresh`            | Refresh token, provider profile, scopes, resource origins, verified account, OAuth-client reference   | Cache an access token and refresh through the service-owned transaction; header slots only      | v1    |
+| `oauth_client`             | Client ID, client secret, and provider definition (endpoints and mechanisms), sealed at enrollment    | None: no route may name it; `oauth_refresh` records reference it                                | v1    |
+| `oauth_refresh`            | Refresh token, scopes, resource origins, verified account, refresh marker, OAuth-client reference     | Cache an access token and refresh through the service-owned transaction; header slots only      | v1    |
 | `oauth_client_credentials` | Client ID, client secret, token endpoint, resource origins, and scopes                                | Obtain and cache an access token                                                                | Later |
 | `jwt_bearer`               | Signing key, issuer/audience/claims policy, and permitted exchange endpoint                           | Sign an assertion and exchange it for an access token, for example for a Google service account | Later |
 | `jwt_self_signed`          | Signing key and bounded claim policy                                                                  | Mint a short-lived JWT for direct upstream use, such as an Apple APNs token                     | Later |
