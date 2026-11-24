@@ -42,7 +42,7 @@ sealed for the transfer:
 | `approval.age` | `approval.age` | encrypted, MAC'd with the approval key | the pinned approvers, the highest reserved version and the committed approval |
 | `config.toml` | the config directory's `config.toml` | holds no secret; its digest must equal the committed config digest in the MAC'd approval state | the destination approves it once for the new host instead of the owner copying it by hand ([The config](#the-config)) |
 | `approver-<approver ID>.age` | the same file, encrypted to the vault public key | a [bundled approver key](storage-formats.md#entries): opens only with the vault identity, which needs the export passphrase; the envelope inside is sealed to that approver's approval passphrase | the destination's first approval is signed by an approver the source already pinned |
-| `record-<record ID>.age` | the same file | encrypted to the vault public key; its digest is in the manifest | the credentials |
+| `record-<record ID>-<digest prefix>.age` | the same file, under the same name | encrypted to the vault public key; its digest is in the manifest, and the name's [digest prefix](storage-formats.md#manifest-payload-v1) must match it | the credentials |
 
 **Never carried**, and why:
 
@@ -350,7 +350,7 @@ which fsyncs the file, renames it and fsyncs its directory ([open question 5](#o
 | Step | What the service does | Durable change |
 |---|---|---|
 | 1 | Removes a leftover `recovery.toml` and a stale owner-lock file `locked-by-owner` on Uninitialized, as `init` does ([recovery.md](recovery.md#initialization), [vault-initialization.md](vault-initialization.md#discarding-an-unfinished-initialization)), or discards an unfinished vault. Writes the empty file `import.unfinished`. | `import.unfinished` |
-| 2 | Writes every record file, in ascending record ID, the bundle's bytes. | `record-<record ID>.age` |
+| 2 | Writes every record file, in ascending record ID, the bundle's bytes. | `record-<record ID>-<digest prefix>.age` |
 | 3 | Writes every approver key file, in ascending approver ID: the envelope inside its bundled approver key. | `approver-<approver ID>.age` |
 | 4 | Writes `approval.age`, the bundle's bytes. | `approval.age` |
 | 5 | Writes `config.toml` in the config directory, the bundle's bytes. | `config.toml` |
@@ -463,7 +463,8 @@ factor would slow an offline guess at a stolen bundle, at the cost of 1 GiB of l
 **Step 4 verifies** what the destination will trust, before any write: the manifest opens with the vault identity and
 names the header's vault ID; the approval state opens, names the same vault ID, pairs with the manifest and has a
 committed approval; the config's BLAKE2b-256 equals the committed config digest; the manifest's entries and the record
-entries name the same record IDs, and each record file's digest equals its entry's; the bundled approver keys name
+entries name the same record IDs, each record entry's digest prefix is its manifest entry's, and each record file's
+digest equals its entry's; the bundled approver keys name
 exactly the pinned software approvers, and each opens with the vault identity to an approver key envelope of at most
 `MAX_PASSPHRASE_ENVELOPE_LEN` with exactly one scrypt stanza and a work factor no higher than
 `MAX_PASSPHRASE_WORK_FACTOR`; and the counts equal the header's. Each failure names the check, never a byte of the

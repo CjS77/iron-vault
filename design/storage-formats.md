@@ -113,7 +113,7 @@ any of the rule failures above. Its errors name the rule or field that failed, n
 
 ### Size limit
 
-A record file, `record-<record id>.age`, is at most `MAX_RECORD_FILE_LEN` (64 KiB) on disk, and its payload at most
+A record file, `record-<record id>-<digest prefix>.age` (named as in the [manifest](#manifest-payload-v1)), is at most `MAX_RECORD_FILE_LEN` (64 KiB) on disk, and its payload at most
 64 KiB. A v0 record is a name of at most 64 bytes, a few origins of at most 263 bytes each and a key or username and
 password, so it is a few KiB even with dozens of origins; the limit leaves room for later kinds' keys and certificates.
 A longer file is a damaged record and is never read in full.
@@ -304,8 +304,15 @@ Each entry:
 | 32   | File digest: BLAKE2b-256 (unkeyed, 32-byte output) of the record file's ciphertext bytes |
 
 The digest covers the record file exactly as it sits on disk, so a record file replaced by a different ciphertext,
-even one that decrypts to the same record, no longer matches its entry. Record files are named `record-<record id>.age`; OAuth renames them
-`record-<record id>-<digest prefix>.age`, so a record can be rewritten under its own ID ([oauth.md](oauth.md#records)).
+even one that decrypts to the same record, no longer matches its entry.
+
+Record files are named `record-<record id>-<digest prefix>.age`: the record ID in lowercase hyphenated form, then the
+**digest prefix**, the first 8 bytes of the entry's file digest in lowercase hex. A record can then be rewritten under
+its own ID without touching the file the committed manifest names: a write makes the new file under its new name,
+commits the manifest, then removes the old file by the name the old entry gave it ([oauth.md](oauth.md#records)).
+Opening the vault reads each entry's file by its ID and digest prefix, so a file under another prefix is missing for
+that entry and unindexed. Only that exact form is a record file name; `record-<record id>.age` is a foreign file.
+Rust: `StateFileName::record`, `DigestPrefix`.
 
 A new vault's first manifest is at state generation 1 with peer generation 0 and no entries, written before any record
 file and before the approval state. Every later manifest takes its state generation from the
@@ -1083,11 +1090,13 @@ In this order, each exactly once unless the count says otherwise:
 | `approval.age` | 1 | The [approval state file](#approval-state-file-v1), byte for byte | `MAX_APPROVAL_STATE_LEN` (4 KiB) |
 | `config.toml` | 1 | The committed config, byte for byte; its BLAKE2b-256 is the approval state's committed config digest | `MAX_CONFIG_LEN` (60 KiB) |
 | `approver-<approver ID>.age` | the header's approver count, 1 to 16 | A bundled approver key (below), in ascending approver ID | `MAX_BUNDLED_APPROVER_LEN` (2 KiB) |
-| `record-<record ID>.age` | the header's record count, 0 to 4096 | A record file, byte for byte, in ascending record ID | `MAX_RECORD_FILE_LEN` (64 KiB) |
+| `record-<record ID>-<digest prefix>.age` | the header's record count, 0 to 4096 | A record file, byte for byte, under its state-directory name, in strictly ascending record ID | `MAX_RECORD_FILE_LEN` (64 KiB) |
 
 IDs in names are version 4 UUIDs in lowercase hyphenated form, as in the state directory. Lowercase hex sorts in the
-same order as the ID bytes, so ascending names and ascending IDs agree. Import parses each ID from its entry name and
-formats the state-directory file name from the parsed UUID, never from the name's bytes. Rust: `EntryName`, whose
+same order as the ID bytes, so ascending names and ascending IDs agree. A record ID appears in at most one entry,
+whatever its digest prefix. Import parses each ID, and each record's digest prefix, from its entry name and formats
+the state-directory file name from the parsed values, never from the name's bytes. A record entry whose digest prefix
+is not that of its manifest entry's digest counts as a missing record. Rust: `EntryName`, whose
 variants order as the table does.
 
 A **bundled approver key** is an [approver key envelope](#approver-key-envelope) encrypted again, so it sits under the
@@ -1155,7 +1164,8 @@ compressed fits too.
 ### Example
 
 The vault of the examples above, `3f2b8c1e-5d4a-4e6f-9a7b-1c2d3e4f5a6b`, with its one approver
-`8d1c6f0e-2b7a-4c59-9e3d-5a4b3c2d1e0f` and its one record `7c9e6679-7425-40de-944b-e07fc1f90ae7`. Its bundle header:
+`8d1c6f0e-2b7a-4c59-9e3d-5a4b3c2d1e0f` and its one record `7c9e6679-7425-40de-944b-e07fc1f90ae7`, whose file digest
+starts with the eight `11` bytes of the [manifest example](#manifest-payload-v1). Its bundle header:
 
 ```text
 49 56 42 48                                        magic "IVBH"
@@ -1177,7 +1187,7 @@ state, bundled approver key and record sizes here are illustrative; the exported
 | 3,072 | `approval.age` | 546 | `00000001042` | |
 | 4,608 | `config.toml` | 19 | `00000000023` | `010072` |
 | 5,632 | `approver-8d1c6f0e-2b7a-4c59-9e3d-5a4b3c2d1e0f.age` | 471 | `00000000727` | `015333` |
-| 6,656 | `record-7c9e6679-7425-40de-944b-e07fc1f90ae7.age` | 389 | `00000000605` | `014503` |
+| 6,656 | `record-7c9e6679-7425-40de-944b-e07fc1f90ae7-1111111111111111.age` | 389 | `00000000605` | `016200` |
 | 7,680 | end of archive | 1,024 | | |
 
 The archive is 8,704 bytes. `approval.age` takes two blocks after its header because 546 bytes do not fit in one.

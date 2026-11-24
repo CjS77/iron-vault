@@ -291,7 +291,7 @@ One file each, rather than one file holding several keys, because:
 - the approver prompt names one approver, so the service opens that approver's file alone: one scrypt run per answer,
   never a trial of each file in turn, each costing about a second and 256 MiB;
 - an enrollment and a removal each touch one file, and no change rewrites another approver's key;
-- it has the shape of record files, `record-<record ID>.age`.
+- it names each file by its ID, as record files do (`record-<record ID>-<digest prefix>.age`).
 
 Each software approver has its own approval passphrase, chosen when it is enrolled. Two may share one; the service does
 not check, because it would have to open every other key file to know.

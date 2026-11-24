@@ -18,7 +18,8 @@ The four directories of a protected install, with the main files in each:
 ```text
 /etc/iron-vault/            config directory      config.toml, config.toml.sig
 /var/lib/iron-vault/        state directory       identity.age, operational.age, recipients.age, approval.age,
-                                                  approver-<id>.age, manifest.age, record-<id>.age, recovery.toml
+                                                  approver-<id>.age, manifest.age, record-<id>-<digest prefix>.age,
+                                                  recovery.toml
 /var/log/iron-vault/        log directory         iron-vault.log
 /run/iron-vault/            runtime directory     admin.sock, request sockets such as proxy.sock
 ```
@@ -148,7 +149,7 @@ writes its own copy.
 | `approver-<id>.tpm` | A TPM key blob, one per TPM approver, mode `0600`: the wrapped key only the TPM that made it can load. It is not secret. |
 | `approval.age` | The approval state: the committed and highest reserved approval versions. |
 | `manifest.age` | The vault manifest: which credential records exist, sealed with a code only the vault identity can make. |
-| `record-<id>.age` | One credential record: its kind, secret and permitted origins. |
+| `record-<id>-<digest prefix>.age` | One credential record: its kind, secret and permitted origins. `<digest prefix>` is the first 8 bytes of the file's digest in the manifest, in hex, so a rewritten record gets a new name. |
 | `recovery.toml` | When `recovery check` last proved the recovery key. Holds no secret. |
 | `init.unfinished` | An empty marker of an `init` that has not finished. `init` run again discards it. |
 | `import.unfinished` | An empty marker of an `import` that has not finished. While it is there `unlock` refuses; `import` or `init` run again discards it. |
@@ -199,7 +200,7 @@ mode rules above protect them.
   because its version is below the committed one. To recover, approve a good config:
   `iron-vault config approve dev-config.toml`. See
   [Tamper detection and recovery](../cookbook/tamper-detection.md).
-- **`manifest.age` and `record-<id>.age`.** Anyone with the vault's public key can write a file that looks like a
+- **`manifest.age` and `record-<id>-<digest prefix>.age`.** Anyone with the vault's public key can write a file that looks like a
   credential record, so a record is trusted only when the manifest lists it. A record file the manifest does not list
   is never loaded (`vault.unindexed-file`). A listed record that is missing, swapped for another or unreadable is
   reported as damaged (`vault.record-damaged`); only the routes that use it answer `503`. `iron-vault replace` writes

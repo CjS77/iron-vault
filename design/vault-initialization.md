@@ -72,7 +72,7 @@ bytes are compared with the initial config (below). The checks run in this order
    [import](migration-bundle.md#the-unfinished-import), if the state directory holds no file but the lock file, a
    `lost+found` directory, stale temp files, the files an import writes (`import.unfinished`, `identity.age`,
    `recipients.age`, `operational.age`, `manifest.age`, `approval.age`, any number of approver key envelopes
-   `approver-<approver ID>.age` and of record files `record-<record ID>.age`), `recovery.toml` and `locked-by-owner`, and
+   `approver-<approver ID>.age` and of record files `record-<record ID>-<digest prefix>.age`), `recovery.toml` and `locked-by-owner`, and
    the config directory holds no config file but `config.toml`, whatever its bytes. Otherwise it is Unrecognized: a
    foreign file, `recipients.age.staged`, a TPM key blob, or `config.toml.sig`, `config.toml.pending` or
    `config.toml.sig.staged` makes it so.
