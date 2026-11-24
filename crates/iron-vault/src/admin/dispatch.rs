@@ -4,8 +4,7 @@
 //! `unknown-command`.
 //!
 //! `ping`, `lock`, `status`, `caller-token` and the `login` placeholder are handled in this module, because each is a
-//! few lines. Every other
-//! command has a module of its own.
+//! few lines. Every other command has a module of its own.
 
 use std::collections::BTreeMap;
 use std::future::{self, Future};
@@ -73,8 +72,8 @@ impl Handlers {
     /// Registers the running service's handlers: [`standard`](Self::standard)'s, for `service`'s profile, then
     /// `status`, `unlock`, `lock`, `config approve`, `add`, `replace`, `init`, `list`, `rm`, `recovery check`,
     /// `recipient list`, `recipient add`, `recipient remove`, `forget-machine`, `approver list`, `approver add`,
-    /// `approver remove`, `export`, `import`, `reset` and the `login` placeholder. Each handler that acts on the service holds a clone of
-    /// `service`.
+    /// `approver remove`, `export`, `import`, `reset` and the `login` placeholder. Each handler that acts on the service
+    /// holds a clone of `service`.
     pub fn for_service<F: StoreFs + Send + Sync + 'static>(service: &Arc<ServiceContext<F>>) -> Self {
         Self::standard(service.paths().profile)
             .with(AdminCommand::Status, Status(Arc::clone(service)))

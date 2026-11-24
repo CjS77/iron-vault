@@ -965,7 +965,7 @@ pub enum ErrorCode {
     /// repeats the pasted value.
     ConsentRefused = 57,
     /// `login`: the token request or the account request failed, was refused, or its response did not parse; the
-    /// message names the request and the HTTP status or error kind, never a response byte.
+    /// message names the request (token or account) and the HTTP status or error kind, never a response byte.
     ProviderRequestFailed = 58,
     /// `login`: the provider's response does not verify an account by the definition's mechanism; the message names the
     /// check that failed.
