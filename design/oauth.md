@@ -72,26 +72,41 @@ code. Rust: `ProviderDefinition` in `iron-vault-policy`.
 |---|---|
 | `authorize` | Authorization endpoint |
 | `token` | Token endpoint |
-| `redirect` | Loopback redirect `http://127.0.0.1:<port>/`; default `http://127.0.0.1:42213/` |
-| `authorize_params` | Fixed extra consent-URL parameters, such as Google's `access_type = "offline"` |
+| `redirect` | Loopback redirect, exactly `http://127.0.0.1:<port>/`; default `http://127.0.0.1:42213/` |
+| `authorize_params` | Fixed extra consent-URL parameters, such as Google's `access_type = "offline"`; never one the service sets |
 | `scopes` | `required` (login needs a `--scope`), `optional`, or `none` (`--scope` refused: a GitHub App's permissions are set on the app) |
 | `add_scopes` | Scopes every login requests, such as `["openid", "email"]` |
 | `account` | How login proves the account: one of the account mechanisms below |
 | `rotation` | `never` or `always` |
 | `client_auth` | `client_secret_post` or `client_secret_basic` |
 | `revoke` | `{ style = "rfc7009", url = "…" }` or `{ style = "none" }` |
-| `resource_hosts` | Host patterns an account record's origins must match: a host, or `*.` and a domain |
+| `resource_hosts` | Host patterns an account record's origins must match: a DNS name, or `*.` and one (see Resource hosts below) |
 | `min_retry_seconds` | The minimum interval between refresh attempts after a failure; default 60 for `never`, 300 for `always` |
 
-Every endpoint is HTTPS, with no user info, query or fragment. Enrollment refuses a definition with an unknown field, an
-unknown mechanism or an endpoint that isn't HTTPS.
+Enrollment refuses a definition with an unknown field or mechanism, or with any of these:
+- an endpoint that isn't HTTPS, or has user info, a query or a fragment;
+- a `redirect` other than `http://127.0.0.1:<port>/`: scheme `http`, the IPv4 loopback literal, an explicit port from
+  1 to 65535, path `/`, and no user info, query or fragment. Nothing listens there, and the owner pastes the address
+  back, so a name that DNS could resolve elsewhere, or a path or query, would only add places for a code to leak;
+- an `authorize_params` key that the service sets itself (`response_type`, `client_id`, `redirect_uri`, `scope`,
+  `state`, `code_challenge` or `code_challenge_method`), compared ignoring ASCII case, so a definition can't replace
+  the state, the PKCE challenge or the redirect;
+- a `resource_hosts` pattern that breaks the rules below.
+
+**Resource hosts.** A pattern is a lowercase DNS name, which matches only that host, or `*.` and a DNS name. The `*`
+is the whole leftmost label and matches exactly one label, as in a TLS certificate: `*.example.com` matches
+`api.example.com`, but neither `example.com` nor `a.b.example.com`. A name that is a public suffix, whether bare or
+after `*.`, is refused, since its subdomains belong to many owners: `com`, `co.uk`, `github.io` and `googleapis.com`
+are all on the [Public Suffix List](https://publicsuffix.org/), counting its private section. The service checks
+against a copy of the list built into it; the implementing ticket settles where that copy comes from and how it is
+kept current. The check runs at enrollment only, so a sealed definition doesn't change meaning when the list does.
 
 The mechanisms are code, and there are few of them:
 
 | Mechanism | Values |
 |---|---|
 | Account | `{ style = "id_token", issuers = […] }`: the token response's OpenID Connect `id_token` ([Login](#login) step 5). `{ style = "userinfo", url = "…", subject = "<field>", display = "<field>" }`: one GET with the new access token, where `subject` and `display` name top-level fields of the JSON answer and the issuer is the URL's origin. |
-| Rotation | `never`: a refresh writes nothing. `always`: every refresh runs the [rotation transaction](#rotating-refresh). A provider that rotates only sometimes is `always`. |
+| Rotation | `never`: a refresh writes nothing, unless the response carries a refresh token. `always`: every refresh runs the [rotation transaction](#rotating-refresh). A provider that rotates only sometimes is `always`. |
 | Client authentication | `client_secret_post`: in the form body. `client_secret_basic`: HTTP Basic. |
 | Revocation | `rfc7009`: `POST` the token to the URL ([RFC 7009](https://www.rfc-editor.org/rfc/rfc7009)). `none`: the service tells the owner to revoke at the provider. |
 
@@ -127,7 +142,7 @@ account = { style = "id_token", issuers = ["https://accounts.google.com", "accou
 rotation = "never"
 client_auth = "client_secret_post"
 revoke = { style = "rfc7009", url = "https://oauth2.googleapis.com/revoke" }
-resource_hosts = ["*.googleapis.com"]
+resource_hosts = ["gmail.googleapis.com", "www.googleapis.com"]
 ```
 
 ```toml
@@ -158,7 +173,9 @@ days only to an External app in Testing
 ([Google: refresh token expiration](https://developers.google.com/identity/protocols/oauth2#expiration)). Gmail
 scopes are revoked when the user changes their password. A token unused for six months expires, which a working route
 never reaches. There are at most 100 live refresh tokens per account per client; a new login past that silently
-retires the oldest, which is one more reason to refuse two records for one client and account.
+retires the oldest, which is one more reason to refuse two records for one client and account. `googleapis.com` is a
+public suffix, so the shipped definition names Gmail's host and `www.googleapis.com`, which Calendar uses; another
+Google API host needs a definition that names it.
 
 ## Records
 
@@ -205,8 +222,9 @@ sudo iron-vault add google_client --kind oauth-client --provider google
 sudo iron-vault add acme_client --kind oauth-client --provider ./acme.toml
 ```
 
-The CLI sends the definition, shipped or read from the file, with the request. The service validates it, shows a summary
-of its endpoints and mechanisms, and prompts for the client ID and then the client secret, with echo off for the secret.
+The CLI sends the definition, shipped or read from the file, with the request. The service validates it and shows a
+summary of all that the record will seal: every endpoint, the redirect, the `authorize_params`, the mechanisms and the
+resource hosts. It then prompts for the client ID and then the client secret, with echo off for the secret.
 It seals all of it into the record. Like `add`, it needs no owner presence: a client record on its own reaches nothing,
 and an account record can move to another client only with presence. `rm` and `replace` of a client record that an
 account record still references are refused; to change a client secret or a definition, enroll a new client record and
@@ -468,14 +486,16 @@ state, verifier, client secret or provider response body.
   its verified account, so the owner sees whose mailbox a route reaches before approving it. Their limit: a first
   login asks for no presence, and the compromised CLI that pastes the code also sends `--account`, so the account
   check stops a mistake but not this attack. What stops it is the approval summary alone. A config can't name a
-  credential the vault lacks ([spec §12](iron-vault-specification.md#12-configuration-approval-and-reload)), so no route reaches a new
-  record until an approval that shows its verified account, and the owner has to read it there. A compromised desktop
-  can fake that screen too, as it can any presence summary.
+  credential the vault lacks ([spec §12](iron-vault-specification.md#12-configuration-approval-and-reload)), so no
+  route reaches a new record until an approval that shows its verified account, and the owner has to read it there. A
+  compromised desktop can fake that screen too, as it can any presence summary.
 - **Token endpoint substitution.** Endpoints are sealed into the client record at enrollment, which shows them;
   no config names one, and a provider request's URL must equal one of them. Pointing an existing account at other
   endpoints means another client record, which needs owner presence at login.
 - **A hostile definition file.** Whoever enrolls a client is an admin principal, and the secret a bad file would
-  leak is the one that admin types. The summary at enrollment shows every endpoint.
+  leak is the one that admin types. The summary at enrollment shows every endpoint, the redirect and the resource
+  hosts, and the validation refuses a non-loopback redirect, a service-set consent parameter and a public-suffix
+  resource host.
 - **Sending the token elsewhere.** An access token goes only into a caller request that passed the final check against
   the account record's origins, which match the client record's `resource_hosts`.
 - **Refresh storms.** The rate limit is charged before acquiring; refresh is single-flight; the minimum retry interval
@@ -495,8 +515,10 @@ From [future spec §1.5](future-specifications.md#15-v1-release-checks), as this
   state that doesn't match; an `error` in the address; an account that doesn't match `--account`; scopes unticked.
 - A provider request to any URL not in the client record's definition is refused before it is sent.
 - A custom definition (a mock OIDC provider with `client_secret_basic`) enrolls, logs in and refreshes; a definition
-  with an unknown field or an `http` endpoint is refused; a rotating mock declared `never` ends in needs-login, never
-  a wrong send.
+  with an unknown field, an `http` endpoint, a redirect other than `http://127.0.0.1:<port>/`, a service-set
+  `authorize_params` key, or a public-suffix resource host (`*.com`, `*.github.io`) is refused; `*.example.com`
+  admits `api.example.com` and refuses `a.b.example.com` at login; a rotating mock declared `never` ends in
+  needs-login, never a wrong send.
 - Concurrent requests during a refresh make one provider request; the minimum retry interval holds under a stream of
   `401`s.
 - Crashes before the refresh request, after the provider's response, during the record write and after the directory
