@@ -41,7 +41,8 @@ or changed scopes require explicit re-consent where the provider needs it.
 
 The service caches access tokens only inside protected service memory and renews them shortly before expiration.
 It serializes refresh per credential; concurrent requests wait for one result instead of rotating the same refresh
-token multiple times. A configurable expiry margin must account for clock and network uncertainty.
+token multiple times. A configurable expiry margin must account for clock and network uncertainty: the provider
+definition's `refresh_margin_seconds` ([oauth.md](oauth.md#provider-definitions)).
 
 On an upstream `401`, v1 invalidates the cached access token only if it is still the one the request used, and
 returns the `401` to the caller without sending the request again ([oauth.md](oauth.md#upstream-401)). The caller

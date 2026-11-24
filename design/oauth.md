@@ -82,6 +82,7 @@ code. Rust: `ProviderDefinition` in `iron-vault-policy`.
 | `revoke` | `{ style = "rfc7009", url = "…" }` or `{ style = "none" }` |
 | `resource_hosts` | Host patterns an account record's origins must match: a DNS name, or `*.` and one (see Resource hosts below) |
 | `min_retry_seconds` | The minimum interval between refresh attempts after a failure; default 60 for `never`, 300 for `always` |
+| `refresh_margin_seconds` | How long before expiry a refresh starts; default 300, from 30 to 1800 (see Timing below) |
 
 Enrollment refuses a definition with an unknown field or mechanism, or with any of these:
 - an endpoint that isn't HTTPS, or has user info, a query or a fragment;
@@ -91,7 +92,8 @@ Enrollment refuses a definition with an unknown field or mechanism, or with any 
 - an `authorize_params` key that the service sets itself (`response_type`, `client_id`, `redirect_uri`, `scope`,
   `state`, `code_challenge` or `code_challenge_method`), compared ignoring ASCII case, so a definition can't replace
   the state, the PKCE challenge or the redirect;
-- a `resource_hosts` pattern that breaks the rules below.
+- a `resource_hosts` pattern that breaks the rules below;
+- a `refresh_margin_seconds` below 30 or above 1800.
 
 **Resource hosts.** A pattern is a lowercase DNS name, which matches only that host, or `*.` and a DNS name. The `*`
 is the whole leftmost label and matches exactly one label, as in a TLS certificate: `*.example.com` matches
@@ -120,9 +122,13 @@ No token goes anywhere it shouldn't.
 
 Every flow is authorization code with PKCE (`S256`). Every provider request sends `Accept: application/json` and
 `User-Agent: iron-vault`. A response with an `error` field is an error whatever its HTTP status, since GitHub answers
-some errors with HTTP 200. Lifetimes come from each response's `expires_in`. A refresh starts 5 minutes before expiry
-for `never`, and at half the lifetime for `always`, so a long admin prompt can't starve it ([Rotating
-refresh](#rotating-refresh)).
+some errors with HTTP 200. Lifetimes come from each response's `expires_in`.
+
+**Timing.** The refresh margin is how much lifetime a token must have left to be used without a refresh. It is
+`refresh_margin_seconds` for `never`. For `always` it is the larger of that and half the lifetime, so a long admin
+prompt can't starve a rotating refresh of the service-wide lock ([Rotating refresh](#rotating-refresh)). The margin
+covers clock and network uncertainty: under 30 seconds can't cover a slow token request, and over 1800 would refresh
+Google's one-hour token before half its life has passed.
 
 ### Shipped definitions
 
@@ -223,10 +229,10 @@ sudo iron-vault add acme_client --kind oauth-client --provider ./acme.toml
 ```
 
 The CLI sends the definition, shipped or read from the file, with the request. The service validates it and shows a
-summary of all that the record will seal: every endpoint, the redirect, the `authorize_params`, the mechanisms and the
-resource hosts. It then prompts for the client ID and then the client secret, with echo off for the secret.
-It seals all of it into the record. Like `add`, it needs no owner presence: a client record on its own reaches nothing,
-and an account record can move to another client only with presence. `rm` and `replace` of a client record that an
+summary of all that the record will seal: every endpoint, the redirect, the `authorize_params`, the mechanisms, the
+resource hosts and the timing. It then prompts for the client ID and then the client secret, with echo off for the
+secret. It seals all of it into the record. Like `add`, it needs no owner presence: a client record on its own reaches
+nothing, and an account record can move to another client only with presence. `rm` and `replace` of a client record that an
 account record still references are refused; to change a client secret or a definition, enroll a new client record and
 sign each account in again with it.
 
