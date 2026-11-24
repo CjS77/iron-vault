@@ -243,8 +243,10 @@ The service encrypts and authenticates these fields together in each credential 
 - Operational state, such as a durable refresh-in-progress marker when OAuth is added.
 
 The service sets these fields during `add`, `login`, or an explicitly authorized replacement. Changing allowed
-hosts, ports, token endpoint, scopes, or source execution settings requires re-entry of the credential or a new
-login and owner authorization. A configuration edit cannot make an existing secret eligible for a new origin.
+hosts, ports, token endpoint or source execution settings requires re-entry of the credential and owner
+authorization. An OAuth account record changes only by a new login, which needs owner authorization when it moves
+the record to another account or client, or when widening scopes or origins ([oauth.md](oauth.md#login)). A
+configuration edit cannot make an existing secret eligible for a new origin.
 Automatic token rotation preserves these restrictions.
 
 Configuration contains:
