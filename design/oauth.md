@@ -147,8 +147,8 @@ RFC 7009, so the GitHub App definition says `none`, and the owner revokes under 
 GitHub sends an 8-hour access token and a 6-month refresh token; Google sends a 1-hour access token.
 
 **Redirect.** Both shipped definitions use `http://127.0.0.1:42213/`. Nothing listens there: the browser shows a
-connection error, and its
-address bar holds the code and state the owner pastes back. Google accepts any loopback port for a Desktop client.
+connection error, and its address bar holds the code and state the owner pastes back. Google accepts any loopback
+port for a Desktop client.
 GitHub's flexible loopback port is documented for OAuth Apps but not for GitHub Apps, so the GitHub App's callback URL
 is registered as exactly this address. If some program on the owner's machine does listen on that port, it sees a
 code it can't redeem ([Threats](#threats)).
@@ -209,9 +209,8 @@ The CLI sends the definition, shipped or read from the file, with the request. T
 of its endpoints and mechanisms, and prompts for the client ID and then the client secret, with echo off for the secret.
 It seals all of it into the record. Like `add`, it needs no owner presence: a client record on its own reaches nothing,
 and an account record can move to another client only with presence. `rm` and `replace` of a client record that an
-account
-record still references are refused; to change a client secret or a definition, enroll a new client record and sign each
-account in again with it.
+account record still references are refused; to change a client secret or a definition, enroll a new client record and
+sign each account in again with it.
 
 ## Login
 
@@ -370,8 +369,8 @@ the transaction, since both take the same lock.
 ### Needs login
 
 **Needs login** is a credential standing: the account record holds no refresh token the service may use, and only a
-new login clears it. Routes naming it answer `503` with the fixed body `service unavailable`, and the audit log's reason is
-`credential_needs_login`. Other routes keep serving, and `status` and `list` show it with its cause.
+new login clears it. Routes naming it answer `503` with the fixed body `service unavailable`, and the audit log's
+reason is `credential_needs_login`. Other routes keep serving, and `status` and `list` show it with its cause.
 
 - Durable when the record's marker is set: found again at every start until a login.
 - Otherwise held in the token slot only. After a restart the service tries the refresh token again and, if the
