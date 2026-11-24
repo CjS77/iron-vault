@@ -558,8 +558,10 @@ The configured slot is the only injection location:
 - Basic slot: remove caller `Authorization` headers and write one `Basic` value derived from the stored username and password.
 
 For caller-forwarded requests, the service never inserts credentials into a body, URL path, unrelated header, or
-unrelated parameter. Service-owned OAuth exchanges may send credentials in a provider-defined body, but only to
-the separately enrolled token endpoint ([future spec §1.1](future-specifications.md#11-service-owned-consent)). Header formats must have one substitution point and must not permit
+unrelated parameter. Service-owned OAuth exchanges may send credentials in a provider-defined body or header, but
+only to the endpoints of the provider definition sealed in the OAuth client record
+([provider requests](oauth.md#provider-requests), [future spec §1.1](future-specifications.md#11-service-owned-consent)).
+Header formats must have one substitution point and must not permit
 CR or LF injection. Slot names must not collide with caller-authentication headers or transport-control headers.
 A marker that names another credential in the selected slot causes rejection. A missing or ordinary SDK
 placeholder may be replaced by the
