@@ -535,12 +535,22 @@ fn gmail_result() -> LoginResult {
     }
 }
 
+/// The request a scripted `login` service received and the pasted address it was answered with.
+type Seen = Option<(AdminRequest, Vec<u8>)>;
+
+/// How a scripted `login` went: the client's result, what the console showed and what the service saw.
+struct LoginRun {
+    result: Result<AdminResponse, ClientError>,
+    shown: Vec<Shown>,
+    seen: Seen,
+}
+
 /// A scripted `login` service: the consent URL notice, the paste prompt with echo on, `progress` notices `pause` apart,
 /// then the result. It records the request and the pasted answer.
 struct ScriptedLogin {
     progress: usize,
     pause: Duration,
-    seen: Arc<Mutex<Option<(AdminRequest, Vec<u8>)>>>,
+    seen: Arc<Mutex<Seen>>,
 }
 
 impl AdminHandler for ScriptedLogin {
@@ -565,11 +575,8 @@ impl AdminHandler for ScriptedLogin {
 }
 
 /// Runs `login` against `service` on a client whose socket reads time out after `timeout`, answering from a recording
-/// console; returns the result, what the console showed and what the service saw.
-fn run_login(
-    service: ScriptedLogin,
-    timeout: Duration,
-) -> (Result<AdminResponse, ClientError>, Vec<Shown>, Option<(AdminRequest, Vec<u8>)>) {
+/// console.
+fn run_login(service: ScriptedLogin, timeout: Duration) -> LoginRun {
     let seen = Arc::clone(&service.seen);
     let (mut client, server) = UnixStream::pair().unwrap();
     client.set_read_timeout(Some(timeout)).unwrap();
@@ -579,7 +586,11 @@ fn run_login(
     drop(client);
     served.join().unwrap();
     let seen = seen.lock().unwrap().take();
-    (result, console.0, seen)
+    LoginRun {
+        result,
+        shown: console.0,
+        seen,
+    }
 }
 
 #[test]
@@ -589,7 +600,7 @@ fn login_shows_the_consent_url_takes_the_paste_shows_progress_then_the_result() 
         pause: Duration::ZERO,
         seen: Arc::default(),
     };
-    let (result, shown, seen) = run_login(service, SOCKET_TIMEOUT);
+    let LoginRun { result, shown, seen } = run_login(service, SOCKET_TIMEOUT);
     match result.unwrap() {
         AdminResponse::Login(result) => assert_eq!(result, gmail_result()),
         other => panic!("expected a login result, got {other:?}"),
@@ -616,7 +627,7 @@ fn each_notice_restarts_the_socket_timeout() {
         pause: Duration::from_millis(150),
         seen: Arc::default(),
     };
-    let (result, shown, _) = run_login(service, Duration::from_millis(400));
+    let LoginRun { result, shown, .. } = run_login(service, Duration::from_millis(400));
     assert!(matches!(result, Ok(AdminResponse::Login(_))), "{result:?}");
     assert_eq!(
         shown.iter().filter(|shown| **shown == Shown::Notice(EXCHANGING.to_owned())).count(),
@@ -631,7 +642,7 @@ fn a_step_longer_than_the_timeout_with_no_notice_times_out() {
         pause: Duration::from_millis(600),
         seen: Arc::default(),
     };
-    let (result, _, _) = run_login(service, Duration::from_millis(200));
+    let LoginRun { result, .. } = run_login(service, Duration::from_millis(200));
     assert!(matches!(result, Err(ClientError::TimedOut)), "{result:?}");
 }
 
