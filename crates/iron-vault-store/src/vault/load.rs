@@ -69,8 +69,8 @@ pub(super) fn load_records(
     })
 }
 
-/// Reads the record file `entry` vouches for, named by its record ID and digest prefix, and checks its digest. Only then does it decrypt and decode the file, and
-/// check that it is the record the entry names.
+/// Reads the record file `entry` vouches for, named by its record ID and digest prefix, and checks its digest. Only then
+/// does it decrypt and decode the file, and check that it is the record the entry names.
 ///
 /// Anyone with the vault's public key can write a well-formed, validly encrypted record file, so the manifest digest is
 /// the only proof that a file is the one the vault wrote. A file whose digest differs is reported as substituted and is

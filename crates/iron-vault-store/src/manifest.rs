@@ -12,8 +12,8 @@
 //! manifest.age  (MAC'd with the manifest key)        state directory
 //! ┌───────────────────────────────────────────────┐
 //! │ vault ID, state generation, peer generation   │
-//! │ record ID 1 ─▶ credential name, file digest ──┼──▶ record-<record ID 1>.age   BLAKE2b-256 of its bytes
-//! │ record ID 2 ─▶ credential name, file digest ──┼──▶ record-<record ID 2>.age   must equal the digest
+//! │ record ID 1 ─▶ credential name, file digest ──┼──▶ record-<record ID 1>-<digest prefix 1>.age   BLAKE2b-256 of its bytes
+//! │ record ID 2 ─▶ credential name, file digest ──┼──▶ record-<record ID 2>-<digest prefix 2>.age   must equal the digest
 //! └───────────────────────────────────────────────┘
 //! ```
 //!

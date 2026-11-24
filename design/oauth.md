@@ -212,7 +212,7 @@ byte layout is settled in [storage-formats.md](storage-formats.md) by the ticket
 rules as version 1: one encoding per record, decoding refuses anything that isn't that encoding, and errors never
 name a secret byte.
 
-**Record file names carry the digest.** v0 named a record file `record-<record id>.age`. A rotation must replace an
+**Record file names carry the digest.** Record files were first named `record-<record id>.age`. A rotation must replace an
 account record's refresh token and keep its record ID, so that its routes and token slot stay with it. Rewriting
 `record-<id>.age` in place would overwrite the live file before the manifest commit, and a crash between the two
 would leave a digest mismatch, read as a substituted record. Record files are therefore named

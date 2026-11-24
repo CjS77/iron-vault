@@ -8,7 +8,8 @@
 //!
 //! ```text
 //!  1  discard leftovers, write import.unfinished   ← after this, a failure leaves the vault Unfinished
-//!  2  record-<record ID>.age        the bundle's bytes, ascending record ID
+//!  2  record-<record ID>-<digest prefix>.age
+//!                                   the bundle's bytes, ascending record ID
 //!  3  approver-<approver ID>.age    the envelope inside each bundled approver key
 //!  4  approval.age                  the bundle's bytes
 //!  5  config.toml                   the bundle's bytes

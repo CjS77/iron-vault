@@ -106,7 +106,9 @@ impl OpenReport {
         &self.damaged_records
     }
 
-    /// Each `record-*.age` file the manifest does not list; none was loaded.
+    /// Each file with a record file name, `record-<record ID>-<digest prefix>.age`, that the manifest does not list,
+    /// including a listed record ID's file under another digest prefix; none was loaded. A malformed `record-*.age` name
+    /// is a foreign file and is not reported here.
     pub fn unindexed(&self) -> &BTreeSet<StateFileName> {
         &self.unindexed
     }

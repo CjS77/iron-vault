@@ -10,7 +10,7 @@
 //!
 //! ```text
 //! vault passphrase ──▶ operational.age ──┐
-//! recovery key ──────────────────────────┼──▶ identity.age ──▶ vault identity ──▶ manifest.age ──▶ record-<id>.age …
+//! recovery key ──────────────────────────┼──▶ identity.age ──▶ vault identity ──▶ manifest.age ──▶ record-<id>-<digest prefix>.age …
 //! host unlock identity ──────────────────┘    (one stanza       (in memory          (names and        (one credential
 //!                                              per recipient)    only)              digests records)   each)
 //! ```

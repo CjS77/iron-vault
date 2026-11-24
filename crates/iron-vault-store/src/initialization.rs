@@ -370,7 +370,7 @@ pub(crate) enum Entry {
     RecoveryRecord,
     /// `locked-by-owner`: part of no vault, so it blocks nothing. Every discard removes it.
     OwnerLock,
-    /// A `record-*.age` file. An import writes any number, an initialization none.
+    /// A record file, `record-<record ID>-<digest prefix>.age`. An import writes any number, an initialization none.
     Record,
     /// Another store-owned file that neither an initialization nor an import writes, such as `recipients.age.staged`
     /// or an approver's `.tpm` key blob. It is part of the vault beside a manifest, and a blocker beside either marker:

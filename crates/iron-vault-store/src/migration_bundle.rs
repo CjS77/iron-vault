@@ -13,7 +13,8 @@
 //! approval.age             byte for byte from the state directory
 //! config.toml              the committed config, byte for byte
 //! approver-<ID>.age …      1 to 16 bundled approver keys, ascending approver ID
-//! record-<ID>.age …        0 to 4096 record files, ascending record ID
+//! record-<ID>-<digest prefix>.age …
+//!                          0 to 4096 record files, ascending record ID
 //! two zero blocks          the end of the archive
 //! ```
 //!

@@ -217,11 +217,6 @@ impl DigestPrefix {
         Self(prefix)
     }
 
-    /// Returns the bytes of the prefix.
-    pub fn as_bytes(&self) -> &[u8; Self::LEN] {
-        &self.0
-    }
-
     /// Parses exactly 16 lowercase hex digits, the form [`fmt::Display`] writes.
     fn parse(text: &str) -> Option<Self> {
         // `from_str_radix` alone would accept upper case and a leading `+`, so every byte is checked first.
@@ -328,10 +323,7 @@ mod tests {
         let name = StateFileName::record(&id, DigestPrefix::of(&digest()));
         assert_eq!(name.as_str(), "record-7c9e6679-7425-40de-944b-e07fc1f90ae7-0123456789abcdef.age");
         assert_eq!(StateFileName::record_parts(name.as_str()), Some((id, DigestPrefix::of(&digest()))));
-        assert_eq!(
-            DigestPrefix::of(&digest()).as_bytes(),
-            &[0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef]
-        );
+        assert_eq!(DigestPrefix::of(&digest()).to_string(), "0123456789abcdef");
     }
 
     #[test]

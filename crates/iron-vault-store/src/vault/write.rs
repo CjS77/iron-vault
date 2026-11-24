@@ -224,7 +224,8 @@ impl Vault {
         let new = new.map(|record| seal_record(&self.identity, record)).transpose()?;
         let mut entries = self.manifest.entries().clone();
         let old = old.and_then(|old| entries.remove(&old).map(|entry| record_file(&old, &entry)));
-        // A new file of the old file's name sealed to the same bytes, and after the commit it is the live one.
+        // If the digest prefixes of a same-ID rewrite collide (about 2^-64), the new file takes the old file's name;
+        // after the commit it is the live file, so it must not be removed as superseded.
         let old = old.filter(|old| new.as_ref().is_none_or(|new| new.file != *old));
         if let Some(SealedRecord { record, bytes, .. }) = &new {
             entries.insert(record.id(), ManifestEntry::new(record.name().clone(), record_digest(bytes)));

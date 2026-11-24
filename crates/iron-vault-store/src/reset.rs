@@ -42,7 +42,8 @@ pub struct ResetScope {
     pub state: InitializationState,
     /// `true` if and only if the state directory holds a vault file. With none there is nothing to reset, in any state.
     pub has_vault_file: bool,
-    /// The number of `record-*.age` files, unverified: only the manifest says which records are live.
+    /// The number of files named exactly as record files, `record-<record ID>-<digest prefix>.age`, unverified: only the
+    /// manifest says which records are live. A malformed `record-*.age` name is a foreign file and is not counted.
     pub record_files: usize,
     /// The config files present, which a reset removes with the vault.
     pub config_files: Vec<ConfigFileName>,
