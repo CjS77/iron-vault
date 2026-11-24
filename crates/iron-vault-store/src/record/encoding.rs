@@ -16,7 +16,7 @@
 
 use std::collections::BTreeSet;
 
-use iron_vault_kinds::{CredentialMaterial, KindError};
+use iron_vault_kinds::{CredentialMaterial, KindError, RecordId, RecordIdError};
 use iron_vault_policy::{CredentialName, Host, HostError, NameError, Port, PortError};
 use secrecy::{ExposeSecret, SecretString};
 use thiserror::Error;
@@ -24,7 +24,6 @@ use zeroize::Zeroizing;
 
 use super::{CredentialRecord, Source};
 use crate::permitted_origins::PermittedOrigins;
-use crate::record_id::{RecordId, RecordIdError};
 use crate::wire::{Reader, WireError};
 
 /// The first bytes of every record payload, so a payload of another type is never read as a record.

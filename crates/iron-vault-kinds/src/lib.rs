@@ -24,6 +24,7 @@
 
 mod basic_kind;
 pub mod material;
+mod record_id;
 pub mod resolve;
 pub mod scrub;
 #[cfg(test)]
@@ -33,6 +34,7 @@ mod static_kind;
 
 pub use basic_kind::BasicCredentialError;
 pub use material::CredentialMaterial;
+pub use record_id::{RecordId, RecordIdError};
 pub use resolve::{KindError, Resolution, resolve};
 pub use scrub::ScrubPatterns;
 pub use short_secret::{SHORT_SECRET_LEN, SecretField, ShortSecret};

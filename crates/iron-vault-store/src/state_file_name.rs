@@ -22,10 +22,10 @@
 
 use std::fmt;
 
+use iron_vault_kinds::RecordId;
 use uuid::Uuid;
 
 use crate::ApproverId;
-use crate::record_id::RecordId;
 
 /// The name of the lock file, which no store write may touch in any letter case.
 const LOCK_NAME: &str = "lock";

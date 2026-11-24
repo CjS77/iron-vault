@@ -4,10 +4,10 @@
 
 use std::collections::BTreeMap;
 
+use iron_vault_kinds::RecordId;
 use iron_vault_policy::CredentialName;
 
 use super::{MAX_MANIFEST_ENTRIES, ManifestEntry, ManifestError, VaultManifest};
-use crate::record_id::RecordId;
 use crate::state_generation::StateGeneration;
 use crate::vault_id::VaultId;
 use crate::wire::{Reader, WireError};
@@ -100,10 +100,10 @@ impl From<WireError> for ManifestError {
 
 #[cfg(test)]
 mod tests {
+    use iron_vault_kinds::RecordIdError;
     use proptest::prelude::*;
 
     use super::*;
-    use crate::record_id::RecordIdError;
     use crate::vault_id::VaultIdError;
 
     const VAULT: &str = "3f2b8c1e-5d4a-4e6f-9a7b-1c2d3e4f5a6b";

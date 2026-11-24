@@ -60,7 +60,6 @@ mod permitted_origins;
 mod recipient;
 mod recipient_inventory;
 mod record;
-mod record_id;
 mod recovery;
 mod recovery_check;
 mod recovery_record;
@@ -130,6 +129,7 @@ pub use initialization::{
     ensure_initializable, finish_import, finish_initialization, require_initialized,
 };
 pub use inventory_check::{ChangeRecovery, CheckedInventory, InventoryCheckError, InventoryDamage, check_recipient_inventory};
+pub use iron_vault_kinds::{RecordId, RecordIdError};
 pub use manifest::{
     MAX_MANIFEST_ENTRIES, MAX_MANIFEST_LEN, ManifestEntry, ManifestError, VaultManifest, open_manifest, record_digest, seal_manifest,
     unverified_vault_id,
@@ -153,7 +153,6 @@ pub use recipient_inventory::{
     open_recipient_inventory, read_recipient_inventory, seal_recipient_inventory, write_recipient_inventory,
 };
 pub use record::{CredentialRecord, RecordError, ResolvedCredential, Source, decode, encode};
-pub use record_id::{RecordId, RecordIdError};
 pub use recovery::{RecoveryError, RecoveryKey, RecoveryKeySecret};
 pub use recovery_check::{MalformedReason, RecoveryCheck, RecoveryCheckError, check_recovery_key};
 pub use recovery_record::{

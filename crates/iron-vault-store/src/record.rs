@@ -7,11 +7,10 @@ mod resolved;
 
 use std::fmt;
 
-use iron_vault_kinds::{CredentialMaterial, KindError};
+use iron_vault_kinds::{CredentialMaterial, KindError, RecordId};
 use iron_vault_policy::{AuthorizedRequest, CredentialKind, CredentialName, Slot};
 
 use crate::permitted_origins::PermittedOrigins;
-use crate::record_id::RecordId;
 
 pub use encoding::{RecordError, decode, encode};
 pub use resolved::ResolvedCredential;

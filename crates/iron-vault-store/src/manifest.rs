@@ -26,11 +26,11 @@ mod encoding;
 use std::collections::{BTreeMap, BTreeSet};
 
 use blake2::{Blake2b256, Digest};
+use iron_vault_kinds::{RecordId, RecordIdError};
 use iron_vault_policy::{CredentialName, NameError};
 use thiserror::Error;
 
 use crate::mac_file::MacFileKind;
-use crate::record_id::{RecordId, RecordIdError};
 use crate::sealed::{OpenError, SealError};
 use crate::state_file_name::DigestPrefix;
 use crate::state_generation::StateGeneration;

@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
 //! The stable identity of one credential record ([spec §3](../../../design/iron-vault-specification.md#3-terms-and-definitions),
 //! [§6](../../../design/iron-vault-specification.md#6-credential-records-and-configuration)).
+//!
+//! The store assigns record IDs, but the type lives here, below the store, because OAuth material refers to records by
+//! ID: an account names its client record, and an access token carries the record it was issued for
+//! ([oauth.md § Records](../../../design/oauth.md#records)). The store re-exports it.
 
 use std::fmt;
 use std::str::FromStr;
@@ -15,7 +19,7 @@ use uuid::{Uuid, Variant, Version};
 /// nothing else, so every record has exactly one spelling.
 ///
 /// ```
-/// use iron_vault_store::{RecordId, RecordIdError};
+/// use iron_vault_kinds::{RecordId, RecordIdError};
 ///
 /// let id: RecordId = "7c9e6679-7425-40de-944b-e07fc1f90ae7".parse().unwrap();
 /// assert_eq!(id.to_string(), "7c9e6679-7425-40de-944b-e07fc1f90ae7");
