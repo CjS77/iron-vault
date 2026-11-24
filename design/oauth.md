@@ -253,7 +253,8 @@ sequenceDiagram
 1. **Checks before any prompt.** The vault is Ready. The client record exists, is healthy and is a client record. Scopes
    are given unless the definition says `none`, and required if it says `required`. Each origin is HTTPS and matches
    the definition's `resource_hosts`. If the
-   name is taken, it must be an account record for the same client.
+   name is taken, it must be an account record. It may name another client, which then needs owner presence at
+   step 6.
 2. **Consent URL.** The service makes a 32-byte verifier and a 32-byte state from the OS random source, and keeps both
    in the exchange only. A notice carries the URL: client ID, redirect, scopes (plus `add_scopes`), challenge,
    state and `authorize_params`.
@@ -271,11 +272,10 @@ sequenceDiagram
      The claims are never taken from anywhere else.
    - `userinfo`: one provider request to the definition's URL with the new access token. The subject and display name
      are the named top-level fields; a numeric subject is kept as its decimal string.
-   - The display name must equal `--account`, ignoring ASCII case. A mismatch ends the exchange and revokes the new
-     grant.
+   - The display name must equal `--account`, ignoring ASCII case. A mismatch ends the exchange.
    - The granted scopes (the response's `scope` field, when present) must include every requested scope; Google lets the
-     user untick
-     some. Missing scopes end the exchange and revoke the new grant.
+     user untick some. Missing scopes end the exchange.
+   - Step 7 says what happens to the new grant of an exchange that ends here.
 6. **Writing.**
    - A new name: a new account record, as `add` writes one.
    - An existing record, same verified account (issuer and subject), same client, no new scopes or origins: the
@@ -283,13 +283,19 @@ sequenceDiagram
    - An existing record and a different account, a different client, an added scope or an added origin: the service
      shows a summary of the change (old and new account, added scopes, added origins) and asks for
      [owner presence](credential-commands.md#owner-presence). Presence comes after verification because the account
-     isn't known before. If presence fails, the new grant is revoked and the record is left as it was.
+     isn't known before. If presence fails, the exchange ends and the record is left as it was.
    - Either way, a login whose verified account and client already belong to another account record is refused.
-7. **Revocation.** The old grant is revoked when the login abandons it: a different account or a different client.
-   A login again to the same account and client doesn't revoke, because a provider may revoke the whole grant,
-   new token included. With `revoke = { style = "none" }`, a notice tells the owner to revoke at the provider. Google
-   documents revocation per token; whether it ends the grant is *to verify*
-   ([Release checks](#release-checks)).
+7. **Revocation.** A provider may revoke the whole grant when it revokes one token, so the service never revokes a
+   grant that a record still uses.
+   - The old grant is revoked when the login abandons it: a different account or a different client. A login again
+     to the same account and client doesn't revoke it, since that could take the new token with it.
+   - A login that ends after redemption revokes its new grant only when the account was verified and no account
+     record holds that verified account with that client. Otherwise it drops the new tokens unrevoked: they may
+     belong to the grant an existing record's refresh token is part of. This covers a login again to the same account
+     that ends on missing scopes or refused presence, and a login refused because another record holds the account.
+   - Where it would revoke, a definition with `revoke = { style = "none" }` gets a notice telling the owner to revoke
+     at the provider instead. Google documents revocation per token; whether it ends the grant is *to verify*
+     ([Release checks](#release-checks)).
 8. **Settling.** A config check runs, as after `replace`, so routes naming the record serve with it, and the old
    record's token slot goes.
 
@@ -395,7 +401,7 @@ interval stops a caller that keeps getting `401` from causing a refresh per requ
 | Record loaded with the marker set | Needs login, cause *uncertain* |
 | Client record damaged or missing | The account record is unusable; its routes are unavailable, as for a damaged record |
 | Service-wide lock busy and the token expired (rotating) | `503`, `token_unavailable` |
-| Login: state mismatch, `error` in the pasted address, account mismatch, scopes missing, presence refused | The exchange fails with its own error; no record changes; a newly issued grant is revoked |
+| Login: state mismatch, `error` in the pasted address, account mismatch, scopes missing, presence refused | The exchange fails with its own error; no record changes. A new grant is revoked only when its account was verified and no account record holds that account with that client ([Login](#login) step 7) |
 | Revocation fails | A notice to the CLI and an audit event; the command still succeeds |
 
 ## Provider requests
@@ -459,7 +465,12 @@ state, verifier, client secret or provider response body.
   that challenge for an account it controls, and paste that code back, which the service's verifier would redeem.
   Defences: the verified account must equal `--account`; a login that changes the account of an existing record
   needs owner presence; and the [approval summary](config-approval.md) of a route that names an account record shows
-  its verified account, so the owner sees whose mailbox a route reaches before approving it.
+  its verified account, so the owner sees whose mailbox a route reaches before approving it. Their limit: a first
+  login asks for no presence, and the compromised CLI that pastes the code also sends `--account`, so the account
+  check stops a mistake but not this attack. What stops it is the approval summary alone. A config can't name a
+  credential the vault lacks ([spec §12](iron-vault-specification.md#12-configuration-approval-and-reload)), so no route reaches a new
+  record until an approval that shows its verified account, and the owner has to read it there. A compromised desktop
+  can fake that screen too, as it can any presence summary.
 - **Token endpoint substitution.** Endpoints are sealed into the client record at enrollment, which shows them;
   no config names one, and a provider request's URL must equal one of them. Pointing an existing account at other
   endpoints means another client record, which needs owner presence at login.
