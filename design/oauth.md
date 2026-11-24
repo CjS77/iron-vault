@@ -50,7 +50,7 @@ request* and *Needs login*.
 | **Owner** (or the support person installing Naomi) | Creates the provider app: for Google, an Internal consent screen and a Desktop client in the business's own Cloud project; for GitHub, a GitHub App with expiring user tokens. Picks a shipped provider definition or writes one. Enrolls the client (`add --kind oauth-client`). Runs `login` and consents in a browser. Writes the route and approves the config. Signs in again when a credential needs login. | Holds an access or refresh token |
 | **CLI** | Sends the `login` request, shows the consent URL, reads the pasted address, shows the verified account and the outcome | Receives a verifier, refresh token, access token or client secret in any admin response |
 | **Service** | Makes the PKCE verifier and state; redeems the code; verifies the account; writes the records; caches access tokens; refreshes, with the rotation transaction where the provider rotates; marks a credential needs-login; revokes; injects the token into the route's slot; scrubs responses; writes audit events; reports standings | Sends a provider request to a URL its client record's definition doesn't name; replays a caller's request |
-| **Caller** (Naomi) | Calls the base URL with a placeholder. On `503` with reason `credential_needs_login`, tells support. On `401`, may send its own request again, since the service has dropped the token it used; whether a send is safe to repeat is the caller's call. Keeps its own content rules, such as mail only to owners. | Holds OAuth code, a client secret or a token |
+| **Caller** (Naomi) | Calls the base URL with a placeholder. On `503` (body `service unavailable`, the same for every cause, per [errors](../book/src/reference/errors.md)), tells support, who find the cause in `status` and the audit log. On an upstream `401`, may send its own request once more: the provider refused it before acting on it, and the service has dropped the token it used. Keeps its own content rules, such as mail only to owners. | Holds OAuth code, a client secret or a token |
 | **Provider** | Shows consent, issues, refreshes and revokes tokens | |
 
 ## Provider definitions
@@ -370,8 +370,8 @@ the transaction, since both take the same lock.
 ### Needs login
 
 **Needs login** is a credential standing: the account record holds no refresh token the service may use, and only a
-new login clears it. Routes naming it answer `503` with reason `credential_needs_login`, other routes keep serving,
-and `status` and `list` show it with its cause.
+new login clears it. Routes naming it answer `503` with the fixed body `service unavailable`, and the audit log's reason is
+`credential_needs_login`. Other routes keep serving, and `status` and `list` show it with its cause.
 
 - Durable when the record's marker is set: found again at every start until a login.
 - Otherwise held in the token slot only. After a restart the service tries the refresh token again and, if the
