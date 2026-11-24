@@ -101,6 +101,8 @@ pub enum Reply {
     },
     /// Never answers, holding the connection open.
     Stall,
+    /// Closes the connection without answering, once the request has arrived.
+    Hangup,
     /// Answers `200` with this body once `delay` has passed, so the response headers arrive late.
     Delayed {
         /// How long the upstream waits before it answers.
@@ -426,6 +428,9 @@ impl Server {
         match &*self.reply {
             Reply::KeepAlive(body) => self.keep_alive(tls, body).await,
             Reply::Stall => tokio::time::sleep(Duration::from_secs(3600)).await,
+            Reply::Hangup => {
+                let _ = tls.shutdown().await;
+            }
             Reply::Delayed { delay, body } => {
                 tokio::time::sleep(*delay).await;
                 let _ = tls.write_all(&response(200, &[], body.as_bytes())).await;

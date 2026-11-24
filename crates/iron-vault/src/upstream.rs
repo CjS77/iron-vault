@@ -18,10 +18,15 @@
 //!                                       UpstreamResponse, body streaming, or TransportError: 502, 504 on timeout
 //! ```
 //!
+//! A provider request takes the built-in client's `send_provider(CheckedProviderRequest)` instead, and gets back a
+//! [`ProviderResponse`](provider::ProviderResponse) read whole, or a [`ProviderError`](provider::ProviderError) sorted
+//! by what it says about delivery.
+//!
 //! [s10]: ../../../design/iron-vault-specification.md#10-outbound-tls-and-environment
 
 pub mod body;
 pub mod client;
 pub mod clients;
+pub mod provider;
 pub mod transport_error;
 pub mod trust;

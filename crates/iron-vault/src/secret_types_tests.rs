@@ -30,6 +30,7 @@ assert_not_impl_any!(Prepared: Clone, Copy, Display, Serialize, Deserialize<'sta
 assert_not_impl_any!(SnapshotHolder: Clone, Copy, Display, Serialize, Deserialize<'static>);
 assert_not_impl_any!(crate::scrub::Scrubber<'static>: Clone, Copy, Display, Serialize, Deserialize<'static>);
 assert_not_impl_any!(crate::content_coding::ResponseDecoder: Clone, Copy, Display, Serialize, Deserialize<'static>);
+assert_not_impl_any!(crate::upstream::provider::ProviderResponse: Clone, Copy, Display, Serialize, Deserialize<'static>);
 #[cfg(target_os = "linux")]
 assert_not_impl_any!(crate::listener_tls::ListenerTls: Clone, Copy, Display, Serialize, Deserialize<'static>);
 #[cfg(target_os = "linux")]
@@ -118,4 +119,11 @@ fn response_decoder_debug_hides_the_plaintext_in_its_window() {
     let decoded: Vec<u8> = decoder.push(&body).flat_map(|piece| piece.unwrap()).collect();
     assert_eq!(decoded, MARKER.as_bytes());
     assert_hides_marker(&decoder);
+}
+
+#[test]
+fn provider_response_debug_hides_the_body() {
+    let response = crate::upstream::provider::ProviderResponse::of(reqwest::StatusCode::OK, MARKER.as_bytes());
+    assert_eq!(response.body(), MARKER.as_bytes());
+    assert_hides_marker(&response);
 }

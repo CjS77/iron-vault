@@ -7,7 +7,8 @@
 //! other way to build a reqwest client, to add a proxy, to set a retry policy or to switch certificate checks off.
 //! [`UpstreamClient::send`] takes a [`CheckedRequest`] and a [`UpstreamBody`], so nothing reaches the network without
 //! passing the final outgoing-request check. It sends exactly that request's method, URL and headers, plus the body,
-//! which the final check never reads.
+//! which the final check never reads. [`UpstreamClient::send_provider`] takes a [`CheckedProviderRequest`] instead, on
+//! a client over the built-in roots only ([`provider`](super::provider)).
 //!
 //! [s8]: ../../../../design/iron-vault-specification.md#8-request-flow
 //! [s10]: ../../../../design/iron-vault-specification.md#10-outbound-tls-and-environment
@@ -21,7 +22,7 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use futures_core::Stream;
-use iron_vault_policy::{CheckedRequest, HeaderName, HeaderValue, Limits, Method};
+use iron_vault_policy::{CheckedProviderRequest, CheckedRequest, HeaderName, HeaderValue, Limits, Method};
 use reqwest::header::{self, HeaderMap};
 use reqwest::redirect::Policy;
 use reqwest::retry;
@@ -29,6 +30,7 @@ use reqwest::{Client, Request, Response, StatusCode};
 use rustls::ClientConfig;
 
 use super::body::{Kind, UpstreamBody, settle_empty};
+use super::provider::{self, ProviderError, ProviderResponse};
 use super::transport_error::TransportError;
 use super::trust::{ClientConfigError, UpstreamTrust};
 
@@ -37,6 +39,11 @@ const ALPN_PROTOCOLS: [&[u8]; 2] = [b"h2", b"http/1.1"];
 
 /// The time allowed to open an upstream's TCP connection and complete the TLS handshake. The config has no key for it.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The time a provider request has from starting to send until its whole response is read. It is fixed, not the
+/// policy's `upstream_timeout_secs`, since a token endpoint answers at once; it stays well inside the CLI's 60-second
+/// read timeout, so a login's redemption fails here, with its own category, before the CLI gives up.
+const PROVIDER_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// How long the client waits on an upstream before giving up with [`TransportError::Timeout`].
 ///
@@ -95,6 +102,8 @@ pub enum ClientBuildError {
 pub struct UpstreamClient {
     client: Client,
     limits: TransportLimits,
+    /// The provider timeout, or `None` when the client trusts a route's pinned CA and so sends no provider request.
+    provider_timeout: Option<Duration>,
 }
 
 /// An upstream's response: its status and headers, with the body still streaming from the upstream.
@@ -119,6 +128,8 @@ impl UpstreamClient {
     /// second send, and it repeats a non-idempotent request the upstream may have acted on. The caller decides whether
     /// to try again. `never()` alone still lets reqwest clone every request, credential included, for a retry it will
     /// not make; a limit of zero retries stops that copy too.
+    ///
+    /// Only a client over [`UpstreamTrust::BuiltIn`] sends provider requests ([`send_provider`](Self::send_provider)).
     // clippy.toml refuses `Client::builder` and `ClientBuilder::retry` everywhere else; this is the one constructor it
     // exists to protect.
     #[allow(clippy::disallowed_methods)]
@@ -133,7 +144,24 @@ impl UpstreamClient {
             .connect_timeout(limits.connect)
             .build()
             .map_err(|_| ClientBuildError::Http)?;
-        Ok(Self { client, limits })
+        Ok(Self {
+            client,
+            limits,
+            provider_timeout: matches!(trust, UpstreamTrust::BuiltIn).then_some(PROVIDER_TIMEOUT),
+        })
+    }
+
+    /// A client over `trust` that sends provider requests whatever that trust is, with `timeout` in place of the fixed
+    /// provider timeout, so integration tests can reach a test provider whose certificate a test CA issued, and time
+    /// out in milliseconds.
+    ///
+    /// The service builds clients only through [`new`](Self::new), and the `test-support` feature that exposes this is
+    /// enabled only by this crate's own dev-dependency.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn for_provider_tests(trust: &UpstreamTrust, timeout: Duration) -> Result<Self, ClientBuildError> {
+        let mut client = Self::new(trust, TransportLimits::default())?;
+        client.provider_timeout = Some(timeout);
+        Ok(client)
     }
 
     /// Sends `request` and returns once the upstream's response headers arrive.
@@ -162,6 +190,25 @@ impl UpstreamClient {
             .map_err(|_| TransportError::Timeout)??;
         Ok(UpstreamResponse { response })
     }
+
+    /// Sends a provider request and reads the provider's whole answer
+    /// ([oauth.md § Provider requests](../../../../design/oauth.md#provider-requests)).
+    ///
+    /// Only a client over the built-in roots sends one: a client that trusts a route's pinned CA refuses with
+    /// [`ProviderError::PinnedTrust`] before connecting, so a CA an administrator pinned for one route never vouches for a
+    /// provider. It shares `send`'s settings, so it follows no redirect (a 3xx comes back as the response) and never
+    /// retries. The whole exchange, body included, has the fixed provider timeout; a 5xx is
+    /// [`ProviderError::ServerError`], and a body over [`provider::MAX_BODY`] is refused unread past that limit.
+    ///
+    /// The body is never logged or relayed, and an error carries nothing from the exchange. It must run on a tokio
+    /// runtime with its timer enabled.
+    pub async fn send_provider(&self, request: CheckedProviderRequest) -> Result<ProviderResponse, ProviderError> {
+        let timeout = self.provider_timeout.ok_or(ProviderError::PinnedTrust)?;
+        let request = provider::to_reqwest(request)?;
+        tokio::time::timeout(timeout, provider::exchange(&self.client, request))
+            .await
+            .map_err(|_| ProviderError::Timeout)?
+    }
 }
 
 impl UpstreamClient {
@@ -176,6 +223,7 @@ impl fmt::Debug for UpstreamClient {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("UpstreamClient")
             .field("limits", &self.limits)
+            .field("provider_timeout", &self.provider_timeout)
             .finish_non_exhaustive()
     }
 }
@@ -299,7 +347,7 @@ async fn with_body(mut request: Request, body: UpstreamBody) -> Result<Request, 
     Ok(request)
 }
 
-fn method(method: Method) -> reqwest::Method {
+pub(super) fn method(method: Method) -> reqwest::Method {
     match method {
         Method::Get => reqwest::Method::GET,
         Method::Head => reqwest::Method::HEAD,
@@ -321,7 +369,7 @@ fn header_name(name: &HeaderName) -> Result<header::HeaderName, TransportError> 
 /// `Debug` hides it.
 ///
 /// The policy's header values already exclude every byte `http` refuses; a refusal is treated as in [`header_name`].
-fn sensitive_value(value: &HeaderValue) -> Result<header::HeaderValue, TransportError> {
+pub(super) fn sensitive_value(value: &HeaderValue) -> Result<header::HeaderValue, TransportError> {
     let mut value = header::HeaderValue::from_bytes(value.as_bytes()).map_err(|_| TransportError::Protocol)?;
     value.set_sensitive(true);
     Ok(value)

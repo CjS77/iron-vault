@@ -7,6 +7,7 @@
 #[path = "../common/mod.rs"]
 mod common;
 
+mod provider_client;
 mod reqwest_retry_control;
 mod upstream_client;
 mod upstream_client_h2;
