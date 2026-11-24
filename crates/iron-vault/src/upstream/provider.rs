@@ -129,7 +129,7 @@ impl ProviderError {
     /// Only a connect error is certain not to have been delivered: reqwest reports a failed handshake as one, and hyper
     /// writes nothing until its connector returns. A TLS failure on an open connection may follow the request, so it is
     /// [`Interrupted`](Self::Interrupted), as is every other failure there.
-    fn of(error: &reqwest::Error) -> Self {
+    pub(super) fn of(error: &reqwest::Error) -> Self {
         match (error.is_connect(), TransportError::of(error)) {
             (true, TransportError::Tls) => Self::Tls,
             (true, _) => Self::Connect,
@@ -155,14 +155,8 @@ pub(super) fn to_reqwest(checked: CheckedProviderRequest) -> Result<Request, Pro
     Ok(request)
 }
 
-/// Sends `request` on `client` and reads the answer whole.
-pub(super) async fn exchange(client: &reqwest::Client, request: Request) -> Result<ProviderResponse, ProviderError> {
-    let response = client.execute(request).await.map_err(|e| ProviderError::of(&e))?;
-    read(response).await
-}
-
 /// Refuses a 5xx or a declared length over [`MAX_BODY`] before reading anything, then reads the body.
-async fn read(response: Response) -> Result<ProviderResponse, ProviderError> {
+pub(super) async fn read(response: Response) -> Result<ProviderResponse, ProviderError> {
     let status = response.status();
     if status.is_server_error() {
         return Err(ProviderError::ServerError(status));

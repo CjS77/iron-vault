@@ -14,7 +14,8 @@ dev-mode = []
 # admin principal and the service binds its own TCP listeners. Never enable it in a packaged build; the package check
 # refuses a binary whose `--version` names it. It cannot be combined with `dev-mode`.
 container = []
-# Test hooks for integration tests: pinning a test CA from PEM bytes (`UpstreamTrust::pinned_from_pem`), skipping the
+# Test hooks for integration tests: pinning a test CA from PEM bytes (`UpstreamTrust::pinned_from_pem`), a provider
+# client that trusts a test CA with a short timeout (`UpstreamClient::for_provider_tests`), skipping the
 # trusted-path rule that a test tree under a group-writable directory cannot pass, and the service context's
 # `identity_probe`, `advance_check_generation` and `pending_migration`. Only this crate's own dev-dependency enables it.
 test-support = []

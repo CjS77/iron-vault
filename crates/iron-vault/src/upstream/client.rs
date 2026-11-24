@@ -205,7 +205,7 @@ impl UpstreamClient {
     pub async fn send_provider(&self, request: CheckedProviderRequest) -> Result<ProviderResponse, ProviderError> {
         let timeout = self.provider_timeout.ok_or(ProviderError::PinnedTrust)?;
         let request = provider::to_reqwest(request)?;
-        tokio::time::timeout(timeout, provider::exchange(&self.client, request))
+        tokio::time::timeout(timeout, self.exchange_provider(request))
             .await
             .map_err(|_| ProviderError::Timeout)?
     }
@@ -216,6 +216,12 @@ impl UpstreamClient {
     async fn execute(&self, request: Request, body: UpstreamBody) -> Result<Response, TransportError> {
         let request = with_body(request, body).await?;
         self.client.execute(request).await.map_err(TransportError::classify)
+    }
+
+    /// Executes a provider request and reads the answer whole.
+    async fn exchange_provider(&self, request: Request) -> Result<ProviderResponse, ProviderError> {
+        let response = self.client.execute(request).await.map_err(|e| ProviderError::of(&e))?;
+        provider::read(response).await
     }
 }
 
