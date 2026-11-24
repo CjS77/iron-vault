@@ -1,3 +1,4 @@
+# providers/github-app.toml
 authorize = "https://github.com/login/oauth/authorize"
 token = "https://github.com/login/oauth/access_token"
 scopes = "none"

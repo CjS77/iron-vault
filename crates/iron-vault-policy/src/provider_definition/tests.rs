@@ -69,17 +69,64 @@ fn the_canonical_form_round_trips_and_is_the_only_encoding() {
     });
 }
 
+/// The canonical form of `providers/google.toml`, which a client record seals byte for byte.
+const GOOGLE_CANONICAL: &str = r#"authorize = "https://accounts.google.com/o/oauth2/v2/auth"
+token = "https://oauth2.googleapis.com/token"
+redirect = "http://127.0.0.1:42213/"
+scopes = "required"
+add_scopes = ["email", "openid"]
+rotation = "never"
+client_auth = "client_secret_post"
+resource_hosts = ["gmail.googleapis.com", "www.googleapis.com"]
+min_retry_seconds = 60
+refresh_margin_seconds = 300
+
+[authorize_params]
+access_type = "offline"
+prompt = "consent"
+
+[account]
+style = "id_token"
+issuers = ["accounts.google.com", "https://accounts.google.com"]
+
+[revoke]
+style = "rfc7009"
+url = "https://oauth2.googleapis.com/revoke"
+"#;
+
+/// The canonical form of `providers/github-app.toml`.
+const GITHUB_APP_CANONICAL: &str = r#"authorize = "https://github.com/login/oauth/authorize"
+token = "https://github.com/login/oauth/access_token"
+redirect = "http://127.0.0.1:42213/"
+scopes = "none"
+add_scopes = []
+rotation = "always"
+client_auth = "client_secret_post"
+resource_hosts = ["api.github.com"]
+min_retry_seconds = 300
+refresh_margin_seconds = 300
+
+[authorize_params]
+
+[account]
+style = "userinfo"
+url = "https://api.github.com/user"
+subject = "id"
+display = "login"
+
+[revoke]
+style = "none"
+"#;
+
+/// `from_canonical` reads a sealed definition only if `to_canonical` writes it again byte for byte, so the `toml`
+/// serializer's layout is part of the record format. A dependency bump that changes it fails here, not on a vault.
 #[test]
-fn the_canonical_form_names_every_default_and_sorts_sets() {
-    let canonical = shipped("google").to_canonical().unwrap();
-    [
-        "redirect = \"http://127.0.0.1:42213/\"",
-        "min_retry_seconds = 60",
-        "refresh_margin_seconds = 300",
-        "add_scopes = [\"email\", \"openid\"]",
-    ]
-    .into_iter()
-    .for_each(|line| assert!(canonical.contains(line), "{line} in\n{canonical}"));
+fn the_canonical_form_of_each_shipped_definition_is_pinned() {
+    assert_eq!(shipped("google").to_canonical().unwrap(), GOOGLE_CANONICAL);
+    assert_eq!(shipped("github-app").to_canonical().unwrap(), GITHUB_APP_CANONICAL);
+    [GOOGLE_CANONICAL, GITHUB_APP_CANONICAL]
+        .into_iter()
+        .for_each(|text| assert_eq!(ProviderDefinition::from_canonical(text).unwrap().to_canonical().unwrap(), text));
 }
 
 #[test]

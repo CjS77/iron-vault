@@ -99,8 +99,9 @@ Enrollment refuses a definition with an unknown field or mechanism, or with any 
 `api.example.com`, but neither `example.com` nor `a.b.example.com`. A name that is a public suffix, whether bare or
 after `*.`, is refused, since its subdomains belong to many owners: `com`, `co.uk`, `github.io` and `googleapis.com` are
 all on the [Public Suffix List](https://publicsuffix.org/), counting its private section. The service checks against a
-copy of the list built into it; the implementing ticket settles where that copy comes from and how it is kept current.
-The check runs at enrollment only, so a sealed definition doesn't change meaning when the list does.
+copy of the list built into it by the [`psl`](https://crates.io/crates/psl) crate, which compiles both sections into the
+binary. That crate's releases follow the list, so it is bumped to its latest version before each release. The check runs
+at enrollment only, so a sealed definition doesn't change meaning when the list does.
 
 The mechanisms are code, and there are few of them:
 
