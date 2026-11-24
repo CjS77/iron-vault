@@ -6,10 +6,10 @@ use std::io;
 
 use iron_vault_policy::CredentialName;
 
-use super::{DamagedRecord, RecordDamage};
+use super::{DamagedRecord, RecordDamage, record_file};
 use crate::{
-    CredentialRecord, ErrorKindLabel, ManifestEntry, ReadError, RecordId, StateDirLock, StateFileName, StoreFs, VaultIdentity,
-    VaultManifest, decode, open, read_state_file, record_digest,
+    CredentialRecord, ErrorKindLabel, ManifestEntry, ReadError, RecordId, StateDirLock, StoreFs, VaultIdentity, VaultManifest, decode,
+    open, read_state_file, record_digest,
 };
 
 /// The largest record file accepted, in bytes on disk. A longer file is damaged and is never read in full.
@@ -60,7 +60,7 @@ pub(super) fn load_records(
             Err(Damage { damage, error_kind }) => damaged.push(DamagedRecord {
                 credential: entry.name().clone(),
                 record_id: id,
-                file: StateFileName::record(&id),
+                file: record_file(&id, entry),
                 damage,
                 error_kind,
             }),
@@ -69,14 +69,15 @@ pub(super) fn load_records(
     })
 }
 
-/// Reads the record file `entry` vouches for and checks its digest. Only then does it decrypt and decode the file, and
+/// Reads the record file `entry` vouches for, named by its record ID and digest prefix, and checks its digest. Only then does it decrypt and decode the file, and
 /// check that it is the record the entry names.
 ///
 /// Anyone with the vault's public key can write a well-formed, validly encrypted record file, so the manifest digest is
 /// the only proof that a file is the one the vault wrote. A file whose digest differs is reported as substituted and is
 /// never decrypted or decoded: its contents may be hostile, and refusing it unread keeps them away from `age` and the
 /// decoder. A file whose digest matches but still does not open is unreadable, which only a bug or a damaged vault
-/// identity can cause.
+/// identity can cause. A file of the same record ID whose name carries another digest prefix is never read: the record
+/// is missing.
 fn load_record(
     lock: &StateDirLock,
     fs: &impl StoreFs,
@@ -84,7 +85,7 @@ fn load_record(
     id: RecordId,
     entry: &ManifestEntry,
 ) -> Result<CredentialRecord, Damage> {
-    let bytes = read_state_file(lock, fs, &StateFileName::record(&id), MAX_RECORD_FILE_LEN).map_err(read_damage)?;
+    let bytes = read_state_file(lock, fs, &record_file(&id, entry), MAX_RECORD_FILE_LEN).map_err(read_damage)?;
     if record_digest(&bytes) != *entry.file_digest() {
         return Err(Damage::new(RecordDamage::Substituted));
     }

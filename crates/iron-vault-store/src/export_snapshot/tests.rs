@@ -17,9 +17,9 @@ use crate::migration_bundle::{BundleDecoder, DecodedBundle};
 use crate::test_dir::TestDir;
 use crate::test_request::HOST;
 use crate::{
-    ApprovalPassphrase, ApproverPublicKey, MAX_CONFIG_LEN, PermittedOrigins, PinnedApprover, SignatureAlgorithm, SoftwareSigner, Vault,
-    VaultManifest, durable_remove, durable_replace, open_bundled_approver_key, open_exported_identity, seal_manifest,
-    seal_signer_key_for_tests, write_signer_key,
+    ApprovalPassphrase, ApproverPublicKey, DigestPrefix, MAX_CONFIG_LEN, PermittedOrigins, PinnedApprover, SignatureAlgorithm,
+    SoftwareSigner, Vault, VaultManifest, durable_remove, durable_replace, open_bundled_approver_key, open_exported_identity,
+    seal_manifest, seal_signer_key_for_tests, write_signer_key,
 };
 
 pub(crate) const CONFIG: &[u8] = b"schema_version = 1\n";
@@ -153,6 +153,22 @@ impl Fixture {
         durable_replace(&self.state, &self.fs, name, bytes).unwrap();
     }
 
+    /// The digest prefix the manifest on disk holds for record `id`.
+    pub(crate) fn prefix(&self, id: RecordId) -> DigestPrefix {
+        let manifest = open_manifest(&self.identity, &self.file(&StateFileName::manifest())).unwrap();
+        manifest.entries()[&id].digest_prefix()
+    }
+
+    /// The name of the file of record `id` that the manifest on disk vouches for.
+    pub(crate) fn record_file(&self, id: RecordId) -> StateFileName {
+        StateFileName::record(&id, self.prefix(id))
+    }
+
+    /// The bundle entry of record `id`, under the name the manifest on disk vouches for.
+    pub(crate) fn record_entry(&self, id: RecordId) -> EntryName {
+        EntryName::Record(id, self.prefix(id))
+    }
+
     fn approver_file(&self) -> StateFileName {
         StateFileName::approver_key(self.held.approvers()[0].id())
     }
@@ -230,8 +246,8 @@ fn the_stream_decodes_to_the_files_it_read() {
     assert_eq!(bundle.entry(&EntryName::Config).unwrap(), CONFIG);
     fixture.records.iter().for_each(|id| {
         assert_eq!(
-            bundle.entry(&EntryName::Record(*id)).unwrap(),
-            fixture.file(&StateFileName::record(id))
+            bundle.entry(&fixture.record_entry(*id)).unwrap(),
+            fixture.file(&fixture.record_file(*id))
         )
     });
     fixture.held.approvers().iter().for_each(|approver| {
@@ -266,19 +282,26 @@ fn a_record_file_of_random_bytes_exports_when_its_digest_is_in_the_manifest() {
     )
     .unwrap();
     fixture.put(&StateFileName::manifest(), &seal_manifest(&fixture.identity, &rewritten).unwrap());
-    fixture.put(&StateFileName::record(&id), &random);
+    durable_remove(
+        &fixture.state,
+        &fixture.fs,
+        &StateFileName::record(&id, manifest.entries()[&id].digest_prefix()),
+    )
+    .unwrap();
+    fixture.put(&fixture.record_file(id), &random);
 
     let mut bytes = Vec::new();
     fixture.stream(&mut bytes).unwrap();
-    assert_eq!(decode(&bytes).entry(&EntryName::Record(id)).unwrap(), random);
+    assert_eq!(decode(&bytes).entry(&fixture.record_entry(id)).unwrap(), random);
 }
 
 #[test]
 fn a_missing_record_file_is_refused_naming_the_record() {
     let fixture = Fixture::new();
     let id = fixture.first_record();
-    durable_remove(&fixture.state, &fixture.fs, &StateFileName::record(&id)).unwrap();
-    let error = fixture.refusal(EntryName::Record(id));
+    let entry = fixture.record_entry(id);
+    durable_remove(&fixture.state, &fixture.fs, &fixture.record_file(id)).unwrap();
+    let error = fixture.refusal(entry);
     assert_eq!(error.error_kind_label().as_str(), "not_found");
     assert!(error.to_string().contains(&id.to_string()));
 }
@@ -287,8 +310,8 @@ fn a_missing_record_file_is_refused_naming_the_record() {
 fn a_record_file_that_differs_from_its_digest_is_refused_naming_the_record() {
     let fixture = Fixture::new();
     let id = fixture.first_record();
-    fixture.put(&StateFileName::record(&id), &noise(200));
-    let error = fixture.refusal(EntryName::Record(id));
+    fixture.put(&fixture.record_file(id), &noise(200));
+    let error = fixture.refusal(fixture.record_entry(id));
     assert!(matches!(
         error,
         SnapshotError::Damaged {
@@ -386,10 +409,13 @@ fn a_record_changed_after_the_check_is_refused_before_its_bytes_are_encoded() {
     fixture.check().unwrap();
     let id = *fixture.records.last().unwrap();
     let changed = noise(200);
-    fixture.put(&StateFileName::record(&id), &changed);
+    fixture.put(&fixture.record_file(id), &changed);
     let mut bytes = Vec::new();
     let error = fixture.stream(&mut bytes).unwrap_err();
-    assert_eq!((error.step(), error.file()), (SnapshotStep::Snapshot, Some(EntryName::Record(id))));
+    assert_eq!(
+        (error.step(), error.file()),
+        (SnapshotStep::Snapshot, Some(fixture.record_entry(id)))
+    );
     // The bytes are gzip-compressed, so the search runs over the tar they decompress to.
     let mut tar = Vec::new();
     // A partial gzip stream is expected here, so whatever decompressed before its end is searched.
@@ -499,7 +525,7 @@ fn an_interrupted_sink_write_is_retried_and_the_export_matches_an_uninterrupted_
     let (plain, retried) = (decode(&plain), decode(&retried));
     let names = [EntryName::Manifest, EntryName::ApprovalState, EntryName::Config]
         .into_iter()
-        .chain(fixture.records.iter().map(|id| EntryName::Record(*id)));
+        .chain(fixture.records.iter().map(|id| fixture.record_entry(*id)));
     names.for_each(|name| assert_eq!(plain.entry(&name).unwrap(), retried.entry(&name).unwrap(), "{name:?}"));
     assert_eq!(plain.header().vault_id(), retried.header().vault_id());
 }

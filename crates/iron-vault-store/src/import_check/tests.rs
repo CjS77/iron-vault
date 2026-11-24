@@ -37,7 +37,7 @@ impl Parts {
         let records = fixture
             .records
             .iter()
-            .map(|id| (EntryName::Record(*id), fixture.file(&StateFileName::record(id))));
+            .map(|id| (fixture.record_entry(*id), fixture.file(&fixture.record_file(*id))));
         Self {
             vault_id: fixture.held.vault_id(),
             entries: fixed.into_iter().chain(approvers).chain(records).collect(),
@@ -57,7 +57,7 @@ impl Parts {
     pub(crate) fn encode(&self) -> Vec<u8> {
         let count = |id_entry: fn(&EntryName) -> bool| self.entries.keys().filter(|name| id_entry(name)).count();
         let approvers = count(|name| matches!(name, EntryName::Approver(_)));
-        let records = count(|name| matches!(name, EntryName::Record(_)));
+        let records = count(|name| matches!(name, EntryName::Record(..)));
         let header = BundleHeader::new(self.vault_id, approvers, records).unwrap();
         let mut encoder = BundleEncoder::new(Vec::new(), header).unwrap();
         self.entries
@@ -176,9 +176,12 @@ fn a_config_changed_by_one_byte_is_refused() {
 #[test]
 fn record_entries_that_differ_from_the_manifests_are_refused() {
     let fixture = Fixture::new();
-    let named = EntryName::Record(fixture.records[0]);
-    let unnamed = EntryName::Record(RecordId::new_random());
-    let unnamed_file = fixture.file(&StateFileName::record(&fixture.records[0]));
+    let named = fixture.record_entry(fixture.records[0]);
+    let EntryName::Record(_, prefix) = named else {
+        panic!("not a record")
+    };
+    let unnamed = EntryName::Record(RecordId::new_random(), prefix);
+    let unnamed_file = fixture.file(&fixture.record_file(fixture.records[0]));
     // With the header's counts following the entries, a record missing or added alone changes the record count.
     assert_eq!(Parts::of(&fixture).without(named).refusal(), "counts");
     assert_eq!(Parts::of(&fixture).with(unnamed, unnamed_file.clone()).refusal(), "counts");
@@ -187,10 +190,21 @@ fn record_entries_that_differ_from_the_manifests_are_refused() {
 }
 
 #[test]
+fn a_record_entry_under_another_digest_prefix_is_missing() {
+    let fixture = Fixture::new();
+    let id = fixture.records[0];
+    let named = fixture.record_entry(id);
+    let file = fixture.file(&fixture.record_file(id));
+    let renamed = EntryName::parse(format!("record-{id}-0000000000000000.age").as_bytes()).unwrap();
+    assert_ne!(renamed, named);
+    assert_eq!(Parts::of(&fixture).without(named).with(renamed, file).refusal(), "record_ids");
+}
+
+#[test]
 fn a_record_whose_bytes_changed_is_refused() {
     let fixture = Fixture::new();
-    let name = EntryName::Record(fixture.records[1]);
-    let mut file = fixture.file(&StateFileName::record(&fixture.records[1]));
+    let name = fixture.record_entry(fixture.records[1]);
+    let mut file = fixture.file(&fixture.record_file(fixture.records[1]));
     *file.last_mut().unwrap() ^= 1;
     assert_eq!(Parts::of(&fixture).with(name, file).refusal(), "record_digest");
 }
@@ -253,11 +267,15 @@ fn the_checks_run_on_the_files_as_read_from_disk() {
     )
     .unwrap();
     control.check_config(CONFIG).unwrap();
-    control.check_record_ids(fixture.records.iter().copied()).unwrap();
+    let files: Vec<_> = fixture.records.iter().map(|id| (*id, fixture.prefix(*id))).collect();
+    control.check_record_ids(files.iter().copied()).unwrap();
+    let mut renamed = files.clone();
+    renamed[0].1 = DigestPrefix::of(&[0; 32]);
+    assert_eq!(control.check_record_ids(renamed), Err(BundleCheckError::RecordIds));
     fixture
         .records
         .iter()
-        .for_each(|id| control.check_record(*id, &fixture.file(&StateFileName::record(id))).unwrap());
+        .for_each(|id| control.check_record(*id, &fixture.file(&fixture.record_file(*id))).unwrap());
     control
         .check_approver_ids(fixture.held.approvers().iter().map(PinnedApprover::id))
         .unwrap();
@@ -268,7 +286,7 @@ fn the_checks_run_on_the_files_as_read_from_disk() {
         control.check_approver_key(&with_work_factor(&approver_key(), 21)),
         Err(BundleCheckError::ApproverKeyForm)
     );
-    let other_record = fixture.file(&StateFileName::record(&fixture.records[1]));
+    let other_record = fixture.file(&fixture.record_file(fixture.records[1]));
     assert_eq!(
         control.check_record(fixture.records[0], &other_record),
         Err(BundleCheckError::RecordDigest)
@@ -319,7 +337,7 @@ fn an_exported_bundle_verifies_to_the_source_vault() {
     let records: BTreeMap<_, _> = fixture
         .records
         .iter()
-        .map(|id| (*id, fixture.file(&StateFileName::record(id))))
+        .map(|id| ((*id, fixture.prefix(*id)), fixture.file(&fixture.record_file(*id))))
         .collect();
     assert_eq!(verified.records(), &records);
     assert!(!format!("{verified:?}").contains("AGE-SECRET-KEY"));

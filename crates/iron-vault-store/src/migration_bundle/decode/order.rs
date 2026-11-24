@@ -35,15 +35,16 @@ impl EntryOrder {
     /// Refuses an archive that ends before every entry is in.
     pub(super) fn check_complete(&self) -> Result<(), BundleError> {
         match self.last {
-            Some(EntryName::Config | EntryName::Approver(_) | EntryName::Record(_)) => {
+            Some(EntryName::Config | EntryName::Approver(_) | EntryName::Record(..)) => {
                 (self.counted() == self.expected()).then_some(()).ok_or(BundleError::EntryCount)
             }
             _ => Err(BundleError::EntryOrder),
         }
     }
 
-    /// Refuses an entry out of bundle order. The fixed entries follow one another in the listed order, an approver or record only
-    /// follows a lower one of its kind, and the first record follows the last approver.
+    /// Refuses an entry out of bundle order. The fixed entries follow one another in the listed order, an approver only
+    /// follows a lower approver, a record only follows a record of a lower record ID, and the first record follows the
+    /// last approver.
     fn check_follows(&self, name: EntryName) -> Result<(), BundleError> {
         use EntryName::{ApprovalState, Approver, BundleHeader, Config, ExportedIdentity, Manifest, Record};
         let follows = match (self.last, name) {
@@ -53,8 +54,9 @@ impl EntryOrder {
             | (Some(Manifest), ApprovalState)
             | (Some(ApprovalState), Config)
             | (Some(Config), Approver(_))
-            | (Some(Approver(_)), Record(_)) => true,
-            (Some(last @ Approver(_)), Approver(_)) | (Some(last @ Record(_)), Record(_)) => last < name,
+            | (Some(Approver(_)), Record(..)) => true,
+            (Some(last @ Approver(_)), Approver(_)) => last < name,
+            (Some(Record(last, _)), Record(id, _)) => last < id,
             _ => false,
         };
         follows.then_some(()).ok_or(BundleError::EntryOrder)
@@ -68,7 +70,7 @@ impl EntryOrder {
                 self.approvers += 1;
                 self.approvers <= approvers
             }
-            EntryName::Record(_) => {
+            EntryName::Record(..) => {
                 self.records += 1;
                 self.approvers == approvers && self.records <= records
             }

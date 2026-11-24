@@ -10,7 +10,7 @@
 //! ├── identity.age                identity envelope: the vault identity, wrapped for every recipient
 //! ├── operational.age             passphrase envelope: the operational identity, sealed with the vault passphrase
 //! ├── manifest.age                vault manifest: which credential records exist
-//! ├── record-<uuid>.age           one credential record
+//! ├── record-<uuid>-<prefix>.age  one credential record, named by its record ID and its digest prefix
 //! ├── approval.age                approval state: pinned approvers and approval counters
 //! ├── approver-<uuid>.age         a software approver's key envelope
 //! ├── approver-<uuid>.tpm         a TPM approver's key blob
@@ -154,10 +154,23 @@ impl StateFileName {
         Self("recovery.toml".to_owned())
     }
 
-    /// Returns the name of the credential record file for ID `id`: `record-<id>.age`. A record ID's text uses only
-    /// `[0-9a-f-]`, so the name always passes [`StateFileName::new`].
-    pub fn record(id: &RecordId) -> Self {
-        Self(format!("record-{id}.age"))
+    /// Returns the name of the credential record file for ID `id` whose manifest digest starts with `prefix`:
+    /// `record-<id>-<prefix>.age`. Its text uses only `[0-9a-f-]`, so the name always passes
+    /// [`StateFileName::new`].
+    ///
+    /// The name changes with the file's bytes, so a write under an existing record ID makes a new file beside the live
+    /// one and commits the manifest before the old file goes ([oauth.md](../../../design/oauth.md#records)).
+    pub fn record(id: &RecordId, prefix: DigestPrefix) -> Self {
+        Self(format!("record-{id}-{prefix}.age"))
+    }
+
+    /// Returns the record ID and digest prefix of record file `name`, if `name` is exactly [`StateFileName::record`]
+    /// of a version 4 UUID and a digest prefix. Any other spelling, such as upper case or the ID alone, gives `None`.
+    pub fn record_parts(name: &str) -> Option<(RecordId, DigestPrefix)> {
+        let (id, prefix) = name.strip_prefix("record-")?.strip_suffix(".age")?.rsplit_once('-')?;
+        let id = RecordId::from_bytes(Uuid::try_parse(id).ok()?.into_bytes()).ok()?;
+        let prefix = DigestPrefix::parse(prefix)?;
+        (Self::record(&id, prefix).as_str() == name).then_some((id, prefix))
     }
 
     /// Returns the name as a string.
@@ -182,6 +195,47 @@ impl StateFileName {
 impl fmt::Display for StateFileName {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
+    }
+}
+
+/// The first [`DigestPrefix::LEN`] bytes of a record file's manifest digest, which the record file's name carries.
+///
+/// Two files of one record ID differ in their bytes, so their names differ too: a rewrite never overwrites the file the
+/// committed manifest vouches for. Eight bytes keep the names short; the full digest in the manifest still decides
+/// whether a file is the one the vault wrote.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct DigestPrefix([u8; DigestPrefix::LEN]);
+
+impl DigestPrefix {
+    /// The number of digest bytes a record file name carries.
+    pub const LEN: usize = 8;
+
+    /// Returns the prefix of the record file digest `file_digest`.
+    pub fn of(file_digest: &[u8; 32]) -> Self {
+        let mut prefix = [0; Self::LEN];
+        prefix.copy_from_slice(&file_digest[..Self::LEN]);
+        Self(prefix)
+    }
+
+    /// Returns the bytes of the prefix.
+    pub fn as_bytes(&self) -> &[u8; Self::LEN] {
+        &self.0
+    }
+
+    /// Parses exactly 16 lowercase hex digits, the form [`fmt::Display`] writes.
+    fn parse(text: &str) -> Option<Self> {
+        // `from_str_radix` alone would accept upper case and a leading `+`, so every byte is checked first.
+        let lower_hex = text.len() == 2 * Self::LEN && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+        match lower_hex {
+            true => u64::from_str_radix(text, 16).ok().map(|n| Self(n.to_be_bytes())),
+            false => None,
+        }
+    }
+}
+
+impl fmt::Display for DigestPrefix {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.iter().try_for_each(|byte| write!(f, "{byte:02x}"))
     }
 }
 
@@ -254,14 +308,62 @@ mod tests {
         assert_eq!(StateFileName::new("import.unfinished"), Ok(StateFileName::unfinished_import()));
         assert_eq!(StateFileName::new("reset.unfinished"), Ok(StateFileName::unfinished_reset()));
         assert_eq!(StateFileName::new("locked-by-owner"), Ok(StateFileName::owner_lock()));
+        (0..32u8)
+            .map(|n| StateFileName::record(&RecordId::new_random(), DigestPrefix::of(&[n.wrapping_mul(37); 32])))
+            .for_each(|name| {
+                assert_eq!(StateFileName::new(name.as_str()).as_ref(), Ok(&name));
+            });
+    }
+
+    /// A digest whose first eight bytes are `01 23 45 67 89 ab cd ef`, and whose other bytes no name carries.
+    fn digest() -> [u8; 32] {
+        let mut digest = [0xff; 32];
+        digest[..8].copy_from_slice(&[0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef]);
+        digest
+    }
+
+    #[test]
+    fn record_names_carry_the_lowercase_hyphenated_id_and_the_digest_prefix() {
         let id: RecordId = "7c9e6679-7425-40de-944b-e07fc1f90ae7".parse().unwrap();
+        let name = StateFileName::record(&id, DigestPrefix::of(&digest()));
+        assert_eq!(name.as_str(), "record-7c9e6679-7425-40de-944b-e07fc1f90ae7-0123456789abcdef.age");
+        assert_eq!(StateFileName::record_parts(name.as_str()), Some((id, DigestPrefix::of(&digest()))));
         assert_eq!(
-            StateFileName::record(&id).as_str(),
-            "record-7c9e6679-7425-40de-944b-e07fc1f90ae7.age"
+            DigestPrefix::of(&digest()).as_bytes(),
+            &[0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef]
         );
-        (0..32).map(|_| StateFileName::record(&RecordId::new_random())).for_each(|name| {
-            assert_eq!(StateFileName::new(name.as_str()).as_ref(), Ok(&name));
-        });
+    }
+
+    #[test]
+    fn a_record_name_changes_with_the_digest_prefix_only() {
+        let id = RecordId::new_random();
+        let mut later = digest();
+        let name = |digest: &[u8; 32]| StateFileName::record(&id, DigestPrefix::of(digest));
+        later[31] = 0;
+        assert_eq!(name(&digest()), name(&later));
+        later[7] = 0;
+        assert_ne!(name(&digest()), name(&later));
+    }
+
+    #[test]
+    fn record_parts_rejects_other_names() {
+        [
+            "record-7c9e6679-7425-40de-944b-e07fc1f90ae7.age",
+            "record-7c9e6679-7425-40de-944b-e07fc1f90ae7-.age",
+            "record-7c9e6679-7425-40de-944b-e07fc1f90ae7-0123456789ABCDEF.age",
+            "record-7C9E6679-7425-40DE-944B-E07FC1F90AE7-0123456789abcdef.age",
+            "record-7c9e6679742540de944be07fc1f90ae7-0123456789abcdef.age",
+            "record-7c9e6679-7425-10de-944b-e07fc1f90ae7-0123456789abcdef.age",
+            "record-7c9e6679-7425-40de-944b-e07fc1f90ae7-0123456789abcde.age",
+            "record-7c9e6679-7425-40de-944b-e07fc1f90ae7-0123456789abcdef0.age",
+            "record-7c9e6679-7425-40de-944b-e07fc1f90ae7-+123456789abcdef.age",
+            "record-7c9e6679-7425-40de-944b-e07fc1f90ae7-0123456789abcdef.age.tmp",
+            "record-0123456789abcdef.age",
+            "record-1.age",
+            "approver-7c9e6679-7425-40de-944b-e07fc1f90ae7.age",
+        ]
+        .iter()
+        .for_each(|n| assert_eq!(StateFileName::record_parts(n), None, "{n:?}"));
     }
 
     #[test]

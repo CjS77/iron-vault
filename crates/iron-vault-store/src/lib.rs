@@ -172,7 +172,7 @@ pub use sealed::{OpenError, SealError, open, seal};
 pub use stale_temps::sweep_stale_temps;
 pub use stanza::StanzaKind;
 pub use state_dir::StateDirLock;
-pub use state_file_name::{StateFileName, StateFileNameError};
+pub use state_file_name::{DigestPrefix, StateFileName, StateFileNameError};
 pub use state_generation::StateGeneration;
 pub use store_fs::{OsFs, StoreFs};
 pub use vault::{DamagedRecord, MAX_RECORD_FILE_LEN, OpenReport, RecordDamage, SharedStateDamage, Vault, VaultError, WriteReport};

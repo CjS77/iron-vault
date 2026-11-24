@@ -29,8 +29,9 @@ fn approver(id: &str) -> EntryName {
     EntryName::parse(format!("approver-{id}.age").as_bytes()).unwrap()
 }
 
+/// A record entry of record `id` whose file digest starts with eight `11` bytes, as in the manifest example.
 fn record(id: &str) -> EntryName {
-    EntryName::parse(format!("record-{id}.age").as_bytes()).unwrap()
+    EntryName::parse(format!("record-{id}-1111111111111111.age").as_bytes()).unwrap()
 }
 
 fn header(approvers: usize, records: usize) -> BundleHeader {

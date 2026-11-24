@@ -13,7 +13,10 @@ use tracing::{Dispatch, Event, Level, Metadata, Subscriber, span};
 use super::*;
 use crate::manifest::tests::KAT_IDENTITY;
 use crate::test_dir::TestDir;
-use crate::{ErrorKindLabel, ManifestEntry, OsFs, PermittedOrigins, RecordId, Source, VaultId, encode, record_digest, seal, seal_manifest};
+use crate::{
+    DigestPrefix, ErrorKindLabel, ManifestEntry, OsFs, PermittedOrigins, RecordId, Source, VaultId, encode, record_digest, seal,
+    seal_manifest,
+};
 
 /// A host with no accounts: this config has no peer callers, so activation never looks one up.
 struct NoAccounts;
@@ -127,14 +130,28 @@ impl Fixture {
         self.dir.path().join(file.as_str())
     }
 
+    /// Returns the name of the one record file of record `id` in the state directory.
+    fn record_file(&self, id: RecordId) -> StateFileName {
+        let files: Vec<_> = std::fs::read_dir(self.dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .filter(|name| StateFileName::record_parts(name).is_some_and(|(file_id, _)| file_id == id))
+            .collect();
+        match &files[..] {
+            [file] => StateFileName::new(file).unwrap(),
+            _ => panic!("record {id} has files {files:?}"),
+        }
+    }
+
     fn record_path(&self, id: RecordId) -> PathBuf {
-        self.path(&StateFileName::record(&id))
+        self.path(&self.record_file(id))
     }
 
     /// Writes `bytes` as the file of record `id` and returns the manifest entry vouching for them under `name`.
     fn write_file(&self, id: RecordId, name: &str, bytes: &[u8]) -> (RecordId, ManifestEntry) {
-        std::fs::write(self.record_path(id), bytes).unwrap();
-        (id, ManifestEntry::new(n(name), record_digest(bytes)))
+        let entry = ManifestEntry::new(n(name), record_digest(bytes));
+        std::fs::write(self.path(&record_file(&id, &entry)), bytes).unwrap();
+        (id, entry)
     }
 
     fn write_record(&self, record: &CredentialRecord) -> (RecordId, ManifestEntry) {
@@ -316,6 +333,7 @@ fn a_healthy_vault_loads_every_record() {
 fn each_damaged_record_takes_down_only_itself() {
     let names = ["keep", "deleted", "swapped", "flipped"];
     let (fixture, ids) = Fixture::vault("vault-damaged", &names);
+    let files: BTreeMap<_, _> = names.iter().map(|name| (*name, fixture.record_file(ids[*name]))).collect();
     std::fs::remove_file(fixture.record_path(ids["deleted"])).unwrap();
     std::fs::write(fixture.record_path(ids["swapped"]), sealed(&record("intruder"))).unwrap();
     let flipped = fixture.record_path(ids["flipped"]);
@@ -351,7 +369,7 @@ fn each_damaged_record_takes_down_only_itself() {
             (ids[*name], *damage, None),
             "{name}"
         );
-        assert_eq!(fact.file, StateFileName::record(&ids[*name]), "{name}");
+        assert_eq!(fact.file, files[*name], "{name}");
     });
     assert!(events.is_empty(), "{events:?}");
     assert_no_secret_logged(&events, &[&names[..], &["intruder"]].concat());
@@ -362,7 +380,8 @@ fn substitution_is_caught_by_digest_record_id_or_name() {
     let fixture = Fixture::new("vault-substituted");
     let resealed = record("resealed");
     let (_, stale_entry) = fixture.write_record(&resealed);
-    fixture.write_record(&resealed);
+    // The file the stale entry names now holds the same record sealed again.
+    std::fs::write(fixture.path(&record_file(&resealed.id(), &stale_entry)), sealed(&resealed)).unwrap();
     // The manifest vouches for these files' exact bytes, but they hold another record ID or another name.
     let other_id = fixture.write_file(RecordId::new_random(), "other_id", &sealed(&record("other_id")));
     let renamed_id = RecordId::new_random();
@@ -429,8 +448,9 @@ fn a_file_matching_its_digest_that_does_not_open_is_unreadable() {
 fn a_planted_record_is_unindexed_and_never_loaded() {
     let (fixture, _) = Fixture::vault("vault-planted", &["fx_key"]);
     let planted = record("planted");
-    let file = StateFileName::record(&planted.id());
-    std::fs::write(fixture.path(&file), sealed(&planted)).unwrap();
+    let bytes = sealed(&planted);
+    let file = StateFileName::record(&planted.id(), DigestPrefix::of(&record_digest(&bytes)));
+    std::fs::write(fixture.path(&file), bytes).unwrap();
 
     let (opened, events) = fixture.open();
     let (vault, report) = opened.unwrap();
@@ -441,6 +461,26 @@ fn a_planted_record_is_unindexed_and_never_loaded() {
     assert!(fixture.path(&file).exists());
     assert!(events.is_empty(), "{events:?}");
     assert_no_secret_logged(&events, &["fx_key", "planted"]);
+}
+
+#[test]
+fn a_record_file_under_another_digest_prefix_is_missing_and_unindexed() {
+    let (fixture, ids) = Fixture::vault("vault-renamed", &["fx_key", "keep"]);
+    let live = fixture.record_file(ids["fx_key"]);
+    let mut digest = [0; 32];
+    digest[..8].copy_from_slice(&[0xde, 0xad, 0xbe, 0xef, 0, 0, 0, 1]);
+    let renamed = StateFileName::record(&ids["fx_key"], DigestPrefix::of(&digest));
+    let id_only = StateFileName::new(&format!("record-{}.age", ids["keep"])).unwrap();
+    std::fs::rename(fixture.path(&live), fixture.path(&renamed)).unwrap();
+    std::fs::copy(fixture.record_path(ids["keep"]), fixture.path(&id_only)).unwrap();
+
+    let (opened, events) = fixture.open();
+    let (vault, report) = opened.unwrap();
+    assert_eq!(report.damaged(), &damage(&[("fx_key", RecordDamage::Missing)]));
+    assert_eq!(report.damaged_records()[0].file, live);
+    assert_eq!(report.unindexed(), &[renamed].into());
+    assert!(vault.material(&n("keep")).is_some());
+    assert!(events.is_empty(), "{events:?}");
 }
 
 #[test]

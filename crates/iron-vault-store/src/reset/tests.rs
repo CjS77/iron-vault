@@ -193,7 +193,7 @@ fn an_unfinished_import_is_scoped_by_its_kind_and_discarded_whole() {
         "import.unfinished",
         "identity.age",
         "manifest.age",
-        "record-7c9e6679-7425-40de-944b-e07fc1f90ae7.age",
+        "record-7c9e6679-7425-40de-944b-e07fc1f90ae7-0123456789abcdef.age",
     ]
     .iter()
     .for_each(|name| dirs.put(&fs, name));
@@ -208,7 +208,7 @@ fn an_unfinished_import_is_scoped_by_its_kind_and_discarded_whole() {
         [
             "manifest.age",
             "identity.age",
-            "record-7c9e6679-7425-40de-944b-e07fc1f90ae7.age",
+            "record-7c9e6679-7425-40de-944b-e07fc1f90ae7-0123456789abcdef.age",
             "import.unfinished",
             "config.toml"
         ]

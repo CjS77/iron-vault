@@ -387,8 +387,8 @@ impl<'a, F: StoreFs> Reader<'a, F> {
 
     /// Reads one record file, checked against its manifest entry and never decrypted.
     fn record(&self, id: &RecordId, entry: &ManifestEntry) -> Result<Vec<u8>, SnapshotError> {
-        let file = EntryName::Record(*id);
-        let bytes = self.state_file(file, &StateFileName::record(id), MAX_RECORD_FILE_LEN)?;
+        let file = EntryName::Record(*id, entry.digest_prefix());
+        let bytes = self.state_file(file, &StateFileName::record(id, entry.digest_prefix()), MAX_RECORD_FILE_LEN)?;
         check_record_digest(&bytes, entry).map_err(|damage| self.damaged(file, damage))?;
         Ok(bytes)
     }
@@ -431,7 +431,9 @@ fn write_bundle<W: Write>(
     .map_err(encode_error)?;
     control.manifest.entries().iter().try_for_each(|(id, entry)| {
         let bytes = reader.record(id, entry)?;
-        encoder.write_entry(EntryName::Record(*id), &bytes).map_err(encode_error)
+        encoder
+            .write_entry(EntryName::Record(*id, entry.digest_prefix()), &bytes)
+            .map_err(encode_error)
     })?;
     let sink = encoder.finish().map_err(encode_error)?;
     Ok(ExportedBundle {

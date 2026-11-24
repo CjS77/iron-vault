@@ -253,7 +253,10 @@ rate_limit = {{ requests = 100000, per_seconds = 1, burst = 100000 }}
     }
 
     fn record_path(&self, id: &RecordId) -> PathBuf {
-        self.path(&format!("state/{}", StateFileName::record(id)))
+        self.path(&format!(
+            "state/{}",
+            StateFileName::record(id, self.manifest().entries()[id].digest_prefix())
+        ))
     }
 
     /// The record file `id`, decrypted.

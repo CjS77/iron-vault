@@ -216,7 +216,12 @@ impl Fixture {
     /// Damages the record file of credential `name` so it fails to load.
     fn damage(&self, name: &str) {
         let (_, id) = self.ids.iter().find(|(n, _)| n == name).unwrap();
-        std::fs::write(self.state_dir.0.join(StateFileName::record(id).as_str()), b"damaged").unwrap();
+        let file = std::fs::read_dir(&self.state_dir.0)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .find(|file| StateFileName::record_parts(file).is_some_and(|(file_id, _)| file_id == *id))
+            .unwrap();
+        std::fs::write(self.state_dir.0.join(file), b"damaged").unwrap();
     }
 
     /// Runs the check on a freshly opened vault.

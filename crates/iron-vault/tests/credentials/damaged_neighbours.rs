@@ -38,7 +38,7 @@ use iron_vault::service_context::ServiceContext;
 use iron_vault::service_state::ServiceState;
 use iron_vault::standing::Standing;
 use iron_vault_policy::{CredentialKind, Port};
-use iron_vault_store::{RecipientKey, RecipientSet, RecordDamage, RecoveryKey, wrap_identity};
+use iron_vault_store::{RecipientKey, RecipientSet, RecordDamage, RecoveryKey, StateFileName, wrap_identity};
 use tokio::net::UnixStream;
 use zeroize::Zeroizing;
 
@@ -100,7 +100,7 @@ impl Damaged {
         let (service, _) = ready(&fixture).await;
         let mut records = BTreeMap::new();
         for name in NAMES {
-            records.insert(name, record_file(&add(&service, name).await));
+            records.insert(name, record_file(&fixture.path("state"), &add(&service, name).await));
         }
         let spare = RecoveryKey::generate().1;
         let enrolled = run(&service, recipient_add(&spare), &[VAULT_PASSPHRASE]).await;
@@ -283,11 +283,16 @@ async fn release_check_9_reset_beside_a_damaged_record_proceeds_and_discards_eve
     }
 }
 
-fn record_file(response: &AdminResponse) -> String {
-    match response {
-        AdminResponse::Add { record_id } => format!("record-{record_id}.age"),
-        other => panic!("expected an added record, got {other:?}"),
-    }
+/// The name of the record file `add` wrote, found in `state_dir` by the record ID it answered with.
+fn record_file(state_dir: &Path, response: &AdminResponse) -> String {
+    let AdminResponse::Add { record_id } = response else {
+        panic!("expected an added record, got {response:?}");
+    };
+    fs::read_dir(state_dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .find(|name| StateFileName::record_parts(name).is_some_and(|(id, _)| id == *record_id))
+        .unwrap()
 }
 
 fn origins() -> Vec<RequestedOrigin> {

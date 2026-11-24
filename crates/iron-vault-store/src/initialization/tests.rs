@@ -191,7 +191,7 @@ fn vault_files_without_the_marker_or_a_manifest_are_unrecognized() {
         "operational.age",
         APPROVER_KEY,
         "approval.age",
-        "record-7c9e6679-7425-40de-944b-e07fc1f90ae7.age",
+        "record-7c9e6679-7425-40de-944b-e07fc1f90ae7-0123456789abcdef.age",
     ]
     .iter()
     .for_each(|file| {
@@ -422,7 +422,7 @@ fn a_misspelt_approver_key_beside_the_marker_is_foreign() {
 fn a_record_file_beside_the_marker_is_unrecognized() {
     let dirs = Dirs::new("init-record");
     dirs.crashed_after(&OsFs, 4);
-    dirs.put(&OsFs, "record-7c9e6679-7425-40de-944b-e07fc1f90ae7.age");
+    dirs.put(&OsFs, "record-7c9e6679-7425-40de-944b-e07fc1f90ae7-0123456789abcdef.age");
     assert_eq!(dirs.read(&OsFs), InitializationState::Unrecognized);
 }
 
@@ -539,7 +539,7 @@ fn begin_refuses_and_writes_nothing_on_initialized_and_unrecognized() {
     Vault::create(&initialized.state, &OsFs, VaultIdentity::generate()).unwrap();
     let unrecognized = Dirs::new("init-begin-unrec");
     unrecognized.crashed_after(&OsFs, 4);
-    unrecognized.put(&OsFs, "record-7c9e6679-7425-40de-944b-e07fc1f90ae7.age");
+    unrecognized.put(&OsFs, "record-7c9e6679-7425-40de-944b-e07fc1f90ae7-0123456789abcdef.age");
     let owner_config = Dirs::new("init-begin-owner");
     owner_config.put_config(&OsFs, Active, b"[listener.a]\n");
     let cases = [
@@ -547,7 +547,7 @@ fn begin_refuses_and_writes_nothing_on_initialized_and_unrecognized() {
         (
             &unrecognized,
             InitStateError::Unrecognized {
-                files: vec!["record-7c9e6679-7425-40de-944b-e07fc1f90ae7.age".to_owned()],
+                files: vec!["record-7c9e6679-7425-40de-944b-e07fc1f90ae7-0123456789abcdef.age".to_owned()],
             },
         ),
         (

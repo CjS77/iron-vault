@@ -49,8 +49,8 @@ use iron_vault_policy::{CatalogEntry, CredentialCatalog, CredentialName};
 use thiserror::Error;
 
 use crate::{
-    ApprovalState, ApprovalStateError, CredentialRecord, MAX_MANIFEST_LEN, ManifestError, PartialRestore, ReadError, SealError,
-    StateDirLock, StateFileName, StateGeneration, StoreFs, VaultIdentity, VaultManifest, WriteError, open_manifest,
+    ApprovalState, ApprovalStateError, CredentialRecord, MAX_MANIFEST_LEN, ManifestEntry, ManifestError, PartialRestore, ReadError,
+    RecordId, SealError, StateDirLock, StateFileName, StateGeneration, StoreFs, VaultIdentity, VaultManifest, WriteError, open_manifest,
     partial_restore::check_control_generations, read_state_file,
 };
 
@@ -338,10 +338,10 @@ fn classify_missing_manifest(files: &[String]) -> Option<SharedStateDamage> {
     }
 }
 
-/// Returns every `record-*.age` name the manifest does not list. A name that is not a valid state file name is left
-/// out: the service could neither have written it nor remove it.
+/// Returns every record file name the manifest does not list, by record ID and digest prefix together: a file of an
+/// indexed ID whose name carries another digest is unindexed too. A name the store would not write is left out.
 fn unindexed_files(manifest: &VaultManifest, files: &[String]) -> BTreeSet<StateFileName> {
-    let indexed: BTreeSet<StateFileName> = manifest.entries().keys().map(StateFileName::record).collect();
+    let indexed: BTreeSet<StateFileName> = manifest.entries().iter().map(|(id, entry)| record_file(id, entry)).collect();
     let candidates = files
         .iter()
         .filter(|f| is_record_file_name(f))
@@ -349,7 +349,12 @@ fn unindexed_files(manifest: &VaultManifest, files: &[String]) -> BTreeSet<State
     candidates.filter(|name| !indexed.contains(name)).collect()
 }
 
-/// Returns `true` if and only if `name` starts with `record-` and ends with `.age`, with anything between.
+/// Returns the name of the record file the manifest entry `entry` of record `id` vouches for.
+pub(crate) fn record_file(id: &RecordId, entry: &ManifestEntry) -> StateFileName {
+    StateFileName::record(id, entry.digest_prefix())
+}
+
+/// Returns `true` if and only if `name` is exactly a record file name, `record-<record ID>-<digest prefix>.age`.
 pub(crate) fn is_record_file_name(name: &str) -> bool {
-    name.starts_with("record-") && name.ends_with(".age")
+    StateFileName::record_parts(name).is_some()
 }

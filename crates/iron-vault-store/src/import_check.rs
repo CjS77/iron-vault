@@ -27,8 +27,8 @@ use thiserror::Error;
 use crate::migration_bundle::{BundleHeader, DecodedBundle, EntryName};
 use crate::partial_restore::check_control_generations;
 use crate::{
-    ApprovalState, ApprovalVersion, ApproverId, BundledApproverKeyError, ConfigDigest, EnvelopeError, ExportPassphrase, OpenError,
-    PinnedApprover, RecordId, SignerKind, VaultId, VaultIdentity, VaultManifest, check_approver_key_form, check_config_digest,
+    ApprovalState, ApprovalVersion, ApproverId, BundledApproverKeyError, ConfigDigest, DigestPrefix, EnvelopeError, ExportPassphrase,
+    OpenError, PinnedApprover, RecordId, SignerKind, VaultId, VaultIdentity, VaultManifest, check_approver_key_form, check_config_digest,
     check_record_digest, open_approval_state, open_bundled_approver_key, open_exported_identity, open_manifest,
 };
 
@@ -68,7 +68,8 @@ pub enum BundleCheckError {
     /// The config's BLAKE2b-256 differs from the committed config digest.
     #[error("the config's digest differs from the committed config digest")]
     ConfigDigest,
-    /// The record files name different record IDs from the manifest.
+    /// The record files' names differ from the record IDs and digest prefixes the manifest names. A record whose file
+    /// name carries another digest prefix is missing.
     #[error("the record files name different record IDs from the manifest")]
     RecordIds,
     /// A record file's BLAKE2b-256 differs from its manifest entry's.
@@ -191,10 +192,11 @@ impl ControlFiles {
         check_config_digest(config, &self.committed.1).map_err(|_| BundleCheckError::ConfigDigest)
     }
 
-    /// Requires `ids`, in ascending order, to be exactly the record IDs the manifest names.
-    pub fn check_record_ids(&self, ids: impl IntoIterator<Item = RecordId>) -> Result<(), BundleCheckError> {
-        let named = self.manifest.entries().keys().copied();
-        require(ids.into_iter().eq(named), BundleCheckError::RecordIds)
+    /// Requires `files`, in ascending order, to be exactly the record IDs the manifest names, each with the digest
+    /// prefix of its entry: the record file names the manifest vouches for.
+    pub fn check_record_ids(&self, files: impl IntoIterator<Item = (RecordId, DigestPrefix)>) -> Result<(), BundleCheckError> {
+        let named = self.manifest.entries().iter().map(|(id, entry)| (*id, entry.digest_prefix()));
+        require(files.into_iter().eq(named), BundleCheckError::RecordIds)
     }
 
     /// Requires record `id` to be in the manifest and `file`'s BLAKE2b-256 to equal its entry's. One file at a time,
@@ -233,7 +235,7 @@ pub struct VerifiedBundle {
     approval_file: Vec<u8>,
     config: Vec<u8>,
     approver_keys: BTreeMap<ApproverId, Vec<u8>>,
-    records: BTreeMap<RecordId, Vec<u8>>,
+    records: BTreeMap<(RecordId, DigestPrefix), Vec<u8>>,
 }
 
 impl VerifiedBundle {
@@ -292,8 +294,8 @@ impl VerifiedBundle {
         &self.approver_keys
     }
 
-    /// Each record file, byte for byte, in ascending record ID.
-    pub fn records(&self) -> &BTreeMap<RecordId, Vec<u8>> {
+    /// Each record file, byte for byte, by the record ID and digest prefix its name carries, in ascending record ID.
+    pub fn records(&self) -> &BTreeMap<(RecordId, DigestPrefix), Vec<u8>> {
         &self.records
     }
 }
@@ -340,7 +342,7 @@ pub fn verify_bundle(opened: OpenedBundle) -> Result<VerifiedBundle, BundleCheck
     control.check_config(&config)?;
     let (bundled_keys, records) = split_by_id(entries);
     control.check_record_ids(records.keys().copied())?;
-    records.iter().try_for_each(|(id, file)| control.check_record(*id, file))?;
+    records.iter().try_for_each(|((id, _), file)| control.check_record(*id, file))?;
     control.check_approver_ids(bundled_keys.keys().copied())?;
     let approver_keys = open_approver_keys(&bundled_keys, &identity)?;
     Ok(VerifiedBundle {
@@ -354,8 +356,9 @@ pub fn verify_bundle(opened: OpenedBundle) -> Result<VerifiedBundle, BundleCheck
     })
 }
 
-/// The bundled approver keys and the record files of a bundle, by ID; the fixed entries were taken out before.
-type ById = (BTreeMap<ApproverId, Vec<u8>>, BTreeMap<RecordId, Vec<u8>>);
+/// The bundled approver keys and the record files of a bundle, by what their names carry; the fixed entries were taken
+/// out before.
+type ById = (BTreeMap<ApproverId, Vec<u8>>, BTreeMap<(RecordId, DigestPrefix), Vec<u8>>);
 
 fn split_by_id(entries: BTreeMap<EntryName, Vec<u8>>) -> ById {
     entries
@@ -365,8 +368,8 @@ fn split_by_id(entries: BTreeMap<EntryName, Vec<u8>>) -> ById {
                 EntryName::Approver(id) => {
                     approvers.insert(id, bytes);
                 }
-                EntryName::Record(id) => {
-                    records.insert(id, bytes);
+                EntryName::Record(id, prefix) => {
+                    records.insert((id, prefix), bytes);
                 }
                 EntryName::BundleHeader
                 | EntryName::ExportedIdentity

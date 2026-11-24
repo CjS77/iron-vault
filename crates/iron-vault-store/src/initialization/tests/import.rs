@@ -3,8 +3,8 @@
 
 use super::*;
 
-const RECORD: &str = "record-7c9e6679-7425-40de-944b-e07fc1f90ae7.age";
-const OTHER_RECORD: &str = "record-1b4e28ba-2fa1-41d2-883f-0016d3cca427.age";
+const RECORD: &str = "record-7c9e6679-7425-40de-944b-e07fc1f90ae7-0123456789abcdef.age";
+const OTHER_RECORD: &str = "record-1b4e28ba-2fa1-41d2-883f-0016d3cca427-0123456789abcdef.age";
 const TPM_BLOB: &str = "approver-8d1c6f0e-2b7a-4c59-9e3d-5a4b3c2d1e0f.tpm";
 
 const INIT: UnfinishedKind = UnfinishedKind::Initialization;

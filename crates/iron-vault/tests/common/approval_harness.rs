@@ -41,8 +41,8 @@ use iron_vault::trusted_path_report::ServicePaths;
 use iron_vault_kinds::CredentialMaterial;
 use iron_vault_store::{
     ApprovalPassphrase, ApprovalState, ApprovalStorage, ApproverId, ApproverLabel, ApproverPublicKey, ConfigDigest, ConfigDirLock,
-    LockError, OsFs, PendingConfig, PermittedOrigins, PinnedApprover, SignatureAlgorithm, SignerKind, SoftwareSigner, StateDirLock,
-    StoreFs, UtcSecond, Vault, VaultIdentity, open_signer_key, seal_signer_key_for_tests, write_signer_key,
+    LockError, OsFs, PendingConfig, PermittedOrigins, PinnedApprover, RecordId, SignatureAlgorithm, SignerKind, SoftwareSigner,
+    StateDirLock, StateFileName, StoreFs, UtcSecond, Vault, VaultIdentity, open_signer_key, seal_signer_key_for_tests, write_signer_key,
 };
 use secrecy::SecretString;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -199,6 +199,15 @@ impl Fixture {
 
     pub fn path(&self, name: &str) -> PathBuf {
         self.dir.path().join(name)
+    }
+
+    /// The record file of record `id` in the state directory, found by its ID whatever its digest prefix, if there is one.
+    pub fn record_file(&self, id: &RecordId) -> Option<PathBuf> {
+        fs::read_dir(self.path("state"))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .find(|name| StateFileName::record_parts(name).is_some_and(|(file_id, _)| file_id == *id))
+            .map(|name| self.path(&format!("state/{name}")))
     }
 
     /// The service's two config files, `config.toml` then `config.toml.sig`.

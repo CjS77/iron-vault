@@ -24,7 +24,7 @@ use iron_vault::serving_snapshot::{Admission, ServingSnapshot};
 use iron_vault::standing::Standing;
 use iron_vault_kinds::CredentialMaterial;
 use iron_vault_policy::Port;
-use iron_vault_store::{OsFs, PermittedOrigins, RecordId, StateFileName, Vault, VaultManifest, open_manifest};
+use iron_vault_store::{OsFs, PermittedOrigins, RecordId, Vault, VaultManifest, open_manifest};
 
 const OLD_NAME: &str = "old_key";
 
@@ -47,10 +47,6 @@ fn manifest(fixture: &Fixture) -> VaultManifest {
 
 fn lists(fixture: &Fixture, name: &str) -> bool {
     manifest(fixture).entries().values().any(|entry| entry.name().as_str() == name)
-}
-
-fn record_file(fixture: &Fixture, id: &RecordId) -> std::path::PathBuf {
-    fixture.path(&format!("state/{}", StateFileName::record(id)))
 }
 
 fn served<F: iron_vault_store::StoreFs + Send + Sync + 'static>(service: &ServiceContext<F>) -> Arc<ServingSnapshot> {
@@ -99,7 +95,7 @@ async fn an_unused_healthy_record_is_removed_and_the_serving_snapshot_is_replace
     assert!(removed.notices.contains("origins: legacy.example:443"), "{}", removed.notices);
     assert!(removed.notices.contains("routes using old_key: none"), "{}", removed.notices);
     assert!(!lists(&fixture, OLD_NAME));
-    assert!(!record_file(&fixture, &record_id).exists());
+    assert!(fixture.record_file(&record_id).is_none());
     let names = service
         .list()
         .await
@@ -124,7 +120,7 @@ async fn an_unused_healthy_record_is_removed_and_the_serving_snapshot_is_replace
 async fn a_damaged_record_can_be_removed() {
     let fixture = Fixture::new().await;
     let record_id = seed_old_key(&fixture);
-    fs::write(record_file(&fixture, &record_id), b"not a record").unwrap();
+    fs::write(fixture.record_file(&record_id).unwrap(), b"not a record").unwrap();
     let service = fixture.ready().await;
     let standing = service
         .list()
@@ -142,7 +138,7 @@ async fn a_damaged_record_can_be_removed() {
     assert!(removed.notices.contains("record damaged"), "{}", removed.notices);
     assert!(removed.notices.contains(&format!("record: {record_id}")), "{}", removed.notices);
     assert!(!lists(&fixture, OLD_NAME));
-    assert!(!record_file(&fixture, &record_id).exists());
+    assert!(fixture.record_file(&record_id).is_none());
     assert_eq!(service.state().await, ServiceState::Ready);
     let _ = stop.send(());
 }
@@ -185,7 +181,7 @@ async fn a_wrong_approval_passphrase_is_denied_and_writes_nothing() {
 
     assert_eq!(error_code(&denied.response), iron_vault::admin::protocol::ErrorCode::ApprovalDenied);
     assert_eq!(manifest_bytes(&fixture), before);
-    assert!(record_file(&fixture, &record_id).exists());
+    assert!(fixture.record_file(&record_id).is_some());
     logs.assert_no_passphrase();
     assert_eq!(service.state().await, ServiceState::Ready);
     let _ = stop.send(());
@@ -285,7 +281,7 @@ async fn a_lock_at_the_presence_prompt_cancels_the_removal() {
         iron_vault::admin::protocol::ErrorCode::ApprovalUnavailable
     );
     assert_eq!(manifest_bytes(&fixture), before);
-    assert!(record_file(&fixture, &record_id).exists());
+    assert!(fixture.record_file(&record_id).is_some());
     assert_eq!(service.state().await, ServiceState::Locked);
     let _ = stop.send(());
 }

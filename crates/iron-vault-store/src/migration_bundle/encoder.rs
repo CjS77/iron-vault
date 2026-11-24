@@ -88,7 +88,7 @@ impl<W: Write> BundleEncoder<W> {
         self.last = name;
         match name {
             EntryName::Approver(_) => self.approvers += 1,
-            EntryName::Record(_) => self.records += 1,
+            EntryName::Record(..) => self.records += 1,
             _ => {}
         }
         Ok(())
@@ -111,8 +111,9 @@ impl<W: Write> BundleEncoder<W> {
             | (EntryName::Manifest, EntryName::ApprovalState)
             | (EntryName::ApprovalState, EntryName::Config)
             | (EntryName::Config, EntryName::Approver(_)) => true,
-            (EntryName::Approver(_), EntryName::Record(_)) => self.approvers == self.header.approver_count(),
-            (EntryName::Approver(_), EntryName::Approver(_)) | (EntryName::Record(_), EntryName::Record(_)) => self.last < name,
+            (EntryName::Approver(_), EntryName::Record(..)) => self.approvers == self.header.approver_count(),
+            (EntryName::Approver(_), EntryName::Approver(_)) => self.last < name,
+            (EntryName::Record(last, _), EntryName::Record(id, _)) => last < id,
             _ => false,
         };
         follows.then_some(()).ok_or(EncodeError::OutOfOrder(name))
@@ -121,7 +122,7 @@ impl<W: Write> BundleEncoder<W> {
     fn check_count(&self, name: EntryName) -> Result<(), EncodeError> {
         let full = match name {
             EntryName::Approver(_) => self.approvers == self.header.approver_count(),
-            EntryName::Record(_) => self.records == self.header.record_count(),
+            EntryName::Record(..) => self.records == self.header.record_count(),
             _ => false,
         };
         (!full).then_some(()).ok_or(EncodeError::Extra(name))

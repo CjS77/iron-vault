@@ -370,7 +370,9 @@ fn copy_bundle_files(
     write_imported_config(config, fs, bundle.config()).map_err(at(ImportStep::Config))
 }
 
-/// Runs step 2: writes every record file, in ascending record ID, each with its own directory fsync.
+/// Runs step 2: writes every record file, in ascending record ID, each with its own directory fsync. Its name is formatted
+/// from the record ID and digest prefix parsed from the bundle entry's name, which the bundle checks held to the
+/// manifest.
 fn write_records(
     state: &StateDirLock,
     fs: &impl StoreFs,
@@ -378,8 +380,8 @@ fn write_records(
     progress: &mut impl ImportProgress,
 ) -> Result<(), WriteError> {
     let total = bundle.records().len();
-    bundle.records().iter().enumerate().try_for_each(|(done, (id, file))| {
-        durable_replace(state, fs, &StateFileName::record(id), file)?;
+    bundle.records().iter().enumerate().try_for_each(|(done, ((id, prefix), file))| {
+        durable_replace(state, fs, &StateFileName::record(id, *prefix), file)?;
         progress.records(ImportStep::Records, done + 1, total);
         Ok(())
     })
@@ -401,8 +403,9 @@ fn check_written(
     control.check_record_ids(bundle.records().keys().copied())?;
     control.check_approver_ids(bundle.approver_keys().keys().copied())?;
     let total = bundle.records().len();
-    bundle.records().keys().enumerate().try_for_each(|(done, id)| {
-        control.check_record(*id, &read_state_file(state, fs, &StateFileName::record(id), MAX_RECORD_FILE_LEN)?)?;
+    bundle.records().keys().enumerate().try_for_each(|(done, (id, prefix))| {
+        let file = read_state_file(state, fs, &StateFileName::record(id, *prefix), MAX_RECORD_FILE_LEN)?;
+        control.check_record(*id, &file)?;
         progress.records(ImportStep::Check, done + 1, total);
         Ok::<_, ImportFailure>(())
     })?;

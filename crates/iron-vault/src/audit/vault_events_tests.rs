@@ -4,8 +4,8 @@
 use iron_vault_kinds::SecretField;
 use iron_vault_policy::{CredentialKind, CredentialName, Host, Port, RouteName};
 use iron_vault_store::{
-    DamagedRecord, ErrorKindLabel, InitFailure, InitStep, RecipientEntry, RecipientLabel, RecipientRole, RecordDamage, RecordId, SealError,
-    SharedStateDamage, StateFileName, UnlockError, UtcSecond, VaultId, WriteError,
+    DamagedRecord, DigestPrefix, ErrorKindLabel, InitFailure, InitStep, RecipientEntry, RecipientLabel, RecipientRole, RecordDamage,
+    RecordId, SealError, SharedStateDamage, StateFileName, UnlockError, UtcSecond, VaultId, WriteError,
 };
 
 use super::admin::*;
@@ -197,7 +197,7 @@ fn an_incomplete_lock_records_numbers_and_a_boolean() {
 
 #[test]
 fn write_report_events_name_files_and_a_kind() {
-    let file = StateFileName::record(&RecordId::new_random());
+    let file = StateFileName::record(&RecordId::new_random(), DigestPrefix::of(&[0; 32]));
     let record = record_of(UnindexedRemoved { file: &file }, "WARN", &["file"]);
     assert_eq!(record["file"], file.as_str());
     let kind = ErrorKindLabel::fixed("permission_denied");
@@ -391,7 +391,7 @@ pub(super) fn emit_every_event() {
         kind: CredentialKind::Static,
         origins: &origins,
     };
-    let file = StateFileName::record(&id);
+    let file = StateFileName::record(&id, DigestPrefix::of(&[0; 32]));
     let kind = ErrorKindLabel::fixed("random_source");
     let files = ["identity.age".to_owned()];
     AdminCommandRead {
@@ -475,7 +475,7 @@ pub(super) fn emit_every_event() {
 }
 
 fn emit_corruption_events(name: &CredentialName, id: RecordId, kind: &ErrorKindLabel) {
-    let file = StateFileName::record(&id);
+    let file = StateFileName::record(&id, DigestPrefix::of(&[0; 32]));
     ShortSecretWritten {
         credential: name,
         field: SecretField::Key,

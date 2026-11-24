@@ -6,7 +6,6 @@
 //! store's and which are foreign. A design that adds a state file adds one line to [`STATE_FILES`], and reset then
 //! removes it with no change of its own.
 
-use crate::vault::is_record_file_name;
 use crate::{ConfigFileName, StateFileName};
 
 /// One entry of the store-owned list in the state directory: a file with a fixed name, or a family of names that each
@@ -19,7 +18,7 @@ pub(crate) enum OwnedStateFile {
     ApproverKeys,
     /// Every TPM key blob, `approver-<approver ID>.tpm`.
     TpmKeyBlobs,
-    /// Every record file, `record-<record ID>.age`.
+    /// Every record file, `record-<record ID>-<digest prefix>.age`.
     Records,
 }
 
@@ -68,7 +67,7 @@ impl OwnedStateFile {
             Fixed(file) => file() == *name,
             ApproverKeys => StateFileName::approver_key_id(name.as_str()).is_some(),
             TpmKeyBlobs => StateFileName::tpm_key_blob_id(name.as_str()).is_some(),
-            Records => is_record_file_name(name.as_str()),
+            Records => StateFileName::record_parts(name.as_str()).is_some(),
         }
     }
 }
@@ -102,6 +101,9 @@ mod tests {
     /// A version 4 UUID in lowercase hyphenated form, for the ID in a family's name.
     const ID: &str = "8d1c6f0e-2b7a-4c59-9e3d-5a4b3c2d1e0f";
 
+    /// A record file's digest prefix, for the second placeholder of a record file's name.
+    const PREFIX: &str = "0123456789abcdef";
+
     /// Returns every name `state_file_name.rs` builds outside its tests: each `Self("…")` literal, and each
     /// `format!("…")` with its placeholder filled by a UUID. They are read from the source, so a constructor added
     /// there without a line in [`STATE_FILES`] fails this test.
@@ -115,11 +117,22 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         let fixed = literals("Self(\"");
-        let families = literals("format!(\"").into_iter().map(|pattern| {
-            let (head, tail) = pattern.split_once('{').unwrap();
-            format!("{head}{ID}{}", tail.split_once('}').unwrap().1)
-        });
+        let families = literals("format!(\"").into_iter().map(|pattern| fill_placeholders(&pattern));
         fixed.into_iter().chain(families).collect()
+    }
+
+    /// Fills a family's name pattern: its first placeholder with a UUID, any later one with a record file's digest
+    /// prefix.
+    fn fill_placeholders(pattern: &str) -> String {
+        let pieces: Vec<_> = pattern.split('{').collect();
+        let tail = |piece: &str| piece.split_once('}').unwrap().1.to_owned();
+        let fills = std::iter::once(ID).chain(std::iter::repeat(PREFIX));
+        let filled = pieces
+            .iter()
+            .skip(1)
+            .zip(fills)
+            .map(|(piece, fill)| format!("{fill}{}", tail(piece)));
+        std::iter::once(pieces[0].to_owned()).chain(filled).collect()
     }
 
     #[test]
@@ -136,6 +149,7 @@ mod tests {
         [
             "notes.txt",
             "record.age",
+            "record-8d1c6f0e-2b7a-4c59-9e3d-5a4b3c2d1e0f.age",
             "approver-x.age",
             "approver-x.tpm",
             "manifest.age.bak",
@@ -158,7 +172,7 @@ mod tests {
     fn removal_order_starts_with_the_manifest_and_ends_with_the_reset_marker() {
         let names: Vec<_> = [
             "reset.unfinished".to_owned(),
-            format!("record-{ID}.age"),
+            format!("record-{ID}-{PREFIX}.age"),
             "identity.age".to_owned(),
             "notes.txt".to_owned(),
             format!("approver-{ID}.tpm"),
@@ -178,7 +192,7 @@ mod tests {
                 "identity.age".to_owned(),
                 format!("approver-{ID}.age"),
                 format!("approver-{ID}.tpm"),
-                format!("record-{ID}.age"),
+                format!("record-{ID}-{PREFIX}.age"),
                 "recovery.toml".to_owned(),
                 "locked-by-owner".to_owned(),
                 "reset.unfinished".to_owned(),

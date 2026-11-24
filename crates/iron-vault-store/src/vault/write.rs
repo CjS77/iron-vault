@@ -11,11 +11,15 @@
 //! prepare (no file written)                        file steps
 //! ─────────────────────────                        ──────────
 //! 1. check the manifest on disk is the one held    5. remove unindexed record files
-//! 2. read the approval state's state generation    6. write the new record file
+//! 2. read the approval state's state generation    6. write the new record file under its new name
 //! 3. seal the new record                           7. durably replace manifest.age   ← commit
 //! 4. build and seal the next manifest              8. update memory
-//!                                                  9. remove the superseded record file
+//!                                                  9. remove the superseded record file, by its name
 //! ```
+//!
+//! A record file's name carries its record ID and its digest prefix, so the new file never has the name of the file it
+//! supersedes, even under the same record ID. The live file stays untouched until the commit has made it unindexed
+//! ([oauth.md](../../../../design/oauth.md#records)).
 //!
 //! The next manifest takes the next state generation after the approval state's and its own, and records the approval
 //! state's as its peer. The state-directory lock makes the service the only writer, so the approval state on disk is the
@@ -27,27 +31,29 @@ use std::collections::BTreeSet;
 use iron_vault_kinds::CredentialMaterial;
 use iron_vault_policy::CredentialName;
 
-use super::{Vault, VaultError, WriteReport, approval_generations, list_state_dir, refuse_partial_restore, unindexed_files};
+use super::{Vault, VaultError, WriteReport, approval_generations, list_state_dir, record_file, refuse_partial_restore, unindexed_files};
 use crate::ErrorKindLabel;
 use crate::{
-    ApprovalState, CredentialRecord, MAX_MANIFEST_LEN, ManifestEntry, PermittedOrigins, PinnedApprover, RecordId, Source, StateDirLock,
-    StateFileName, StateGeneration, StoreFs, VaultIdentity, VaultManifest, WriteError, WriteStep, durable_remove, durable_replace, encode,
-    open_manifest, read_state_file, record_digest, seal, seal_manifest,
+    ApprovalState, CredentialRecord, DigestPrefix, MAX_MANIFEST_LEN, ManifestEntry, PermittedOrigins, PinnedApprover, RecordId, Source,
+    StateDirLock, StateFileName, StateGeneration, StoreFs, VaultIdentity, VaultManifest, WriteError, WriteStep, durable_remove,
+    durable_replace, encode, open_manifest, read_state_file, record_digest, seal, seal_manifest,
 };
 
-/// A record and the sealed bytes of its file, which its manifest entry's digest covers.
+/// A record, the sealed bytes of its file, which its manifest entry's digest covers, and the file's name.
 struct SealedRecord {
     record: CredentialRecord,
     bytes: Vec<u8>,
+    file: StateFileName,
 }
 
 /// One write with its work that needs no file write done: the record to write, the record it supersedes and the
 /// manifest to commit.
-struct Prepared {
+pub(super) struct Prepared {
     /// The credential the write changes; `None` for a manifest-only write.
     name: Option<CredentialName>,
     new: Option<SealedRecord>,
-    old: Option<RecordId>,
+    /// The record file the write supersedes, named from the entry the committed manifest holds for it.
+    old: Option<StateFileName>,
     manifest: VaultManifest,
     manifest_bytes: Vec<u8>,
 }
@@ -203,7 +209,9 @@ impl Vault {
 
     /// Checks that the manifest on disk is the one in memory and reads the approval state's state generation, then
     /// seals the new record and builds and seals the next manifest. Writes no file.
-    fn prepare(
+    ///
+    /// `new` may keep `old`'s record ID: its file gets a new name all the same, from its own digest.
+    pub(super) fn prepare(
         &self,
         lock: &StateDirLock,
         fs: &impl StoreFs,
@@ -215,10 +223,10 @@ impl Vault {
         let approval_generation = self.approval_generation(lock, fs)?;
         let new = new.map(|record| seal_record(&self.identity, record)).transpose()?;
         let mut entries = self.manifest.entries().clone();
-        if let Some(old) = old {
-            entries.remove(&old);
-        }
-        if let Some(SealedRecord { record, bytes }) = &new {
+        let old = old.and_then(|old| entries.remove(&old).map(|entry| record_file(&old, &entry)));
+        // A new file of the old file's name sealed to the same bytes, and after the commit it is the live one.
+        let old = old.filter(|old| new.as_ref().is_none_or(|new| new.file != *old));
+        if let Some(SealedRecord { record, bytes, .. }) = &new {
             entries.insert(record.id(), ManifestEntry::new(record.name().clone(), record_digest(bytes)));
         }
         let manifest = self.manifest.next(approval_generation, entries).map_err(VaultError::NextManifest)?;
@@ -236,7 +244,7 @@ impl Vault {
     ///
     /// A success reports its removed unindexed files in the [`WriteReport`], which the service audits. A failure has no
     /// report to carry them, so the store records each removal itself (`log_removed_before_failure`).
-    fn write(&mut self, lock: &StateDirLock, fs: &impl StoreFs, prepared: Prepared) -> Result<WriteReport, VaultError> {
+    pub(super) fn write(&mut self, lock: &StateDirLock, fs: &impl StoreFs, prepared: Prepared) -> Result<WriteReport, VaultError> {
         let mut removed = BTreeSet::new();
         self.write_steps(lock, fs, prepared, &mut removed)
             .inspect_err(|_| log_removed_before_failure(&removed))
@@ -291,7 +299,7 @@ impl Vault {
 fn after_failed_commit(lock: &StateDirLock, fs: &impl StoreFs, prepared: &Prepared, error: &VaultError) {
     match (error, &prepared.new) {
         (VaultError::CommitUncertain(_), _) | (_, None) => {}
-        (_, Some(new)) => discard(lock, fs, new.record.id()),
+        (_, Some(new)) => discard(lock, fs, &new.file),
     }
 }
 
@@ -314,21 +322,22 @@ fn new_record(name: CredentialName, material: CredentialMaterial, origins: Permi
 
 fn seal_record(identity: &VaultIdentity, record: CredentialRecord) -> Result<SealedRecord, VaultError> {
     let bytes = seal(&identity.public_key(), &encode(&record)).map_err(VaultError::Seal)?;
-    Ok(SealedRecord { record, bytes })
+    let file = StateFileName::record(&record.id(), DigestPrefix::of(&record_digest(&bytes)));
+    Ok(SealedRecord { record, bytes, file })
 }
 
 /// Writes the new record file. On failure it may already be visible (a failed directory fsync), so it is discarded.
 fn write_record_file(lock: &StateDirLock, fs: &impl StoreFs, new: &SealedRecord) -> Result<(), VaultError> {
-    durable_replace(lock, fs, &StateFileName::record(&new.record.id()), &new.bytes).map_err(|error| {
-        discard(lock, fs, new.record.id());
+    durable_replace(lock, fs, &new.file, &new.bytes).map_err(|error| {
+        discard(lock, fs, &new.file);
         VaultError::Write(error)
     })
 }
 
 /// Removes a new record file no manifest lists, ignoring a failure. A file left behind is unindexed and the next write
 /// removes it, so the write's own error is the one to report.
-fn discard(lock: &StateDirLock, fs: &impl StoreFs, id: RecordId) {
-    let _ = durable_remove(lock, fs, &StateFileName::record(&id));
+fn discard(lock: &StateDirLock, fs: &impl StoreFs, file: &StateFileName) {
+    let _ = durable_remove(lock, fs, file);
 }
 
 /// Logs the unindexed files a failed write had already removed, as a diagnostic record with a fixed message and the
@@ -347,14 +356,13 @@ fn remove_unindexed_file(lock: &StateDirLock, fs: &impl StoreFs, file: &StateFil
     }
 }
 
-/// Removes the record file a committed write superseded, returning its name if it may remain. The write has already
-/// committed, so a failure here is not an error: the file is unindexed and the next write removes it. The failure's kind
-/// goes into the write report, which the service audits.
-fn remove_superseded(lock: &StateDirLock, fs: &impl StoreFs, old: RecordId) -> Option<(StateFileName, ErrorKindLabel)> {
-    let file = StateFileName::record(&old);
-    match durable_remove(lock, fs, &file) {
+/// Removes the record file a committed write superseded, by its name, returning the name if the file may remain. The
+/// write has already committed, so a failure here is not an error: the file is unindexed and the next write removes it.
+/// The failure's kind goes into the write report, which the service audits.
+fn remove_superseded(lock: &StateDirLock, fs: &impl StoreFs, old: StateFileName) -> Option<(StateFileName, ErrorKindLabel)> {
+    match durable_remove(lock, fs, &old) {
         // A damaged record's file may already be missing.
         Ok(()) | Err(WriteError::NotFound { .. }) => None,
-        Err(error) => Some((file, error.error_kind_label())),
+        Err(error) => Some((old, error.error_kind_label())),
     }
 }

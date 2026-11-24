@@ -15,8 +15,8 @@ use crate::ErrorKindLabel;
 use crate::fault_fs::{FaultFs, FsCall, FsOp};
 use crate::test_dir::TestDir;
 use crate::{
-    ApprovalState, ApprovalStateError, OsFs, PermittedOrigins, PinnedApprover, RecordId, StateGeneration, WriteStep, durable_remove,
-    durable_replace, seal_approval_state, seal_manifest,
+    ApprovalState, ApprovalStateError, DigestPrefix, OsFs, PermittedOrigins, PinnedApprover, RecordId, Source, StateGeneration, WriteStep,
+    durable_remove, durable_replace, record_digest, seal_approval_state, seal_manifest,
 };
 use iron_vault_kinds::{SecretField, ShortSecret};
 
@@ -97,8 +97,9 @@ impl Setup {
         self.dir.path().join(file.as_str())
     }
 
-    fn record_path(&self, id: RecordId) -> PathBuf {
-        self.path(&StateFileName::record(&id))
+    /// Returns the path of the record file of `id` that `vault`'s manifest vouches for.
+    fn record_path(&self, vault: &Vault, id: RecordId) -> PathBuf {
+        self.path(&indexed_file(vault, id))
     }
 
     fn manifest_path(&self) -> PathBuf {
@@ -159,6 +160,16 @@ impl Setup {
     }
 }
 
+/// Returns the name of the record file of `id` that `vault`'s manifest vouches for.
+fn indexed_file(vault: &Vault, id: RecordId) -> StateFileName {
+    record_file(&id, &vault.manifest().entries()[&id])
+}
+
+/// Returns the name of a record file of `record` holding `bytes`, which no manifest need list.
+fn file_of(record: &CredentialRecord, bytes: &[u8]) -> StateFileName {
+    StateFileName::record(&record.id(), DigestPrefix::of(&record_digest(bytes)))
+}
+
 fn add_fresh(setup: &Setup, fs: &FaultFs, vault: &mut Vault) -> Result<(), VaultError> {
     setup.add(fs, vault, "fresh", 1).map(|_| ())
 }
@@ -167,12 +178,20 @@ fn replace_target(setup: &Setup, fs: &FaultFs, vault: &mut Vault) -> Result<(), 
     setup.replace(fs, vault, "target", 2).map(|_| ())
 }
 
+/// Writes version 2 of `target` under its own record ID, as a rotating refresh rewrites an account record.
+fn rewrite_target(setup: &Setup, fs: &FaultFs, vault: &mut Vault) -> Result<(), VaultError> {
+    let id = vault.record_id_of(&n("target")).unwrap();
+    let record = CredentialRecord::new(id, n("target"), material("target", 2), origins("target"), Source::DirectEntry).unwrap();
+    let prepared = vault.prepare(&setup.lock, fs, Some(n("target")), Some(record), Some(id))?;
+    vault.write(&setup.lock, fs, prepared).map(|_| ())
+}
+
 fn remove_target(setup: &Setup, fs: &FaultFs, vault: &mut Vault) -> Result<(), VaultError> {
     vault.remove(&setup.lock, fs, &n("target")).map(|_| ())
 }
 
 /// Each operation, with the state it starts from and the state it commits.
-fn operations() -> [(&'static str, Op, State, State); 3] {
+fn operations() -> [(&'static str, Op, State, State); 4] {
     let old = expected(&[("keep", 1), ("target", 1)]);
     [
         (
@@ -182,6 +201,7 @@ fn operations() -> [(&'static str, Op, State, State); 3] {
             expected(&[("fresh", 1), ("keep", 1), ("target", 1)]),
         ),
         ("replace", replace_target, old.clone(), expected(&[("keep", 1), ("target", 2)])),
+        ("rewrite", rewrite_target, old.clone(), expected(&[("keep", 1), ("target", 2)])),
         ("remove", remove_target, old, expected(&[("keep", 1)])),
     ]
 }
@@ -196,10 +216,11 @@ fn add_replace_and_remove_work_end_to_end_on_disk() {
     let (opened, _) = setup.open(&fs).unwrap();
     assert_eq!(state(&opened), expected(&[("brave", 1), ("fx_key", 1)]));
 
+    let fx_v1_path = setup.record_path(&vault, fx_v1);
     let (fx_v2, report) = setup.replace(&fs, &mut vault, "fx_key", 2).unwrap();
     assert_eq!(report, WriteReport::default());
     assert_ne!(fx_v1, fx_v2);
-    assert!(!setup.record_path(fx_v1).exists() && setup.record_path(fx_v2).exists());
+    assert!(!fx_v1_path.exists() && setup.record_path(&vault, fx_v2).exists());
     assert_eq!(vault.remove(&setup.lock, &fs, &n("brave")).unwrap(), WriteReport::default());
 
     let (opened, report) = setup.open(&fs).unwrap();
@@ -214,10 +235,40 @@ fn add_replace_and_remove_work_end_to_end_on_disk() {
         .into_iter()
         .map(|f| f.into_string().unwrap())
         .collect();
-    let wanted: BTreeSet<String> = ["lock", "manifest.age", StateFileName::record(&fx_v2).as_str()]
+    let wanted: BTreeSet<String> = ["lock", "manifest.age", indexed_file(&vault, fx_v2).as_str()]
         .map(str::to_owned)
         .into();
     assert_eq!(on_disk, wanted);
+}
+
+#[test]
+fn a_rewrite_under_the_same_record_id_writes_a_new_file_and_removes_the_old_after_the_commit() {
+    let setup = Setup::new("write-rewrite");
+    let (fs, mut vault) = setup.seeded(&SEEDED);
+    let id = vault.record_id_of(&n("target")).unwrap();
+    let old = indexed_file(&vault, id);
+    let calls = fs.trace().len();
+
+    rewrite_target(&setup, &fs, &mut vault).unwrap();
+
+    let new = indexed_file(&vault, id);
+    assert_ne!(new, old);
+    assert_eq!(StateFileName::record_parts(new.as_str()).map(|(file_id, _)| file_id), Some(id));
+    let changes: Vec<_> = mutations(&fs, calls)
+        .into_iter()
+        .filter(|call| call.op() != FsOp::CreatePrivate)
+        .collect();
+    let commit = setup.commit_index(&changes);
+    assert!(
+        matches!(&changes[..commit], [FsCall::Rename { to, .. }] if *to == setup.path(&new)),
+        "{changes:?}"
+    );
+    assert_eq!(&changes[commit + 1..], [FsCall::RemoveFile(setup.path(&old))]);
+    assert_eq!(fs.contents(&setup.path(&old)), None);
+    let (opened, report) = setup.open(&fs).unwrap();
+    assert_eq!(report, OpenReport::default());
+    assert_eq!(state(&opened), expected(&[("keep", 1), ("target", 2)]));
+    assert_eq!(opened.record_id_of(&n("target")), Some(id));
 }
 
 #[test]
@@ -245,7 +296,7 @@ fn create_refuses_a_state_directory_with_a_manifest_or_record_files() {
     );
 
     let stray = record("stray");
-    let fs = FaultFs::new().with_durable_file(&setup.record_path(stray.id()), &sealed(&stray));
+    let fs = FaultFs::new().with_durable_file(&setup.path(&file_of(&stray, &sealed(&stray))), &sealed(&stray));
     let damage = SharedStateDamage::MissingWithRecords;
     let refused = VaultError::SharedStateDamaged {
         file: StateFileName::manifest(),
@@ -285,7 +336,7 @@ fn a_damaged_name_is_taken_and_replace_repairs_it() {
     let setup = Setup::new("write-repair");
     let (fs, vault) = setup.seeded(&SEEDED);
     let target = vault.record_id_of(&n("target")).unwrap();
-    fs.remove_file(&setup.record_path(target)).unwrap();
+    fs.remove_file(&setup.record_path(&vault, target)).unwrap();
     let (mut vault, report) = setup.open(&fs).unwrap();
     assert_eq!(report.damaged().get(&n("target")), Some(&RecordDamage::Missing));
 
@@ -336,7 +387,7 @@ fn a_write_first_removes_unindexed_files_and_reports_them() {
     let setup = Setup::new("write-unindexed");
     let (fs, _) = setup.seeded(&SEEDED);
     let planted = record("planted");
-    let file = StateFileName::record(&planted.id());
+    let file = file_of(&planted, &sealed(&planted));
     let fs = fs.with_durable_file(&setup.path(&file), &sealed(&planted));
     let (mut vault, report) = setup.open(&fs).unwrap();
     assert_eq!(report.unindexed(), &[file.clone()].into());
@@ -356,7 +407,7 @@ fn a_failed_write_still_records_the_unindexed_files_it_removed() {
     let setup = Setup::new("write-unindexed-failed");
     let (fs, _) = setup.seeded(&SEEDED);
     let planted = record("planted");
-    let file = StateFileName::record(&planted.id());
+    let file = file_of(&planted, &sealed(&planted));
     let fs = fs.with_durable_file(&setup.path(&file), &sealed(&planted));
     let (mut vault, _) = setup.open(&fs).unwrap();
 
@@ -376,7 +427,7 @@ fn a_failed_write_still_records_the_unindexed_files_it_removed() {
 fn a_superseded_file_that_cannot_be_removed_is_reported_and_removed_by_the_next_write() {
     let setup = Setup::new("write-left");
     let (fs, mut vault) = setup.seeded(&SEEDED);
-    let old = StateFileName::record(&vault.record_id_of(&n("target")).unwrap());
+    let old = indexed_file(&vault, vault.record_id_of(&n("target")).unwrap());
     fs.fail_first(FsOp::RemoveFile, io::ErrorKind::PermissionDenied);
     let (written, events) = capture_logs(|| setup.replace(&fs, &mut vault, "target", 2));
     let (_, written) = written.unwrap();
@@ -534,7 +585,7 @@ fn a_stale_vault_on_the_same_lock_removes_no_record_file() {
     assert_eq!(setup.replace(&fs, &mut stale, "target", 2).unwrap_err(), VaultError::ReopenRequired);
     assert_eq!(stale.remove(&setup.lock, &fs, &n("keep")).unwrap_err(), VaultError::ReopenRequired);
     assert_eq!(mutations(&fs, calls), []);
-    assert!(fs.contents(&setup.record_path(fresh)).is_some());
+    assert!(fs.contents(&setup.record_path(&current, fresh)).is_some());
     let (opened, report) = setup.open(&fs).unwrap();
     assert_eq!(report, OpenReport::default());
     assert_eq!(state(&opened), expected(&[("fresh", 1), ("keep", 1), ("target", 1)]));
@@ -583,7 +634,7 @@ fn a_vault_given_another_directorys_lock_touches_no_file() {
     assert_eq!(theirs.replace(&fs, &mut vault, "keep", 2).unwrap_err(), wrong);
     assert_eq!(vault.remove(&theirs.lock, &fs, &n("keep")).unwrap_err(), wrong);
     assert_eq!(fs.trace().len(), calls);
-    assert!(fs.contents(&theirs.record_path(theirs_keep)).is_some());
+    assert!(fs.contents(&theirs.record_path(&other, theirs_keep)).is_some());
     assert!(wrong.to_string().contains(&theirs.dir.path().display().to_string()), "{wrong}");
 }
 

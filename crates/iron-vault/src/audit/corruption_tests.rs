@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 
 use iron_vault_kinds::{CredentialMaterial, SecretField};
 use iron_vault_store::{
-    DamagedRecord, ErrorKindLabel, OsFs, PermittedOrigins, RecordDamage, RecordId, SharedStateDamage, StateDirLock, StateFileName, Vault,
-    VaultError, VaultIdentity, WriteError, WriteStep,
+    DamagedRecord, DigestPrefix, ErrorKindLabel, OsFs, PermittedOrigins, RecordDamage, RecordId, SharedStateDamage, StateDirLock,
+    StateFileName, Vault, VaultError, VaultIdentity, WriteError, WriteStep,
 };
 
 use super::corruption::*;
@@ -22,7 +22,7 @@ fn damaged(error_kind: Option<ErrorKindLabel>) -> DamagedRecord {
     DamagedRecord {
         credential: "fx-key".parse().unwrap(),
         record_id: RecordId::new_random(),
-        file: StateFileName::record(&RecordId::new_random()),
+        file: StateFileName::record(&RecordId::new_random(), DigestPrefix::of(&[0; 32])),
         damage: RecordDamage::Unreadable,
         error_kind,
     }
@@ -44,7 +44,7 @@ fn a_damaged_record_carries_its_facts_and_a_kind_only_when_a_read_failed() {
 
 #[test]
 fn the_other_open_events_carry_their_own_fields_only() {
-    let file = StateFileName::record(&RecordId::new_random());
+    let file = StateFileName::record(&RecordId::new_random(), DigestPrefix::of(&[0; 32]));
     record_of(UnindexedFile { file: &file }, "WARN", &["file", "remediation"]);
     record_of(ApprovalStateUnrecorded, "WARN", &["remediation"]);
     let damage = SharedStateDamage::MissingWithApprovalState;
@@ -119,9 +119,14 @@ fn damaged_vault(scratch: &Scratch) -> (StateDirLock, BTreeMap<&'static str, Rec
             (name, vault.add(&lock, &OsFs, name.parse().unwrap(), material, origins()).unwrap().0)
         })
         .collect();
-    std::fs::remove_file(scratch.0.join(StateFileName::record(&ids["gone"]).as_str())).unwrap();
-    std::fs::write(scratch.0.join(StateFileName::record(&ids["flipped"]).as_str()), b"not the file").unwrap();
-    let planted = StateFileName::record(&RecordId::new_random());
+    let file = |id: RecordId| {
+        scratch
+            .0
+            .join(StateFileName::record(&id, vault.manifest().entries()[&id].digest_prefix()).as_str())
+    };
+    std::fs::remove_file(file(ids["gone"])).unwrap();
+    std::fs::write(file(ids["flipped"]), b"not the file").unwrap();
+    let planted = StateFileName::record(&RecordId::new_random(), DigestPrefix::of(&[0; 32]));
     std::fs::write(scratch.0.join(planted.as_str()), SECRET).unwrap();
     (lock, ids)
 }

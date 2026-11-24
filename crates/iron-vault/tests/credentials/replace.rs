@@ -24,7 +24,7 @@ use iron_vault::service_context::ServiceContext;
 use iron_vault::service_state::ServiceState;
 use iron_vault::serving_snapshot::{Admission, ServingSnapshot};
 use iron_vault_policy::{CredentialKind, Port};
-use iron_vault_store::{RecordId, StateFileName, open_manifest};
+use iron_vault_store::{RecordId, open_manifest};
 use tokio::net::UnixStream;
 use zeroize::Zeroizing;
 
@@ -44,10 +44,6 @@ fn record_id(fixture: &Fixture) -> RecordId {
         .map(|(id, _)| *id)
         .next()
         .unwrap()
-}
-
-fn record_path(fixture: &Fixture, id: &RecordId) -> std::path::PathBuf {
-    fixture.path(&format!("state/{}", StateFileName::record(id)))
 }
 
 fn served(service: &ServiceContext) -> Arc<ServingSnapshot> {
@@ -122,7 +118,7 @@ async fn a_healthy_replace_serves_the_new_secret_and_the_old_snapshot_drops_when
     };
     assert_ne!(new_id, old_id);
     assert_eq!(record_id(&fixture), new_id);
-    assert!(!record_path(&fixture, &old_id).exists(), "the old record file was removed");
+    assert!(fixture.record_file(&old_id).is_none(), "the old record file was removed");
     assert_eq!(
         exchanged.prompts,
         [
@@ -181,7 +177,7 @@ async fn origins_that_drop_a_routes_upstream_are_refused_before_any_prompt_namin
 #[tokio::test]
 async fn replacing_a_damaged_record_makes_its_routes_available_again() {
     let fixture = Fixture::new().await;
-    fs::remove_file(record_path(&fixture, &record_id(&fixture))).unwrap();
+    fs::remove_file(fixture.record_file(&record_id(&fixture)).unwrap()).unwrap();
     let service = fixture.start().await;
     assert_ne!(
         get(&fixture, "fx").await.status,

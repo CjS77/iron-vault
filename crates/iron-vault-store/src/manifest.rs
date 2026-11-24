@@ -32,6 +32,7 @@ use thiserror::Error;
 use crate::mac_file::MacFileKind;
 use crate::record_id::{RecordId, RecordIdError};
 use crate::sealed::{OpenError, SealError};
+use crate::state_file_name::DigestPrefix;
 use crate::state_generation::StateGeneration;
 use crate::vault_id::{VaultId, VaultIdError};
 use crate::vault_identity::VaultIdentity;
@@ -86,6 +87,11 @@ impl ManifestEntry {
     /// Returns the BLAKE2b-256 digest of the record file's ciphertext bytes.
     pub fn file_digest(&self) -> &[u8; 32] {
         &self.file_digest
+    }
+
+    /// Returns the digest prefix the name of the record file this entry vouches for carries.
+    pub fn digest_prefix(&self) -> DigestPrefix {
+        DigestPrefix::of(&self.file_digest)
     }
 }
 

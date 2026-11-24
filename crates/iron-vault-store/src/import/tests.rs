@@ -187,7 +187,7 @@ fn a_bundle_imports_into_an_empty_directory_byte_for_byte() {
     let copied = fixture
         .records
         .iter()
-        .map(StateFileName::record)
+        .map(|id| fixture.record_file(*id))
         .chain([StateFileName::approval_state(), StateFileName::manifest()]);
     copied.for_each(|name| assert_eq!(dirs.state_file(&OsFs, &name), fixture.file(&name), "{name}"));
     let bundle = verify_encoded(&encoded).unwrap();

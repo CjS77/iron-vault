@@ -363,7 +363,7 @@ async fn an_export_writes_a_bundle_that_holds_the_vault_and_opens_only_with_the_
     );
     let bundled: BTreeMap<String, Vec<u8>> = bundle
         .entries()
-        .filter(|(name, _)| matches!(name, EntryName::Record(_)))
+        .filter(|(name, _)| matches!(name, EntryName::Record(..)))
         .map(|(name, bytes)| (name.to_string(), bytes.to_vec()))
         .collect();
     assert_eq!(

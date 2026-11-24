@@ -177,6 +177,9 @@ fn duplicates_are_refused() {
     assert_eq!(order_refusal(header(2, 1), approver_twice), BundleError::EntryOrder);
     let record_twice = with(example_entries(), 6, (record(RECORD), vec![0; 10]));
     assert_eq!(order_refusal(header(1, 2), record_twice), BundleError::EntryOrder);
+    let same_id = EntryName::parse(format!("record-{RECORD}-1111111111111112.age").as_bytes()).unwrap();
+    let id_twice = with(example_entries(), 6, (same_id, vec![0; 10]));
+    assert_eq!(order_refusal(header(1, 2), id_twice), BundleError::EntryOrder);
     let header_twice = with(example_entries(), 0, (EntryName::BundleHeader, header(1, 1).encode().to_vec()));
     assert_eq!(order_refusal(header(1, 1), header_twice), BundleError::EntryOrder);
 }

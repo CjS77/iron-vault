@@ -17,8 +17,9 @@ fn approver(id: &str) -> EntryName {
     EntryName::parse(format!("approver-{id}.age").as_bytes()).unwrap()
 }
 
+/// A record entry of record `id` whose file digest starts with eight `11` bytes, as in the manifest example.
 fn record(id: &str) -> EntryName {
-    EntryName::parse(format!("record-{id}.age").as_bytes()).unwrap()
+    EntryName::parse(format!("record-{id}-1111111111111111.age").as_bytes()).unwrap()
 }
 
 fn header(approvers: usize, records: usize) -> BundleHeader {
@@ -75,9 +76,9 @@ fn example_archive_matches_the_documented_layout() {
         ),
         (
             6_656,
-            "record-7c9e6679-7425-40de-944b-e07fc1f90ae7.age",
+            "record-7c9e6679-7425-40de-944b-e07fc1f90ae7-1111111111111111.age",
             "00000000605",
-            Some("014503"),
+            Some("016200"),
         ),
     ];
     expected.into_iter().for_each(|(offset, name, size, checksum)| {
@@ -165,12 +166,18 @@ fn repeated_approver_or_record_is_refused() {
     let record_twice = with(example_entries(), 6, (record(RECORD), vec![0; 10]));
     assert!(matches!(
         refusal(header(1, 2), &record_twice),
-        EncodeError::OutOfOrder(EntryName::Record(_))
+        EncodeError::OutOfOrder(EntryName::Record(..))
+    ));
+    let same_id = EntryName::parse(format!("record-{RECORD}-1111111111111112.age").as_bytes()).unwrap();
+    let id_twice = with(example_entries(), 6, (same_id, vec![0; 10]));
+    assert!(matches!(
+        refusal(header(1, 2), &id_twice),
+        EncodeError::OutOfOrder(EntryName::Record(..))
     ));
     let descending = with(example_entries(), 5, (record(OTHER_ID), vec![0; 10]));
     assert!(matches!(
         refusal(header(1, 2), &descending),
-        EncodeError::OutOfOrder(EntryName::Record(_))
+        EncodeError::OutOfOrder(EntryName::Record(..))
     ));
 }
 
@@ -178,12 +185,12 @@ fn repeated_approver_or_record_is_refused() {
 fn counts_that_differ_from_the_header_are_refused() {
     assert!(matches!(
         refusal(header(1, 0), &example_entries()),
-        EncodeError::Extra(EntryName::Record(_))
+        EncodeError::Extra(EntryName::Record(..))
     ));
     assert!(matches!(refusal(header(1, 2), &example_entries()), EncodeError::Incomplete));
     assert!(matches!(
         refusal(header(2, 1), &example_entries()),
-        EncodeError::OutOfOrder(EntryName::Record(_))
+        EncodeError::OutOfOrder(EntryName::Record(..))
     ));
     let through_approver = &example_entries()[..5];
     assert!(matches!(refusal(header(2, 0), through_approver), EncodeError::Incomplete));
