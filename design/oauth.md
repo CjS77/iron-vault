@@ -380,7 +380,8 @@ sequenceDiagram
 1. Try the service-wide lock without waiting. If an admin command holds it (`config approve` and `export` can hold it
    for minutes), use the current token if it is still valid, else answer `503` with `token_unavailable`. Starting at
    half the token's lifetime leaves hours for the lock to come free.
-2. Write the record with the refresh marker set, keeping its record ID, through the digest-named write.
+2. Write the record with the refresh marker set and the newest refresh token the slot holds, keeping its record ID,
+   through the digest-named write. No refresh request goes out until this write succeeds.
 3. Send one refresh request. Never send it twice.
 4. On success, write the record with the new refresh token and the marker cleared, then put the access token and the
    new refresh token in the slot. Only then do waiting requests get the token.
@@ -417,6 +418,8 @@ interval stops a caller that keeps getting `401` from causing a refresh per requ
 | Refresh request certainly not delivered (connect or TLS failure) | Rotating: clear the marker (one more write). Both: `503` for this request, retry after the minimum interval |
 | Provider answers 5xx, or a response that doesn't parse | As *certainly not delivered* for `rotation = "never"`; as *uncertain* for `always` |
 | Record loaded with the marker set | Needs login, cause *uncertain* |
+| Rotating: the completion write fails after the provider answered | The marker stays set on disk, so a restart finds needs login, cause *uncertain*. Until then the slot keeps the new access token, which serves, and the new refresh token. The next refresh's marker write stores that refresh token first ([Rotating refresh](#rotating-refresh) step 2) |
+| Rotating: the provider answers with an access token but no refresh token | The provider didn't rotate this time, so the old refresh token stays valid ([RFC 6749 §6](https://www.rfc-editor.org/rfc/rfc6749#section-6)). The completion write keeps it and clears the marker |
 | Client record damaged or missing | The account record is unusable; its routes are unavailable, as for a damaged record |
 | Service-wide lock busy and the token expired (rotating) | `503`, `token_unavailable` |
 | Login: state mismatch, `error` in the pasted address, account mismatch, scopes missing, presence refused | The exchange fails with its own error; no record changes. A new grant is revoked only when its account was verified and no account record holds that account with that client ([Login](#login) step 7) |
@@ -429,15 +432,17 @@ request (GitHub `/user`) or a revocation. Caller requests never become provider 
 
 - `iron-vault-policy` builds and checks it, purely: the URL must equal one of the endpoints sealed in the client
   record's definition; HTTPS, no user info, query or fragment; the endpoint's one method; headers from a fixed set
-  (`Accept`, `User-Agent`, `Content-Type`, and Basic auth for
-  `client_secret_basic`); a form body built from a closed set of
-  fields; and the URL's origin must be among the client record's permitted origins. The result is a
-  `CheckedProviderRequest`, which only that check makes.
+  (`Accept`, `User-Agent`, `Content-Type`, Basic auth for `client_secret_basic`, and `Authorization: Bearer` with the
+  new access token on the account request only); a form body built from a closed set of fields; and the URL's origin
+  must be among the client record's permitted origins. The result is a `CheckedProviderRequest`, which only that
+  check makes.
 - The upstream client sends it with a sibling of `send`, built-in roots only (never a route's pinned CA), no
   redirects, and reads at most 16 KiB of response into zeroizing memory. A provider response is never relayed to a
   caller or the CLI.
-- This is the one place a secret may go into a body (spec
-  [§9](iron-vault-specification.md#9-url-header-and-slot-rules)).
+- Besides a caller request's slot, a provider request is the only way a secret leaves the service: the client secret
+  in the form body or the Basic header; the code, verifier and refresh token in the form body of a token request; the
+  refresh token in a revocation; and the new access token in the account request's bearer header. It is the one place
+  a secret may go into a body (spec [§9](iron-vault-specification.md#9-url-header-and-slot-rules)).
 
 ## Scrubbing
 
@@ -497,7 +502,8 @@ state, verifier, client secret or provider response body.
   hosts, and the validation refuses a non-loopback redirect, a service-set consent parameter and a public-suffix
   resource host.
 - **Sending the token elsewhere.** An access token goes only into a caller request that passed the final check against
-  the account record's origins, which match the client record's `resource_hosts`.
+  the account record's origins, which match the client record's `resource_hosts`, and once, at login, into the
+  account request to the URL sealed in the client record's definition.
 - **Refresh storms.** The rate limit is charged before acquiring; refresh is single-flight; the minimum retry interval
   bounds retries; a `401` drops only the generation it was answered with.
 - **Old backups and bundles.** A Google refresh token in an old bundle works until revoked. `rm` revokes; the owner can
@@ -519,6 +525,8 @@ From [future spec §1.5](future-specifications.md#15-v1-release-checks), as this
   `authorize_params` key, or a public-suffix resource host (`*.com`, `*.github.io`) is refused; `*.example.com`
   admits `api.example.com` and refuses `a.b.example.com` at login; a rotating mock declared `never` ends in
   needs-login, never a wrong send.
+- A rotating mock whose completion write fails serves the new access token and stores the new refresh token at the
+  next marker write; one that answers without a refresh token keeps the old one.
 - Concurrent requests during a refresh make one provider request; the minimum retry interval holds under a stream of
   `401`s.
 - Crashes before the refresh request, after the provider's response, during the record write and after the directory
