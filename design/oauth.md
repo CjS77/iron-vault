@@ -19,10 +19,9 @@ request* and *Needs login*.
 ## Owner decisions (2026-11-24)
 
 1. **Paste-back login.** Google's device authorization flow allows only `openid`, `email`, `profile`, `drive.file`,
-   `drive.appdata` and two YouTube scopes, so it can't carry Gmail or Calendar
-   ([Google: allowed
-   scopes](https://developers.google.com/identity/protocols/oauth2/limited-input-device#allowedscopes)).
-   The Compose profile publishes no ports ([docker-compose.md](docker-compose.md)), so no browser can reach a redirect
+   `drive.appdata` and two YouTube scopes, so it can't carry Gmail or Calendar ([Google: allowed
+   scopes](https://developers.google.com/identity/protocols/oauth2/limited-input-device#allowedscopes)). The Compose
+   profile publishes no ports ([docker-compose.md](docker-compose.md)), so no browser can reach a redirect
    listener inside the service. The owner instead pastes back the loopback address the browser was sent to; the
    service checks it and redeems the code with its own PKCE verifier. This amends future spec §1.1, which had the
    service own a redirect listener.
@@ -80,8 +79,8 @@ code. Rust: `ProviderDefinition` in `iron-vault-policy`.
 | `rotation` | `never` or `always` |
 | `client_auth` | `client_secret_post` or `client_secret_basic` |
 | `revoke` | `{ style = "rfc7009", url = "…" }` or `{ style = "none" }` |
-| `resource_hosts` | Host patterns an account record's origins must match: a DNS name, or `*.` and one (see Resource hosts below) |
-| `min_retry_seconds` | The minimum interval between refresh attempts after a failure; default 60 for `never`, 300 for `always` |
+| `resource_hosts` | Host patterns an account record's origins must match: a DNS name, or `*.` followed by a DNS name (see Resource hosts below) |
+| `min_retry_seconds` | The minimum interval between the starts of two refresh attempts, whatever the first one's outcome; default 60 for `never`, 300 for `always` |
 | `refresh_margin_seconds` | How long before expiry a refresh starts; default 300, from 30 to 1800 (see Timing below) |
 
 Enrollment refuses a definition with an unknown field or mechanism, or with any of these:
@@ -95,13 +94,13 @@ Enrollment refuses a definition with an unknown field or mechanism, or with any 
 - a `resource_hosts` pattern that breaks the rules below;
 - a `refresh_margin_seconds` below 30 or above 1800.
 
-**Resource hosts.** A pattern is a lowercase DNS name, which matches only that host, or `*.` and a DNS name. The `*`
-is the whole leftmost label and matches exactly one label, as in a TLS certificate: `*.example.com` matches
+**Resource hosts.** A pattern is a lowercase DNS name, which matches only that host, or `*.` followed by a DNS name. The
+`*` is the whole leftmost label and matches exactly one label, as in a TLS certificate: `*.example.com` matches
 `api.example.com`, but neither `example.com` nor `a.b.example.com`. A name that is a public suffix, whether bare or
-after `*.`, is refused, since its subdomains belong to many owners: `com`, `co.uk`, `github.io` and `googleapis.com`
-are all on the [Public Suffix List](https://publicsuffix.org/), counting its private section. The service checks
-against a copy of the list built into it; the implementing ticket settles where that copy comes from and how it is
-kept current. The check runs at enrollment only, so a sealed definition doesn't change meaning when the list does.
+after `*.`, is refused, since its subdomains belong to many owners: `com`, `co.uk`, `github.io` and `googleapis.com` are
+all on the [Public Suffix List](https://publicsuffix.org/), counting its private section. The service checks against a
+copy of the list built into it; the implementing ticket settles where that copy comes from and how it is kept current.
+The check runs at enrollment only, so a sealed definition doesn't change meaning when the list does.
 
 The mechanisms are code, and there are few of them:
 
@@ -168,11 +167,10 @@ RFC 7009, so the GitHub App definition says `none`, and the owner revokes under 
 GitHub sends an 8-hour access token and a 6-month refresh token; Google sends a 1-hour access token.
 
 **Redirect.** Both shipped definitions use `http://127.0.0.1:42213/`. Nothing listens there: the browser shows a
-connection error, and its address bar holds the code and state the owner pastes back. Google accepts any loopback
-port for a Desktop client.
-GitHub's flexible loopback port is documented for OAuth Apps but not for GitHub Apps, so the GitHub App's callback URL
-is registered as exactly this address. If some program on the owner's machine does listen on that port, it sees a
-code it can't redeem ([Threats](#threats)).
+connection error, and its address bar holds the code and state the owner pastes back. Google accepts any loopback port
+for a Desktop client. GitHub's flexible loopback port is documented for OAuth Apps but not for GitHub Apps, so the
+GitHub App's callback URL is registered as exactly this address. If some program on the owner's machine does listen on
+that port, it sees a code it can't redeem ([Threats](#threats)).
 
 **Google setup.** In a Workspace, use the **Internal** user type: Google gives a refresh token that expires after seven
 days only to an External app in Testing
@@ -189,9 +187,8 @@ Two new kinds of credential record, both in the vault like any other record.
 
 **OAuth client record** (kind `oauth_client`): one provider app's client ID and client secret, and its provider
 definition, sealed at enrollment. Its permitted origins are the origins of the definition's endpoints, set by the
-service. No route may
-name it: `CredentialKind::OAuthClient` fills no slot, so activation refuses such a route. It is the
-"client-credential reference" of spec §6, kept in its own record so the secret is never in config and several
+service. No route may name it: `CredentialKind::OAuthClient` fills no slot, so activation refuses such a route. It
+is the "client-credential reference" of spec §6, kept in its own record so the secret is never in config and several
 accounts can share one app.
 
 **OAuth account record** (kind `oauth_refresh`): one signed-in account. It holds:
@@ -205,7 +202,8 @@ accounts can share one app.
   `id`), and a display name (Google `email`, GitHub `login`);
 - the **refresh marker**, set only while a rotating refresh is in flight ([Rotating refresh](#rotating-refresh)).
 
-The access token is never in a record.
+The access token is never in a record. Only `login` creates or replaces an account record: `add` and `replace`
+refuse kind `oauth_refresh`.
 
 **Payload version 2.** Both kinds need fields version 1 doesn't have, so the record payload moves to version 2 for
 every kind, and the version 1 reader goes: nothing is in production, so there is no vault to carry forward. The
@@ -232,9 +230,9 @@ The CLI sends the definition, shipped or read from the file, with the request. T
 summary of all that the record will seal: every endpoint, the redirect, the `authorize_params`, the mechanisms, the
 resource hosts and the timing. It then prompts for the client ID and then the client secret, with echo off for the
 secret. It seals all of it into the record. Like `add`, it needs no owner presence: a client record on its own reaches
-nothing, and an account record can move to another client only with presence. `rm` and `replace` of a client record that an
-account record still references are refused; to change a client secret or a definition, enroll a new client record and
-sign each account in again with it.
+nothing, and an account record can move to another client only with presence. `rm` and `replace` of a client record that
+an account record still references are refused; to change a client secret or a definition, enroll a new client record
+and sign each account in again with it.
 
 ## Login
 
@@ -312,10 +310,11 @@ sequenceDiagram
    grant that a record still uses.
    - The old grant is revoked when the login abandons it: a different account or a different client. A login again
      to the same account and client doesn't revoke it, since that could take the new token with it.
-   - A login that ends after redemption revokes its new grant only when the account was verified and no account
-     record holds that verified account with that client. Otherwise it drops the new tokens unrevoked: they may
-     belong to the grant an existing record's refresh token is part of. This covers a login again to the same account
-     that ends on missing scopes or refused presence, and a login refused because another record holds the account.
+   - A login that ends after redemption revokes its new grant only when the account was verified (its issuer and subject
+     are known) and no account record holds that verified account with that client. Otherwise it drops the new tokens
+     unrevoked: they may belong to the grant an existing record's refresh token is part of. This covers a login again to
+     the same account that ends on missing scopes or refused presence, and a login refused because another record holds
+     the account.
    - Where it would revoke, a definition with `revoke = { style = "none" }` gets a notice telling the owner to revoke
      at the provider instead. Google documents revocation per token; whether it ends the grant is *to verify*
      ([Release checks](#release-checks)).
@@ -358,10 +357,9 @@ one.
 ### Non-rotating refresh
 
 For `rotation = "never"` (Google): one provider request, `grant_type=refresh_token` with the client ID and secret. The
-access token and its
-expiry go into the slot. Nothing is written to disk and no lock is taken. If a response does carry a refresh token,
-the service stores it with the rotating write below, without the marker: the provider hasn't retired the old one, so
-there is nothing to lose before it's stored.
+access token and its expiry go into the slot. Nothing is written to disk and no lock is taken. If a response does carry
+a refresh token, the service stores it with the rotating write below, without the marker: the provider hasn't retired
+the old one, so there is nothing to lose before it's stored.
 
 ### Rotating refresh
 
@@ -385,7 +383,8 @@ sequenceDiagram
 
 1. Try the service-wide lock without waiting. If an admin command holds it (`config approve` and `export` can hold it
    for minutes), use the current token if it is still valid, else answer `503` with `token_unavailable`. Starting at
-   half the token's lifetime leaves hours for the lock to come free.
+   half the token's lifetime leaves hours for the lock to come free. The lock is held from here until the transaction's
+   last write ends: step 4's, or the one that clears the marker after an undelivered request ([Failures](#failures)).
 2. If the slot holds a refresh token that no write has stored yet, retry the completion write instead and stop here
    ([A failed completion write](#rotating-refresh), below). Otherwise write the record with the refresh marker set,
    keeping its record ID, through the digest-named write. No refresh request goes out until this write succeeds.
@@ -403,13 +402,13 @@ slot, with the service-wide lock free, retries the completion write and sends no
 succeeds, the access token is published, or, if it has expired by then, an ordinary refresh follows with the stored
 token. The old refresh token is never sent again.
 
-A record loaded with its marker set is needs-login, unless its token slot holds a newer refresh token. The service
-can't know whether the provider retired the token on disk, and trying it to find out could make a provider treat it
-as stolen. A slot holds a newer refresh token only after a failed completion write, and the next write stores it. So
-a config check, which builds the serving snapshot from the records in the vault again
-([config-approval.md](config-approval.md#steps-and-service-states)), keeps that slot and the record usable. The marker counts at start, at unlock, and after `lock`, a failed config check
-or Unavailable has cleared the slots. `rm` and `replace` can't interleave with the transaction, since both take the
-same lock.
+A record loaded with its marker set is needs-login, unless its token slot holds a newer refresh token. The service can't
+know whether the provider retired the token on disk, and trying it to find out could make a provider treat it as stolen.
+A slot holds a newer refresh token only after a failed completion write, and the next write stores it. So a config
+check, which builds the serving snapshot from the records in the vault again
+([config-approval.md](config-approval.md#steps-and-service-states)), keeps that slot and the record usable. The marker
+counts at start, at unlock, and after `lock`, a failed config check or Unavailable has cleared the slots. `rm` and
+`replace` can't interleave with the transaction, since both take the same lock.
 
 ### Needs login
 
@@ -434,11 +433,11 @@ interval stops a caller that keeps getting `401` from causing a refresh per requ
 | What happens | Answer |
 |---|---|
 | Provider refuses the refresh token (`invalid_grant`, GitHub `bad_refresh_token`) | Needs login, cause *refused*. Rotating: the marker stays set, so it is durable |
-| Refresh request timed out or failed after it may have been delivered | Rotating: needs login, cause *uncertain*. Non-rotating: `503` for this request, retry after the minimum interval |
-| Refresh request certainly not delivered (connect or TLS failure) | Rotating: clear the marker (one more write). Both: `503` for this request, retry after the minimum interval |
+| Refresh request timed out or failed after it may have been delivered | Rotating: needs login, cause *uncertain*. Non-rotating: the request uses the current access token while it is still valid, else gets `503`; retry after the minimum interval |
+| Refresh request certainly not delivered (connect or TLS failure) | Rotating: clear the marker (one more write). Both: the request uses the current access token while it is still valid, else gets `503`; retry after the minimum interval |
 | Provider answers 5xx, or a response that doesn't parse | As *certainly not delivered* for `rotation = "never"`; as *uncertain* for `always` |
 | Record loaded with the marker set | Needs login, cause *uncertain*, unless its token slot holds a newer refresh token ([Rotating refresh](#rotating-refresh)) |
-| Rotating: the completion write fails after the provider answered | The slot keeps the new refresh token and holds the new access token back; routes naming the record answer `503`, `token_unavailable`. The next acquire retries the write and then publishes the token ([A failed completion write](#rotating-refresh)). The marker stays set on disk, so a restart finds needs login, cause *uncertain* |
+| Rotating: the completion write fails after the provider answered | The slot keeps the new refresh token and holds the new access token back; routes naming the record answer `503`, `token_unavailable`. The next acquire retries the write and then publishes the token ([A failed completion write](#rotating-refresh)). The marker stays set on disk, so a restart finds needs login, cause *uncertain*. Audited as `credential.refresh-write-failed` |
 | Rotating: the provider answers with an access token but no refresh token | The provider didn't rotate this time, so the old refresh token stays valid ([RFC 6749 §6](https://www.rfc-editor.org/rfc/rfc6749#section-6)). The completion write keeps it and clears the marker |
 | Client record damaged or missing | The account record is unusable; its routes are unavailable, as for a damaged record |
 | Service-wide lock busy and the token expired (rotating) | `503`, `token_unavailable` |
@@ -488,13 +487,14 @@ emit them:
 
 | Event | When | Fields beyond the usual |
 |---|---|---|
-| `credential.oauth-client-added` | A client record is enrolled | name, token endpoint host |
-| `credential.login` | A login wrote a record | name, client, verified display name, outcome: `added`, `same-account`, `account-changed`, `widened` |
-| `credential.login-refused` | A login ended without writing | name, client, reason |
-| `credential.refreshed` | A refresh succeeded | name, client, rotated |
-| `credential.refresh-failed` | A refresh failed without needs-login | name, client, failure category, provider HTTP status |
-| `credential.needs-login` | A credential became needs-login | name, client, cause |
-| `credential.revoked`, `credential.revoke-failed` | A revocation was sent | name, client, failure category |
+| `credential.oauth-client-added` | A client record is enrolled | `credential`, token endpoint host |
+| `credential.login` | A login wrote a record | `credential`, client, verified display name, outcome: `added`, `same-account`, `account-changed`, `widened` |
+| `credential.login-refused` | A login ended without writing | `credential`, client, reason |
+| `credential.refreshed` | A refresh succeeded | `credential`, client, rotated |
+| `credential.refresh-failed` | A refresh failed without needs-login | `credential`, client, failure category, provider HTTP status |
+| `credential.refresh-write-failed` | A rotating refresh succeeded at the provider but its completion write failed, so the access token is held back | `credential`, client, error kind |
+| `credential.needs-login` | A credential became needs-login | `credential`, client, cause |
+| `credential.revoked`, `credential.revoke-failed` | A revocation was sent | `credential`, client, failure category |
 
 New request reason codes: `credential_needs_login` and `token_unavailable`, both `503`. No event carries a token, code,
 state, verifier, client secret or provider response body.
