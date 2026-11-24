@@ -124,10 +124,11 @@ Every flow is authorization code with PKCE (`S256`). Every provider request send
 some errors with HTTP 200. Lifetimes come from each response's `expires_in`.
 
 **Timing.** The refresh margin is how much lifetime a token must have left to be used without a refresh. It is
-`refresh_margin_seconds` for `never`. For `always` it is the larger of that and half the lifetime, so a long admin
-prompt can't starve a rotating refresh of the service-wide lock ([Rotating refresh](#rotating-refresh)). The margin
-covers clock and network uncertainty: under 30 seconds can't cover a slow token request, and over 1800 would refresh
-Google's one-hour token before half its life has passed.
+`refresh_margin_seconds` for `never`, capped at half the lifetime so a provider whose tokens live shorter than the
+margin doesn't refresh on every request. For `always` it is the larger of `refresh_margin_seconds` and half the
+lifetime, so a long admin prompt can't starve a rotating refresh of the service-wide lock ([Rotating
+refresh](#rotating-refresh)). The margin covers clock and network uncertainty: under 30 seconds can't cover a slow token
+request, and over 1800 would refresh Google's one-hour token before half its life has passed.
 
 ### Shipped definitions
 
@@ -345,9 +346,10 @@ The request pipeline splits around the one step that may wait:
 
 1. **Admit** (synchronous, as today): identify the caller, authorize the route, sanitize headers, charge the rate
    limit and look the record up. A request refused here never causes a refresh.
-2. **Acquire** (asynchronous, only for an account record): take the slot. A token with more than the refresh margin
-   left is used. Otherwise one refresh runs, unless the last attempt started within the minimum retry interval, in
-   which case a still-valid token is used and an expired one gets `503`.
+2. **Acquire** (asynchronous, only for an account record): take the slot. A held-back access token is never used:
+   the request goes to the rotating transaction, whose step 2 retries the completion write. Otherwise a token with
+   more than the refresh margin left is used, and failing that one refresh runs, unless the last attempt started
+   within the minimum retry interval, in which case a still-valid token is used and an expired one gets `503`.
 3. **Build** (synchronous, as today): resolve the access token into the slot, assemble, run the final check. The
    account record resolves only a token from its own slot.
 
@@ -382,9 +384,10 @@ sequenceDiagram
 ```
 
 1. Try the service-wide lock without waiting. If an admin command holds it (`config approve` and `export` can hold it
-   for minutes), use the current token if it is still valid, else answer `503` with `token_unavailable`. Starting at
-   half the token's lifetime leaves hours for the lock to come free. The lock is held from here until the transaction's
-   last write ends: step 4's, or the one that clears the marker after an undelivered request ([Failures](#failures)).
+   for minutes), use the current token if it is still valid and not held back, else answer `503` with
+   `token_unavailable`. Starting at half the token's lifetime leaves hours for the lock to come free. The lock is held
+   from here until the transaction's last write ends: step 4's, or the one that clears the marker after an undelivered
+   request ([Failures](#failures)).
 2. If the slot holds a refresh token that no write has stored yet, retry the completion write instead and stop here
    ([A failed completion write](#rotating-refresh), below). Otherwise write the record with the refresh marker set,
    keeping its record ID, through the digest-named write. No refresh request goes out until this write succeeds.
@@ -398,17 +401,25 @@ one lives only in the slot until a write stores it. The slot keeps the new refre
 holds the access token back: routes naming the record answer `503` with `token_unavailable`, because the access token
 is published only after durable completion ([future spec
 §1.3](future-specifications.md#13-refresh-token-rotation-and-crash-recovery) step 5). The next request to acquire the
-slot, with the service-wide lock free, retries the completion write and sends no provider request. When the write
-succeeds, the access token is published, or, if it has expired by then, an ordinary refresh follows with the stored
-token. The old refresh token is never sent again.
+slot, with the service-wide lock free, retries the completion write and sends no provider request. The minimum retry
+interval doesn't apply, since it spaces provider requests; requests waiting on the slot share one write's outcome. When
+the write succeeds, the access token is published, or, if it has expired by then, an ordinary refresh follows with the
+stored token. The old refresh token is never sent again.
 
-A record loaded with its marker set is needs-login, unless its token slot holds a newer refresh token. The service can't
-know whether the provider retired the token on disk, and trying it to find out could make a provider treat it as stolen.
-A slot holds a newer refresh token only after a failed completion write, and the next write stores it. So a config
-check, which builds the serving snapshot from the records in the vault again
-([config-approval.md](config-approval.md#steps-and-service-states)), keeps that slot and the record usable. The marker
-counts at start, at unlock, and after `lock`, a failed config check or Unavailable has cleared the slots. `rm` and
-`replace` can't interleave with the transaction, since both take the same lock.
+**Which refresh token each write carries.** After a successful rotation the serving snapshot's copy of the record holds
+a retired refresh token, and only the slot holds the current one. So every write in the transaction that doesn't store
+a new refresh token carries the one step 3 sends: the slot's refresh token if it holds one, else the record's. That
+covers the marker write, the write that clears the marker after an undelivered request, and a completion write that
+keeps the old token. A write built from the snapshot's copy alone could put a retired token on disk with the marker
+cleared, and a restart would send it.
+
+A record loaded with its marker set is needs-login, unless its token slot holds its access token back. The service
+can't know whether the provider retired the token on disk, and trying it to find out could make a provider treat it as
+stolen. A slot holds its access token back only after a failed completion write, and the next write that succeeds
+stores the slot's refresh token. So a config check, which builds the serving snapshot from the records in the vault
+again ([config-approval.md](config-approval.md#steps-and-service-states)), keeps that slot and the record usable.
+The marker counts at start, at unlock, and after `lock`, a failed config check or Unavailable has cleared the slots.
+`rm` and `replace` can't interleave with the transaction, since both take the same lock.
 
 ### Needs login
 
@@ -434,11 +445,11 @@ interval stops a caller that keeps getting `401` from causing a refresh per requ
 |---|---|
 | Provider refuses the refresh token (`invalid_grant`, GitHub `bad_refresh_token`) | Needs login, cause *refused*. Rotating: the marker stays set, so it is durable |
 | Refresh request timed out or failed after it may have been delivered | Rotating: needs login, cause *uncertain*. Non-rotating: the request uses the current access token while it is still valid, else gets `503`; retry after the minimum interval |
-| Refresh request certainly not delivered (connect or TLS failure) | Rotating: clear the marker (one more write). Both: the request uses the current access token while it is still valid, else gets `503`; retry after the minimum interval |
+| Refresh request certainly not delivered (connect or TLS failure) | Rotating: clear the marker (one more write, carrying the refresh token step 3 sent). If that write fails, the marker stays set: the slot serves on, the next refresh writes the marker again, and a config check or restart before then finds needs login, cause *uncertain*. Both: the request uses the current access token while it is still valid, else gets `503`; retry after the minimum interval |
 | Provider answers 5xx, or a response that doesn't parse | As *certainly not delivered* for `rotation = "never"`; as *uncertain* for `always` |
-| Record loaded with the marker set | Needs login, cause *uncertain*, unless its token slot holds a newer refresh token ([Rotating refresh](#rotating-refresh)) |
+| Record loaded with the marker set | Needs login, cause *uncertain*, unless its token slot holds its access token back ([Rotating refresh](#rotating-refresh)) |
 | Rotating: the completion write fails after the provider answered | The slot keeps the new refresh token and holds the new access token back; routes naming the record answer `503`, `token_unavailable`. The next acquire retries the write and then publishes the token ([A failed completion write](#rotating-refresh)). The marker stays set on disk, so a restart finds needs login, cause *uncertain*. Audited as `credential.refresh-write-failed` |
-| Rotating: the provider answers with an access token but no refresh token | The provider didn't rotate this time, so the old refresh token stays valid ([RFC 6749 §6](https://www.rfc-editor.org/rfc/rfc6749#section-6)). The completion write keeps it and clears the marker |
+| Rotating: the provider answers with an access token but no refresh token | The provider didn't rotate this time, so the old refresh token stays valid ([RFC 6749 §6](https://www.rfc-editor.org/rfc/rfc6749#section-6)). The completion write keeps the refresh token step 3 sent and clears the marker |
 | Client record damaged or missing | The account record is unusable; its routes are unavailable, as for a damaged record |
 | Service-wide lock busy and the token expired (rotating) | `503`, `token_unavailable` |
 | Login: state mismatch, `error` in the pasted address, account mismatch, scopes missing, presence refused | The exchange fails with its own error; no record changes. A new grant is revoked only when its account was verified and no account record holds that account with that client ([Login](#login) step 7) |
@@ -492,7 +503,7 @@ emit them:
 | `credential.login-refused` | A login ended without writing | `credential`, client, reason |
 | `credential.refreshed` | A refresh succeeded | `credential`, client, rotated |
 | `credential.refresh-failed` | A refresh failed without needs-login | `credential`, client, failure category, provider HTTP status |
-| `credential.refresh-write-failed` | A rotating refresh succeeded at the provider but its completion write failed, so the access token is held back | `credential`, client, error kind |
+| `credential.refresh-write-failed` | A rotating refresh succeeded at the provider but its completion write failed, so the access token is held back; level `ERROR` | `credential`, client, `error_kind` |
 | `credential.needs-login` | A credential became needs-login | `credential`, client, cause |
 | `credential.revoked`, `credential.revoke-failed` | A revocation was sent | `credential`, client, failure category |
 
@@ -545,9 +556,11 @@ From [future spec §1.5](future-specifications.md#15-v1-release-checks), as this
   `authorize_params` key, or a public-suffix resource host (`*.com`, `*.github.io`) is refused; `*.example.com`
   admits `api.example.com` and refuses `a.b.example.com` at login; a rotating mock declared `never` ends in
   needs-login, never a wrong send.
-- A rotating mock whose completion write fails answers `503` until a retried write stores the new refresh token, then
-  serves the new access token; a config check in between keeps the slot, and a restart in between ends in needs-login.
-  No path sends the old refresh token again. A rotating mock that answers without a refresh token keeps the old one.
+- A rotating mock whose completion write fails answers `503` until a retried write stores the new refresh token, even
+  while the held-back token is valid and the service-wide lock is busy, then serves the new access token; a config
+  check in between keeps the slot, and a restart in between ends in needs-login. After two successful rotations, an
+  undelivered third request clears the marker with the second rotation's refresh token on disk. No path sends the old
+  refresh token again. A rotating mock that answers without a refresh token keeps the old one.
 - Concurrent requests during a refresh make one provider request; the minimum retry interval holds under a stream of
   `401`s.
 - Crashes before the refresh request, after the provider's response, during the record write and after the directory

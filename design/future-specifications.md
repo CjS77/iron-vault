@@ -87,7 +87,9 @@ The service must execute this transaction:
 3. Send one refresh request to the authorized HTTPS endpoint. Do not automatically replay a possibly delivered refresh request.
 4. Validate the response. Persist the replacement refresh token, or the retained token when no replacement exists, together with completion
    state. Use write, file fsync, rename, and directory fsync.
-5. Only after durable completion, publish the new access token to waiting requests and release the lock.
+5. Only after durable completion, publish the new access token to waiting requests and release the lock. If the
+   completion write fails, release the lock without publishing; the new refresh token stays in memory until a retried
+   write stores it.
 
 If the process dies or the network outcome remains uncertain while the marker is unresolved, restart places that
 credential in `needs login`. Never reuse the previous refresh token to see whether it still works. A successful
