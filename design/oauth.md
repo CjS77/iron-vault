@@ -30,8 +30,8 @@ request* and *Needs login*.
    asks for nothing: the service seals records to the vault public key and MACs the manifest with a key from the
    in-memory vault identity ([storage-formats.md](storage-formats.md#macd-file-frame)), so it writes while Ready. A
    first login, and a login again to the same verified account, need no owner presence. Moving a record to another
-   account, or widening its scopes or origins, needs owner presence. The route that names the record is approved with
-   `config approve` as any route is. This amends spec §6 and §16, which asked for owner presence before any login over
+   account or client, or widening its scopes or origins, needs owner presence. The route that names the record is
+   approved with `config approve` as any route is. This amends spec §6 and §16, which asked for owner presence before any login over
    an existing record.
 3. **The rotation transaction is built now** ([future spec
    §1.3](future-specifications.md#13-refresh-token-rotation-and-crash-recovery)),
