@@ -67,6 +67,10 @@ libc = { version = "0.2.191", default-features = false }
 # forbids. Its only Unix dependency is libc, already in the lock tree.
 listenfd = "1.0.2"
 proptest = { version = "1.12", default-features = false, features = ["std"] }
+# The Public Suffix List, ICANN and private sections, compiled into a lookup with no runtime file, so a provider
+# definition's resource hosts can be checked at enrollment. Its releases track the upstream list, so a version bump
+# refreshes the copy. no_std, and its only dependency is psl-types; `helpers` stays off, since the `Psl` trait is used.
+psl = { version = "2.1.262", default-features = false }
 # Test certificates for the upstream-trust tests. Default features are off so aws-lc-rs and its C build stay out; ring
 # signs, as it does for rustls, and pem writes the PEM files the pinned-CA loader reads.
 rcgen = { version = "0.14.10", default-features = false, features = ["ring", "pem"] }

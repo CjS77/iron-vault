@@ -12,6 +12,7 @@ workspace = true
 [dependencies]
 base64.workspace = true
 blake2.workspace = true
+psl.workspace = true
 rand_core.workspace = true
 secrecy.workspace = true
 serde.workspace = true

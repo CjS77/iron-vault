@@ -64,6 +64,7 @@ pub mod outgoing_headers;
 pub mod outgoing_request;
 pub mod path_pattern;
 pub mod port;
+pub mod provider_definition;
 pub mod query_value;
 pub mod rate_limit;
 pub mod rate_limiter;
@@ -115,6 +116,10 @@ pub use outgoing_headers::{OutgoingHeaders, OutgoingHeadersError, SanitizeError,
 pub use outgoing_request::{AssembleError, OutgoingRequest};
 pub use path_pattern::{PathPattern, PathPatternError, PathPatterns};
 pub use port::{Port, PortError};
+pub use provider_definition::{
+    AccountMechanism, ClientAuth, HostPattern, HostPatternError, ProviderDefinition, ProviderDefinitionError, ProviderEndpoint,
+    ProviderEndpointError, Redirect, RedirectError, Revocation, Rotation, ScopeRequirement,
+};
 pub use query_value::encode_query_value;
 pub use rate_limit::RateLimit;
 pub use rate_limiter::{ChargeError, ExhaustedLimit, RateLimited, RateLimiter};

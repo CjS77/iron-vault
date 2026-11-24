@@ -158,7 +158,7 @@ impl Location {
     }
 
     /// Locates `span` within `text`.
-    fn new(text: &str, span: Range<usize>) -> Self {
+    pub(crate) fn new(text: &str, span: Range<usize>) -> Self {
         let before = text.get(..span.start).unwrap_or(text);
         let line = before.matches('\n').count() + 1;
         let column = before.rsplit('\n').next().map_or(0, |tail| tail.chars().count()) + 1;
@@ -244,7 +244,7 @@ fn invalid(text: &str, err: &toml::de::Error) -> ConfigError {
 }
 
 /// Renders `" at <location>"`, or nothing when the parser gave no position.
-fn at(location: Option<&Location>) -> String {
+pub(crate) fn at(location: Option<&Location>) -> String {
     location.map(|l| format!(" at {l}")).unwrap_or_default()
 }
 

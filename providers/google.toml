@@ -1,0 +1,12 @@
+# providers/google.toml
+authorize = "https://accounts.google.com/o/oauth2/v2/auth"
+token = "https://oauth2.googleapis.com/token"
+authorize_params = { access_type = "offline", prompt = "consent" }
+scopes = "required"
+add_scopes = ["openid", "email"]
+account = { style = "id_token", issuers = ["https://accounts.google.com", "accounts.google.com"] }
+rotation = "never"
+client_auth = "client_secret_post"
+revoke = { style = "rfc7009", url = "https://oauth2.googleapis.com/revoke" }
+resource_hosts = ["gmail.googleapis.com", "www.googleapis.com"]
+# providers/github-app.toml
