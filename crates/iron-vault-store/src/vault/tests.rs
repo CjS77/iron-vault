@@ -109,7 +109,7 @@ pub(super) fn record(name: &str) -> CredentialRecord {
 }
 
 pub(super) fn sealed(record: &CredentialRecord) -> Vec<u8> {
-    seal(&identity().public_key(), &encode(record)).unwrap()
+    seal(&identity().public_key(), &encode(record).unwrap()).unwrap()
 }
 
 /// A locked state directory to build vaults in.

@@ -125,7 +125,7 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
             Some(identity) if inner.state.admin_allows(AdminOperation::VaultChange) => Arc::clone(identity),
             _ => return Err(VaultChangeRefusal::WrongState(inner.state)),
         };
-        let kind = kind_of(&material);
+        let kind = material.kind();
         let summary = summary_of(kind, &origins);
         let logged = (name.clone(), origins.iter().cloned().collect::<Vec<_>>());
         let written = self.write_on_blocking_pool(identity, name, material, origins).await;
@@ -300,13 +300,6 @@ fn summary_of(kind: CredentialKind, origins: &PermittedOrigins) -> RecordSummary
     RecordSummary {
         kind,
         origins: origins.iter().cloned().collect(),
-    }
-}
-
-fn kind_of(material: &CredentialMaterial) -> CredentialKind {
-    match material {
-        CredentialMaterial::Static { .. } => CredentialKind::Static,
-        CredentialMaterial::Basic { .. } => CredentialKind::Basic,
     }
 }
 

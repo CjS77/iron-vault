@@ -36,6 +36,8 @@ mod restore_tests;
 pub(crate) mod tests;
 mod write;
 #[cfg(test)]
+mod write_oauth_tests;
+#[cfg(test)]
 mod write_tests;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -50,8 +52,8 @@ use thiserror::Error;
 
 use crate::{
     ApprovalState, ApprovalStateError, CredentialRecord, MAX_MANIFEST_LEN, ManifestEntry, ManifestError, PartialRestore, ReadError,
-    RecordId, SealError, StateDirLock, StateFileName, StateGeneration, StoreFs, VaultIdentity, VaultManifest, WriteError, open_manifest,
-    partial_restore::check_control_generations, read_state_file,
+    RecordError, RecordId, SealError, StateDirLock, StateFileName, StateGeneration, StoreFs, VaultIdentity, VaultManifest, WriteError,
+    open_manifest, partial_restore::check_control_generations, read_state_file,
 };
 
 pub use load::MAX_RECORD_FILE_LEN;
@@ -135,9 +137,34 @@ pub enum VaultError {
         /// The record ID the update names.
         id: RecordId,
     },
+    /// An update in place was given an OAuth account record naming another client record. An account moves to another
+    /// client only through a login with owner presence
+    /// ([oauth.md, owner decision 2](../../../design/oauth.md#owner-decisions-2026-11-24)).
+    #[error("credential record {id} cannot change its OAuth client record in an update in place")]
+    RecordClientChanged {
+        /// The record ID the update names.
+        id: RecordId,
+    },
+    /// An update in place was given an OAuth account record with other granted scopes. Widening scopes needs owner
+    /// presence, and a refresh never changes them.
+    #[error("credential record {id} cannot change its granted scopes in an update in place")]
+    RecordScopesChanged {
+        /// The record ID the update names.
+        id: RecordId,
+    },
+    /// An update in place was given an OAuth account record for another verified account. Moving a record to another
+    /// account needs owner presence.
+    #[error("credential record {id} cannot change its verified account in an update in place")]
+    RecordAccountChanged {
+        /// The record ID the update names.
+        id: RecordId,
+    },
     /// The material breaks its kind's rules, so no record was built.
     #[error("the credential material is invalid: {0}")]
     InvalidMaterial(KindError),
+    /// The record cannot be written as a record payload; nothing was written.
+    #[error("cannot encode the credential record: {0}")]
+    Encode(RecordError),
     /// Sealing the record or the manifest failed; nothing was written.
     #[error("cannot seal the vault write: {0}")]
     Seal(SealError),

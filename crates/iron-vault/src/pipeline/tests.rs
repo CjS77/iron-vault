@@ -514,6 +514,7 @@ fn prepare_reads_a_serving_snapshot() {
                 username: username.expose_secret().into(),
                 password: password.expose_secret().into(),
             },
+            other => panic!("the pipeline tests hold static and basic records only, not {other:?}"),
         };
         vault.add(&lock, &OsFs, name, material, origins(&host)).unwrap();
     });

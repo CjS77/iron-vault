@@ -28,7 +28,7 @@
 
 use std::collections::BTreeSet;
 
-use iron_vault_kinds::CredentialMaterial;
+use iron_vault_kinds::{CredentialMaterial, OAuthAccount};
 use iron_vault_policy::CredentialName;
 
 use super::{Vault, VaultError, WriteReport, approval_generations, list_state_dir, record_file, refuse_partial_restore, unindexed_files};
@@ -356,7 +356,7 @@ pub(super) fn commit_manifest(lock: &StateDirLock, fs: &impl StoreFs, bytes: &[u
 }
 
 /// Refuses `record` unless it keeps `held`'s record ID, name, kind and permitted origins, so an update in place changes
-/// material only.
+/// material only, and, for an OAuth account record, only its refresh token and refresh marker.
 fn check_material_only(held: &CredentialRecord, record: &CredentialRecord) -> Result<(), VaultError> {
     let id = held.id();
     if record.id() != id {
@@ -379,9 +379,26 @@ fn check_material_only(held: &CredentialRecord, record: &CredentialRecord) -> Re
             found: record.kind(),
         });
     }
-    match record.origins() == held.origins() {
-        true => Ok(()),
-        false => Err(VaultError::RecordOriginsChanged { id }),
+    if record.origins() != held.origins() {
+        return Err(VaultError::RecordOriginsChanged { id });
+    }
+    match (held.material(), record.material()) {
+        (CredentialMaterial::OAuthAccount(held), CredentialMaterial::OAuthAccount(new)) => check_refresh_state_only(id, held, new),
+        _ => Ok(()),
+    }
+}
+
+/// Refuses an account record update in place that changes more than the refresh token and refresh marker, the only
+/// fields a refresh writes ([oauth.md § Rotating refresh](../../../../design/oauth.md#rotating-refresh)).
+fn check_refresh_state_only(id: RecordId, held: &OAuthAccount, new: &OAuthAccount) -> Result<(), VaultError> {
+    if new.client() != held.client() {
+        Err(VaultError::RecordClientChanged { id })
+    } else if new.scopes() != held.scopes() {
+        Err(VaultError::RecordScopesChanged { id })
+    } else if new.account() != held.account() {
+        Err(VaultError::RecordAccountChanged { id })
+    } else {
+        Ok(())
     }
 }
 
@@ -390,7 +407,8 @@ fn new_record(name: CredentialName, material: CredentialMaterial, origins: Permi
 }
 
 fn seal_record(identity: &VaultIdentity, record: CredentialRecord) -> Result<SealedRecord, VaultError> {
-    let bytes = seal(&identity.public_key(), &encode(&record)).map_err(VaultError::Seal)?;
+    let payload = encode(&record).map_err(VaultError::Encode)?;
+    let bytes = seal(&identity.public_key(), &payload).map_err(VaultError::Seal)?;
     let file = StateFileName::record(&record.id(), DigestPrefix::of(&record_digest(&bytes)));
     Ok(SealedRecord { record, bytes, file })
 }

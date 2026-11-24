@@ -60,13 +60,15 @@ impl CredentialMaterial {
     /// The result is a `Vec` because later kinds may hold several secrets.
     pub fn short_secrets(&self) -> Vec<ShortSecret> {
         let secret = match self {
-            CredentialMaterial::Static { key } => (SecretField::Key, key.expose_secret().len()),
+            CredentialMaterial::Static { key } => Some((SecretField::Key, key.expose_secret().len())),
             CredentialMaterial::Basic { username, password } => match password.expose_secret().len() {
-                0 => (SecretField::Username, username.expose_secret().len()),
-                len => (SecretField::Password, len),
+                0 => Some((SecretField::Username, username.expose_secret().len())),
+                len => Some((SecretField::Password, len)),
             },
+            // The provider issues the client secret and refresh token, so neither is a value the owner chose too short.
+            CredentialMaterial::OAuthClient(_) | CredentialMaterial::OAuthAccount(_) => None,
         };
-        Some(secret)
+        secret
             .filter(|(_, len)| *len < SHORT_SECRET_LEN)
             .map(|(field, len)| ShortSecret { field, len })
             .into_iter()

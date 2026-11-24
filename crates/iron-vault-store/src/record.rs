@@ -27,8 +27,8 @@ pub enum Source {
 ///
 /// The fields are only set together, at construction, and the material must pass its kind's validation, so a record
 /// that exists is one a kind can resolve. The kind is not stored separately: [`CredentialRecord::kind`] reads it from
-/// the material, so the two cannot disagree. v0 has no provider settings or operational state; they arrive with v1
-/// OAuth under a new payload version.
+/// the material, so the two cannot disagree. An OAuth client record's provider definition and an OAuth account record's
+/// refresh state are part of its material ([oauth.md § Records](../../../design/oauth.md#records)).
 pub struct CredentialRecord {
     id: RecordId,
     name: CredentialName,
@@ -38,7 +38,8 @@ pub struct CredentialRecord {
 }
 
 impl CredentialRecord {
-    /// Binds `material` to the other fields, refusing material its kind could never resolve.
+    /// Binds `material` to the other fields, refusing material its kind could never resolve and origins its kind
+    /// forbids: an OAuth client record's origins must be its provider definition's endpoint origins.
     pub fn new(
         id: RecordId,
         name: CredentialName,
@@ -47,6 +48,7 @@ impl CredentialRecord {
         source: Source,
     ) -> Result<Self, KindError> {
         material.validate()?;
+        material.check_origins(origins.as_set())?;
         Ok(Self {
             id,
             name,
@@ -68,10 +70,7 @@ impl CredentialRecord {
 
     /// Returns the kind the material belongs to.
     pub fn kind(&self) -> CredentialKind {
-        match self.material {
-            CredentialMaterial::Static { .. } => CredentialKind::Static,
-            CredentialMaterial::Basic { .. } => CredentialKind::Basic,
-        }
+        self.material.kind()
     }
 
     /// Returns the decrypted secret fields, for a kind to resolve.

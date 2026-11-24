@@ -6,10 +6,13 @@
 //! The store decrypts a record and builds the material; the kinds in this crate only read it. A kind never sees a file
 //! format, and the store never needs to know how a kind uses a field.
 
-use iron_vault_policy::SlotValue;
+use std::collections::BTreeSet;
+
+use iron_vault_policy::{CredentialKind, Host, Port, SlotValue};
 use secrecy::{ExposeSecret, SecretString};
 
 use crate::basic_kind;
+use crate::oauth_material::{OAuthAccount, OAuthClient};
 use crate::resolve::KindError;
 
 /// The decrypted secret fields of one credential record, one variant per kind.
@@ -31,6 +34,12 @@ pub enum CredentialMaterial {
         /// The password; may be empty.
         password: SecretString,
     },
+    /// One provider app's client ID and secret and its sealed provider definition: the `oauth_client` kind. It fills
+    /// no slot. Boxed, since the definition makes it many times larger than the other variants.
+    OAuthClient(Box<OAuthClient>),
+    /// One signed-in account's refresh token and what the provider said about it: the `oauth_refresh` kind. It fills a
+    /// slot only through [`resolve_token`](crate::resolve_token()), with an access token the record never holds.
+    OAuthAccount(OAuthAccount),
 }
 
 impl CredentialMaterial {
@@ -44,13 +53,38 @@ impl CredentialMaterial {
             CredentialMaterial::Basic { username, password } => {
                 Ok(basic_kind::validate(username.expose_secret(), password.expose_secret())?)
             }
+            // Both OAuth materials check every field when they are built.
+            CredentialMaterial::OAuthClient(_) | CredentialMaterial::OAuthAccount(_) => Ok(()),
+        }
+    }
+
+    /// Checks `origins` as the permitted origins of a record holding this material.
+    ///
+    /// An OAuth client record may reach exactly its provider definition's endpoints, so the definition it seals and the
+    /// origins its secret may be sent to cannot disagree ([oauth.md § Records](../../../design/oauth.md#records)). An
+    /// account record's origins depend on its client record, which this material cannot see; they are checked at login
+    /// and at config check.
+    pub fn check_origins(&self, origins: &BTreeSet<(Host, Port)>) -> Result<(), KindError> {
+        match self {
+            CredentialMaterial::OAuthClient(client) if client.provider().endpoint_origins() != *origins => Err(KindError::ClientOrigins),
+            _ => Ok(()),
+        }
+    }
+
+    /// Returns the kind this material belongs to.
+    pub fn kind(&self) -> CredentialKind {
+        match self {
+            CredentialMaterial::Static { .. } => CredentialKind::Static,
+            CredentialMaterial::Basic { .. } => CredentialKind::Basic,
+            CredentialMaterial::OAuthClient(_) => CredentialKind::OAuthClient,
+            CredentialMaterial::OAuthAccount(_) => CredentialKind::OAuthRefresh,
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use iron_vault_policy::SlotValueError;
+    use iron_vault_policy::{ProviderDefinition, SlotValueError};
 
     use super::*;
     use crate::BasicCredentialError;
@@ -73,6 +107,36 @@ mod tests {
             CredentialMaterial::Static { key: "a\nb".into() }.validate(),
             Err(KindError::InvalidValue(SlotValueError::ControlChar))
         );
+    }
+
+    fn google_client() -> CredentialMaterial {
+        let provider = ProviderDefinition::from_toml(ProviderDefinition::shipped("google").unwrap()).unwrap();
+        CredentialMaterial::OAuthClient(Box::new(OAuthClient::new("client-id".to_owned(), "s".into(), provider).unwrap()))
+    }
+
+    fn origins(hosts: &[&str]) -> BTreeSet<(Host, Port)> {
+        hosts.iter().map(|host| (host.parse().unwrap(), Port::HTTPS)).collect()
+    }
+
+    #[test]
+    fn a_client_record_reaches_exactly_its_definitions_endpoints() {
+        let endpoints = origins(&["accounts.google.com", "oauth2.googleapis.com"]);
+        assert_eq!(google_client().check_origins(&endpoints), Ok(()));
+        let fewer = origins(&["oauth2.googleapis.com"]);
+        let more = origins(&["accounts.google.com", "evil.example", "oauth2.googleapis.com"]);
+        [fewer, more]
+            .iter()
+            .for_each(|origins| assert_eq!(google_client().check_origins(origins), Err(KindError::ClientOrigins)));
+        assert_eq!(basic("u", "p").check_origins(&origins(&["any.example"])), Ok(()));
+    }
+
+    #[test]
+    fn kind_follows_the_variant() {
+        assert_eq!(basic("u", "p").kind(), CredentialKind::Basic);
+        assert_eq!(CredentialMaterial::Static { key: "k".into() }.kind(), CredentialKind::Static);
+        assert_eq!(google_client().kind(), CredentialKind::OAuthClient);
+        assert_eq!(google_client().validate(), Ok(()));
+        assert!(google_client().short_secrets().is_empty());
     }
 
     #[test]

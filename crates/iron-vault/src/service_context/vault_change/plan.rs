@@ -37,7 +37,7 @@ use tokio::sync::OwnedMutexGuard;
 use super::super::{
     ApproverSecret, Inner, OpenVault, OwnerPresence, PresenceRefusal, ServiceContext, ServiceLocks, SettleGuard, Settler, log_task_crash,
 };
-use super::{VaultChangeRefusal, audit_write_report, kind_of, log_committed};
+use super::{VaultChangeRefusal, audit_write_report, log_committed};
 use crate::audit::corruption::open_vault;
 use crate::audit::vault::emit_commit_uncertain;
 use crate::service_state::{AdminOperation, ServiceEvent, ServiceState};
@@ -293,7 +293,7 @@ impl<F: StoreFs + Send + Sync + 'static> Settler<F> {
 fn write_of(change: PlannedChange, material: Option<CredentialMaterial>) -> Result<Write, VaultChangeRefusal> {
     match (change, material) {
         (PlannedChange::Remove(name), None) => Ok(Write::Remove(name)),
-        (PlannedChange::Replace { name, kind, origins }, Some(material)) if kind_of(&material) == kind => {
+        (PlannedChange::Replace { name, kind, origins }, Some(material)) if material.kind() == kind => {
             Ok(Write::Replace { name, material, origins })
         }
         _ => Err(VaultChangeRefusal::Invalid(

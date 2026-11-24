@@ -67,21 +67,35 @@ fn record() -> RecordId {
     RECORD.parse().unwrap()
 }
 
-#[test]
-fn oauth_client_debug_hides_the_client_secret() {
+fn oauth_client() -> OAuthClient {
     let provider = ProviderDefinition::from_toml(ProviderDefinition::shipped("google").unwrap()).unwrap();
-    assert_redacted(&OAuthClient::new("client-id".to_owned(), SecretString::from(MARKER), provider).unwrap());
+    OAuthClient::new("client-id".to_owned(), SecretString::from(MARKER), provider).unwrap()
 }
 
-#[test]
-fn oauth_account_debug_hides_the_refresh_token() {
+fn oauth_account() -> OAuthAccount {
     let account = VerifiedAccount::new(
         "https://accounts.google.com".to_owned(),
         "1084".to_owned(),
         "a@example.com".to_owned(),
     )
     .unwrap();
-    assert_redacted(&OAuthAccount::new(SecretString::from(MARKER), record(), BTreeSet::new(), account, RefreshMarker::Set).unwrap());
+    OAuthAccount::new(SecretString::from(MARKER), record(), BTreeSet::new(), account, RefreshMarker::Set).unwrap()
+}
+
+#[test]
+fn oauth_client_debug_hides_the_client_secret() {
+    assert_redacted(&oauth_client());
+}
+
+#[test]
+fn oauth_account_debug_hides_the_refresh_token() {
+    assert_redacted(&oauth_account());
+}
+
+#[test]
+fn oauth_credential_material_debug_hides_every_secret() {
+    assert_redacted(&CredentialMaterial::OAuthClient(Box::new(oauth_client())));
+    assert_redacted(&CredentialMaterial::OAuthAccount(oauth_account()));
 }
 
 #[test]

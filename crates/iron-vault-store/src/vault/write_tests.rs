@@ -48,7 +48,7 @@ pub(super) fn origins(name: &str) -> PermittedOrigins {
 fn state(vault: &Vault) -> State {
     let key_of = |record: &CredentialRecord| match record.material() {
         CredentialMaterial::Static { key } => key.expose_secret().to_owned(),
-        CredentialMaterial::Basic { .. } => unreachable!("tests store static keys only"),
+        _ => unreachable!("tests store static keys only"),
     };
     vault
         .healthy

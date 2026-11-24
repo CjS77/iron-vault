@@ -7,7 +7,7 @@
 //! record goes through [`resolve_token`] instead, since its value comes from the service's token slot, not the record
 //! ([oauth.md § Request path](../../../design/oauth.md#request-path)).
 
-use iron_vault_policy::{AuthorizedRequest, Slot, SlotValue, SlotValueError};
+use iron_vault_policy::{AuthorizedRequest, CredentialKind, Slot, SlotValue, SlotValueError};
 use thiserror::Error;
 
 use crate::basic_kind::{self, BasicCredentialError};
@@ -49,6 +49,13 @@ pub enum KindError {
     /// An OAuth account record was handed an access token issued for another record.
     #[error("the access token was issued for another credential record")]
     ForeignToken,
+    /// An OAuth account record was resolved without an access token: its slot value comes from the service's token
+    /// slot, through [`resolve_token`].
+    #[error("an oauth_refresh credential resolves only with an access token")]
+    NeedsAccessToken,
+    /// An OAuth client record's permitted origins are not exactly its provider definition's endpoint origins.
+    #[error("an oauth_client record's permitted origins must be its provider definition's endpoint origins")]
+    ClientOrigins,
 }
 
 impl Resolution {
@@ -77,12 +84,18 @@ impl Resolution {
 /// Every kind receives the authorized request ([future spec §2.2](../../../design/future-specifications.md#22-credential-kinds)). The
 /// `static` and `basic` kinds ignore it, but a signing kind needs the final method and path.
 ///
-/// Fails with [`KindError::SlotMismatch`] when the kind cannot fill this slot, and with a validation error when the
-/// stored fields cannot form a slot value.
+/// Fails with [`KindError::SlotMismatch`] when the kind cannot fill this slot, which an OAuth client record never can,
+/// with [`KindError::NeedsAccessToken`] for an OAuth account record, and with a validation error when the stored fields
+/// cannot form a slot value.
 pub fn resolve(material: &CredentialMaterial, slot: &Slot, request: &AuthorizedRequest) -> Result<Resolution, KindError> {
     match material {
         CredentialMaterial::Static { key } => static_kind::resolve(key, slot, request),
         CredentialMaterial::Basic { username, password } => basic_kind::resolve(username, password, slot, request),
+        CredentialMaterial::OAuthClient(_) => Err(KindError::SlotMismatch {
+            kind: CredentialKind::OAuthClient.as_str(),
+            slot: slot_kind(slot),
+        }),
+        CredentialMaterial::OAuthAccount(_) => Err(KindError::NeedsAccessToken),
     }
 }
 
@@ -116,15 +129,18 @@ pub(crate) fn slot_kind(slot: &Slot) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use base64::Engine;
     use base64::engine::general_purpose::STANDARD;
     use iron_vault_policy::{
         AccountDirectory, AccountName, ActivationError, ActivePolicy, CatalogEntry, CredentialCatalog, CredentialKind, CredentialName,
-        Method, ParsedConfig, Port, RequestTarget, ValidatedConfig, activate, authorize,
+        Method, ParsedConfig, Port, ProviderDefinition, RequestTarget, ValidatedConfig, activate, authorize,
     };
     use secrecy::{ExposeSecret, SecretString};
 
     use super::*;
+    use crate::{RefreshMarker, VerifiedAccount};
 
     /// The FX and Brave routes from [spec §6](../../../design/iron-vault-specification.md#6-credential-records-and-configuration),
     /// plus a `basic` route to show a `static` key refused there.
@@ -369,6 +385,57 @@ rate_limit = { requests = 60, per_seconds = 60, burst = 10 }
             .filter(|(_, target)| matches!(resolve_material(target, material), Err(KindError::SlotMismatch { .. })))
             .map(|(route, _)| (*route).to_owned())
             .collect()
+    }
+
+    fn oauth_client() -> CredentialMaterial {
+        let provider = ProviderDefinition::from_toml(ProviderDefinition::shipped("google").unwrap()).unwrap();
+        CredentialMaterial::OAuthClient(Box::new(
+            OAuthClient::new("client-id".to_owned(), SecretString::from("s"), provider).unwrap(),
+        ))
+    }
+
+    fn oauth_account() -> CredentialMaterial {
+        let verified = VerifiedAccount::new(
+            "https://accounts.google.com".to_owned(),
+            "1084".to_owned(),
+            "a@example.com".to_owned(),
+        )
+        .unwrap();
+        let account = OAuthAccount::new(
+            SecretString::from("1//rt"),
+            RecordId::new_random(),
+            BTreeSet::new(),
+            verified,
+            RefreshMarker::Clear,
+        );
+        CredentialMaterial::OAuthAccount(account.unwrap())
+    }
+
+    #[test]
+    fn an_oauth_client_record_fills_no_slot() {
+        [("/basic/x", "basic"), ("/brave/x", "header"), ("/fx/latest", "query")]
+            .iter()
+            .for_each(|(target, slot)| {
+                let err = resolve_material(target, &oauth_client()).unwrap_err();
+                assert_eq!(
+                    err,
+                    KindError::SlotMismatch {
+                        kind: "oauth_client",
+                        slot
+                    }
+                );
+            });
+        assert_eq!(
+            refused_at_activation(|_| CredentialKind::OAuthClient),
+            refused_at_resolve(&oauth_client())
+        );
+    }
+
+    #[test]
+    fn an_oauth_account_record_resolves_only_with_an_access_token() {
+        let err = resolve_material("/brave/x", &oauth_account()).unwrap_err();
+        assert_eq!(err, KindError::NeedsAccessToken);
+        assert_eq!(err.to_string(), "an oauth_refresh credential resolves only with an access token");
     }
 
     #[test]

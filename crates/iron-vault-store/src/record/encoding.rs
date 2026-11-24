@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
-//! The record payload v1 encoding: the plaintext a credential file encrypts
-//! ([record payload v1](../../../../design/storage-formats.md#record-payload-v1)).
+//! The record payload v2 encoding: the plaintext a credential file encrypts
+//! ([record payload v2](../../../../design/storage-formats.md#record-payload-v2)).
 //!
 //! The layout is hand-written, not serde or TOML, so decoding reads each secret straight out of the caller's decrypted
 //! buffer into a [`SecretString`], with no intermediate `String` left unwiped on the heap
@@ -9,15 +9,21 @@
 //! A field is a big-endian `u64` length, then that many bytes. The payload, in order:
 //!
 //! ```text
-//! "IVCR" │ 01 │ record ID (16) │ name field │ material tag │ material fields │ origin count (u64) │ origins │ source tag
+//! "IVCR" │ 02 │ record ID (16) │ name field │ material tag │ material fields │ origin count (u64) │ origins │ source tag
 //!                                           01 static: key field                each: host field,     01 direct
 //!                                           02 basic: username, password        then port (u16)       entry
+//!                                           03 oauth_client: client ID, client secret, provider definition
+//!                                           04 oauth_refresh: refresh token, client record ID (16), scope count (u64),
+//!                                              scopes, issuer, subject, display name, refresh marker (1)
 //! ```
 
 use std::collections::BTreeSet;
 
-use iron_vault_kinds::{CredentialMaterial, KindError, RecordId, RecordIdError};
-use iron_vault_policy::{CredentialName, Host, HostError, NameError, Port, PortError};
+use iron_vault_kinds::{
+    CredentialMaterial, KindError, OAuthAccount, OAuthClient, OAuthFieldError, RecordId, RecordIdError, RefreshMarker, Scope,
+    VerifiedAccount,
+};
+use iron_vault_policy::{CredentialName, Host, HostError, NameError, Port, PortError, ProviderDefinition, ProviderDefinitionError};
 use secrecy::{ExposeSecret, SecretString};
 use thiserror::Error;
 use zeroize::Zeroizing;
@@ -29,14 +35,19 @@ use crate::wire::{Reader, WireError};
 /// The first bytes of every record payload, so a payload of another type is never read as a record.
 const MAGIC: [u8; 4] = *b"IVCR";
 /// The payload version this code writes and the only one it reads.
-const VERSION: u8 = 1;
-/// The width of the length prefix before each variable-length field and of the origin count.
+const VERSION: u8 = 2;
+/// The width of the length prefix before each variable-length field and of the origin and scope counts.
 const LEN_WIDTH: usize = 8;
 const TAG_STATIC: u8 = 1;
 const TAG_BASIC: u8 = 2;
+const TAG_OAUTH_CLIENT: u8 = 3;
+const TAG_OAUTH_REFRESH: u8 = 4;
 const TAG_DIRECT_ENTRY: u8 = 1;
+const MARKER_CLEAR: u8 = 0;
+const MARKER_SET: u8 = 1;
 
-/// Says why a record payload cannot be decoded. No variant carries secret bytes: secret fields are named, never shown.
+/// Says why a record cannot be encoded or a payload decoded. No variant carries secret bytes: secret fields are named,
+/// never shown.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum RecordError {
     /// The payload does not start with the record magic.
@@ -48,7 +59,7 @@ pub enum RecordError {
     /// The payload ends inside a fixed-width field.
     #[error("credential record payload is truncated")]
     Truncated,
-    /// A length prefix or origin count reaches past the end of the payload.
+    /// A length prefix or count reaches past the end of the payload.
     #[error("credential record field length runs past the end of the payload")]
     LengthPastEnd,
     /// Bytes follow the last field.
@@ -57,6 +68,9 @@ pub enum RecordError {
     /// The record ID is not a random version 4 UUID.
     #[error(transparent)]
     InvalidId(#[from] RecordIdError),
+    /// An OAuth account record's client record ID is not a random version 4 UUID.
+    #[error("credential record client record ID is invalid: {0}")]
+    InvalidClientRecordId(RecordIdError),
     /// A text field is not UTF-8.
     #[error("credential record {field} is not UTF-8")]
     NotUtf8 {
@@ -84,46 +98,89 @@ pub enum RecordError {
     /// The origins are not in ascending order, so the payload is not the one encoding of its record.
     #[error("credential record origins are not in ascending order")]
     UnsortedOrigins,
+    /// The same granted scope appears twice.
+    #[error("credential record lists a scope twice")]
+    DuplicateScope,
+    /// The granted scopes are not in ascending order, so the payload is not the one encoding of its record.
+    #[error("credential record scopes are not in ascending order")]
+    UnsortedScopes,
     /// The material tag names no known kind.
     #[error("unknown credential material tag {0}")]
     UnknownMaterialTag(u8),
     /// The material breaks its kind's rules. The inner error names the rule, never the value.
     #[error(transparent)]
     InvalidMaterial(#[from] KindError),
+    /// A field of OAuth material breaks its rule. The inner error names the field and rule, never the value.
+    #[error(transparent)]
+    InvalidOAuthField(#[from] OAuthFieldError),
+    /// A client record's provider definition is invalid or not in its canonical form. A definition is not secret.
+    #[error(transparent)]
+    InvalidProvider(#[from] ProviderDefinitionError),
+    /// The refresh marker byte is neither clear nor set.
+    #[error("unknown credential record refresh marker {0}")]
+    UnknownRefreshMarker(u8),
     /// The source tag names no known source.
     #[error("unknown credential source tag {0}")]
     UnknownSourceTag(u8),
 }
 
-/// Encodes the record's v1 payload. The same record always encodes to the same bytes, because origins are written in
-/// their set order and every other field has one form.
-///
-/// The buffer is sized exactly before writing, so it never reallocates and leaves no unwiped copy of the secret behind.
-pub fn encode(record: &CredentialRecord) -> Zeroizing<Vec<u8>> {
-    let mut out = Zeroizing::new(Vec::with_capacity(encoded_len(record)));
-    out.extend_from_slice(&MAGIC);
-    out.push(VERSION);
-    out.extend_from_slice(record.id.as_bytes());
-    put_field(&mut out, record.name.as_str().as_bytes());
-    put_material(&mut out, &record.material);
-    put_origins(&mut out, &record.origins);
-    out.push(source_tag(record.source));
-    out
+/// One run of bytes in an encoding, so the buffer can be sized exactly before anything is written.
+enum Piece<'a> {
+    Byte(u8),
+    /// Borrowed bytes, secret or not: a secret is copied only into the output buffer.
+    Raw(&'a [u8]),
+    /// Bytes made for the encoding, never secret: a port, a client record ID or a canonical provider definition.
+    Owned(Vec<u8>),
+    /// A length prefix or count.
+    Len(usize),
 }
 
-/// Decodes the record a v1 payload holds, validated with the same value objects that build a record any other way.
+impl Piece<'_> {
+    fn len(&self) -> usize {
+        match self {
+            Piece::Byte(_) => 1,
+            Piece::Raw(bytes) => bytes.len(),
+            Piece::Owned(bytes) => bytes.len(),
+            Piece::Len(_) => LEN_WIDTH,
+        }
+    }
+
+    /// Writes the piece. `usize` is at most 64 bits on every Rust target, so the widening cast of a length is lossless.
+    fn write(&self, out: &mut Vec<u8>) {
+        match self {
+            Piece::Byte(byte) => out.push(*byte),
+            Piece::Raw(bytes) => out.extend_from_slice(bytes),
+            Piece::Owned(bytes) => out.extend_from_slice(bytes),
+            Piece::Len(len) => out.extend_from_slice(&(*len as u64).to_be_bytes()),
+        }
+    }
+}
+
+/// Encodes the record's v2 payload. The same record always encodes to the same bytes, because origins and scopes are
+/// written in their set order and every other field has one form.
+///
+/// The buffer is sized exactly before writing, so it never reallocates and leaves no unwiped copy of a secret behind.
+/// Fails only if a client record's provider definition cannot be written in its canonical form.
+pub fn encode(record: &CredentialRecord) -> Result<Zeroizing<Vec<u8>>, RecordError> {
+    let pieces = record_pieces(record)?;
+    let mut out = Zeroizing::new(Vec::with_capacity(pieces.iter().map(Piece::len).sum()));
+    pieces.iter().for_each(|piece| piece.write(&mut out));
+    Ok(out)
+}
+
+/// Decodes the record a v2 payload holds, validated with the same value objects that build a record any other way.
 pub fn decode(payload: &[u8]) -> Result<CredentialRecord, RecordError> {
     let mut reader = Reader::new(payload);
     if reader.take(MAGIC.len())? != MAGIC {
         return Err(RecordError::BadMagic);
     }
     match reader.u8()? {
-        VERSION => decode_v1(&mut reader),
+        VERSION => decode_v2(&mut reader),
         version => Err(RecordError::UnknownVersion(version)),
     }
 }
 
-fn decode_v1(reader: &mut Reader<'_>) -> Result<CredentialRecord, RecordError> {
+fn decode_v2(reader: &mut Reader<'_>) -> Result<CredentialRecord, RecordError> {
     let id = RecordId::from_bytes(reader.array()?)?;
     let name = CredentialName::try_from(read_text(reader, "name")?)?;
     let material = read_material(reader)?;
@@ -133,46 +190,68 @@ fn decode_v1(reader: &mut Reader<'_>) -> Result<CredentialRecord, RecordError> {
     Ok(CredentialRecord::new(id, name, material, origins, source)?)
 }
 
-fn encoded_len(record: &CredentialRecord) -> usize {
-    let material = match &record.material {
-        CredentialMaterial::Static { key } => LEN_WIDTH + key.expose_secret().len(),
-        CredentialMaterial::Basic { username, password } => 2 * LEN_WIDTH + username.expose_secret().len() + password.expose_secret().len(),
-    };
-    let origins: usize = record.origins.iter().map(|(host, _)| LEN_WIDTH + host.as_str().len() + 2).sum();
-    MAGIC.len() + 1 + 16 + LEN_WIDTH + record.name.as_str().len() + 1 + material + LEN_WIDTH + origins + 1
+fn record_pieces(record: &CredentialRecord) -> Result<Vec<Piece<'_>>, RecordError> {
+    let mut pieces = vec![Piece::Raw(&MAGIC), Piece::Byte(VERSION), Piece::Raw(record.id.as_bytes())];
+    pieces.extend(field(record.name.as_str().as_bytes()));
+    pieces.extend(material_pieces(&record.material)?);
+    pieces.push(Piece::Len(record.origins.iter().len()));
+    pieces.extend(record.origins.iter().flat_map(|(host, port)| {
+        let [len, host] = field(host.as_str().as_bytes());
+        [len, host, Piece::Owned(port.get().to_be_bytes().to_vec())]
+    }));
+    pieces.push(Piece::Byte(source_tag(record.source)));
+    Ok(pieces)
 }
 
-/// Writes a length the way every prefix and count is stored. `usize` is at most 64 bits on every Rust target, so the
-/// widening cast is lossless.
-fn put_len(out: &mut Vec<u8>, len: usize) {
-    out.extend_from_slice(&(len as u64).to_be_bytes());
+fn material_pieces(material: &CredentialMaterial) -> Result<Vec<Piece<'_>>, RecordError> {
+    Ok(match material {
+        CredentialMaterial::Static { key } => [Piece::Byte(TAG_STATIC)].into_iter().chain(secret_field(key)).collect(),
+        CredentialMaterial::Basic { username, password } => [Piece::Byte(TAG_BASIC)]
+            .into_iter()
+            .chain(secret_field(username))
+            .chain(secret_field(password))
+            .collect(),
+        CredentialMaterial::OAuthClient(client) => client_pieces(client)?,
+        CredentialMaterial::OAuthAccount(account) => account_pieces(account),
+    })
 }
 
-fn put_field(out: &mut Vec<u8>, bytes: &[u8]) {
-    put_len(out, bytes.len());
-    out.extend_from_slice(bytes);
+fn client_pieces(client: &OAuthClient) -> Result<Vec<Piece<'_>>, RecordError> {
+    let definition = client.provider().to_canonical()?.into_bytes();
+    let mut pieces = vec![Piece::Byte(TAG_OAUTH_CLIENT)];
+    pieces.extend(field(client.client_id().as_bytes()));
+    pieces.extend(secret_field(client.client_secret()));
+    pieces.extend([Piece::Len(definition.len()), Piece::Owned(definition)]);
+    Ok(pieces)
 }
 
-fn put_material(out: &mut Vec<u8>, material: &CredentialMaterial) {
-    match material {
-        CredentialMaterial::Static { key } => {
-            out.push(TAG_STATIC);
-            put_field(out, key.expose_secret().as_bytes());
-        }
-        CredentialMaterial::Basic { username, password } => {
-            out.push(TAG_BASIC);
-            put_field(out, username.expose_secret().as_bytes());
-            put_field(out, password.expose_secret().as_bytes());
-        }
+fn account_pieces(account: &OAuthAccount) -> Vec<Piece<'_>> {
+    let mut pieces = vec![Piece::Byte(TAG_OAUTH_REFRESH)];
+    pieces.extend(secret_field(account.refresh_token()));
+    pieces.push(Piece::Owned(account.client().as_bytes().to_vec()));
+    pieces.push(Piece::Len(account.scopes().len()));
+    pieces.extend(account.scopes().iter().flat_map(|scope| field(scope.as_str().as_bytes())));
+    let verified = account.account();
+    [verified.issuer(), verified.subject(), verified.display_name()]
+        .into_iter()
+        .for_each(|text| pieces.extend(field(text.as_bytes())));
+    pieces.push(Piece::Byte(marker_byte(account.marker())));
+    pieces
+}
+
+fn field(bytes: &[u8]) -> [Piece<'_>; 2] {
+    [Piece::Len(bytes.len()), Piece::Raw(bytes)]
+}
+
+fn secret_field(secret: &SecretString) -> [Piece<'_>; 2] {
+    field(secret.expose_secret().as_bytes())
+}
+
+fn marker_byte(marker: RefreshMarker) -> u8 {
+    match marker {
+        RefreshMarker::Clear => MARKER_CLEAR,
+        RefreshMarker::Set => MARKER_SET,
     }
-}
-
-fn put_origins(out: &mut Vec<u8>, origins: &PermittedOrigins) {
-    put_len(out, origins.iter().len());
-    origins.iter().for_each(|(host, port)| {
-        put_field(out, host.as_str().as_bytes());
-        out.extend_from_slice(&port.get().to_be_bytes());
-    });
 }
 
 fn source_tag(source: Source) -> u8 {
@@ -190,26 +269,68 @@ fn read_material(reader: &mut Reader<'_>) -> Result<CredentialMaterial, RecordEr
             username: read_secret(reader, "username")?,
             password: read_secret(reader, "password")?,
         }),
+        TAG_OAUTH_CLIENT => read_client(reader).map(|client| CredentialMaterial::OAuthClient(Box::new(client))),
+        TAG_OAUTH_REFRESH => read_account(reader).map(CredentialMaterial::OAuthAccount),
         tag => Err(RecordError::UnknownMaterialTag(tag)),
     }
 }
 
-/// Reads the origins, requiring them strictly ascending, so a payload is the one encoding of its record.
-fn read_origins(reader: &mut Reader<'_>) -> Result<PermittedOrigins, RecordError> {
-    let count = reader.len()?;
-    if count == 0 {
-        return Err(RecordError::NoOrigins);
+/// Reads a client record's material. The definition must be in its canonical form, so it has one encoding too.
+fn read_client(reader: &mut Reader<'_>) -> Result<OAuthClient, RecordError> {
+    let client_id = read_text(reader, "client ID")?.to_owned();
+    let client_secret = read_secret(reader, "client secret")?;
+    let provider = ProviderDefinition::from_canonical(read_text(reader, "provider definition")?)?;
+    Ok(OAuthClient::new(client_id, client_secret, provider)?)
+}
+
+fn read_account(reader: &mut Reader<'_>) -> Result<OAuthAccount, RecordError> {
+    let refresh_token = read_secret(reader, "refresh token")?;
+    let client = RecordId::from_bytes(reader.array()?).map_err(RecordError::InvalidClientRecordId)?;
+    let scopes = read_ascending(reader, read_scope, RecordError::DuplicateScope, RecordError::UnsortedScopes)?;
+    let issuer = read_text(reader, "issuer")?.to_owned();
+    let subject = read_text(reader, "subject")?.to_owned();
+    let display_name = read_text(reader, "display name")?.to_owned();
+    let account = VerifiedAccount::new(issuer, subject, display_name)?;
+    let marker = read_marker(reader)?;
+    Ok(OAuthAccount::new(refresh_token, client, scopes, account, marker)?)
+}
+
+fn read_scope(reader: &mut Reader<'_>) -> Result<Scope, RecordError> {
+    Ok(Scope::try_from(read_text(reader, "scope")?.to_owned())?)
+}
+
+fn read_marker(reader: &mut Reader<'_>) -> Result<RefreshMarker, RecordError> {
+    match reader.u8()? {
+        MARKER_CLEAR => Ok(RefreshMarker::Clear),
+        MARKER_SET => Ok(RefreshMarker::Set),
+        byte => Err(RecordError::UnknownRefreshMarker(byte)),
     }
-    let origins = (0..count).try_fold(BTreeSet::new(), |mut origins, _| {
-        let origin = read_origin(reader)?;
-        match origins.last() {
-            Some(last) if *last == origin => return Err(RecordError::DuplicateOrigin),
-            Some(last) if *last > origin => return Err(RecordError::UnsortedOrigins),
-            _ => origins.insert(origin),
-        };
-        Ok(origins)
-    })?;
+}
+
+/// Reads the origins, requiring at least one.
+fn read_origins(reader: &mut Reader<'_>) -> Result<PermittedOrigins, RecordError> {
+    let origins = read_ascending(reader, read_origin, RecordError::DuplicateOrigin, RecordError::UnsortedOrigins)?;
     PermittedOrigins::new(origins).map_err(|_| RecordError::NoOrigins)
+}
+
+/// Reads a count, then that many items, requiring them strictly ascending, so a payload is the one encoding of its
+/// record.
+fn read_ascending<'a, T: Ord>(
+    reader: &mut Reader<'a>,
+    item: impl Fn(&mut Reader<'a>) -> Result<T, RecordError>,
+    duplicate: RecordError,
+    unsorted: RecordError,
+) -> Result<BTreeSet<T>, RecordError> {
+    let count = reader.len()?;
+    (0..count).try_fold(BTreeSet::new(), |mut items, _| {
+        let next = item(reader)?;
+        match items.last() {
+            Some(last) if *last == next => return Err(duplicate.clone()),
+            Some(last) if *last > next => return Err(unsorted.clone()),
+            _ => items.insert(next),
+        };
+        Ok(items)
+    })
 }
 
 fn read_origin(reader: &mut Reader<'_>) -> Result<(Host, Port), RecordError> {
@@ -250,301 +371,6 @@ impl From<WireError> for RecordError {
 }
 
 #[cfg(test)]
-mod tests {
-    use proptest::prelude::*;
-
-    use super::*;
-
-    const ID: &str = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
-
-    fn origins(pairs: &[(&str, u16)]) -> PermittedOrigins {
-        let set = pairs
-            .iter()
-            .map(|(host, port)| (host.parse().unwrap(), Port::try_from(*port).unwrap()))
-            .collect();
-        PermittedOrigins::new(set).unwrap()
-    }
-
-    fn record(material: CredentialMaterial, pairs: &[(&str, u16)]) -> CredentialRecord {
-        CredentialRecord::new(
-            ID.parse().unwrap(),
-            "fx_key".parse().unwrap(),
-            material,
-            origins(pairs),
-            Source::DirectEntry,
-        )
-        .unwrap()
-    }
-
-    fn static_record() -> CredentialRecord {
-        record(CredentialMaterial::Static { key: "QZJW-key".into() }, &[("api.fx.example", 443)])
-    }
-
-    fn basic_record() -> CredentialRecord {
-        let material = CredentialMaterial::Basic {
-            username: "alice".into(),
-            password: "".into(),
-        };
-        record(material, &[("b.example", 443), ("a.example", 8443)])
-    }
-
-    /// Hand-assembled payloads, so each rejection test can break exactly one field.
-    #[derive(Clone)]
-    struct Payload(Vec<u8>);
-
-    impl Payload {
-        fn header() -> Self {
-            let mut bytes = b"IVCR\x01".to_vec();
-            bytes.extend_from_slice(ID.parse::<RecordId>().unwrap().as_bytes());
-            Payload(bytes)
-        }
-
-        fn raw(mut self, bytes: &[u8]) -> Self {
-            self.0.extend_from_slice(bytes);
-            self
-        }
-
-        fn len(self, len: u64) -> Self {
-            self.raw(&len.to_be_bytes())
-        }
-
-        fn field(self, bytes: &[u8]) -> Self {
-            self.len(bytes.len() as u64).raw(bytes)
-        }
-
-        fn origin(self, host: &str, port: u16) -> Self {
-            self.field(host.as_bytes()).raw(&port.to_be_bytes())
-        }
-
-        fn named(name: &str) -> Self {
-            Self::header().field(name.as_bytes())
-        }
-
-        fn static_key(key: &[u8]) -> Self {
-            Self::named("fx_key").raw(&[TAG_STATIC]).field(key)
-        }
-
-        fn with_origins(origins: &[(&str, u16)]) -> Self {
-            origins
-                .iter()
-                .fold(Self::static_key(b"k").len(origins.len() as u64), |p, (host, port)| {
-                    p.origin(host, *port)
-                })
-        }
-
-        fn valid() -> Self {
-            Self::with_origins(&[("api.example", 443)]).raw(&[TAG_DIRECT_ENTRY])
-        }
-
-        fn decode(&self) -> Result<CredentialRecord, RecordError> {
-            decode(&self.0)
-        }
-    }
-
-    fn secret(s: &SecretString) -> &str {
-        s.expose_secret()
-    }
-
-    #[test]
-    fn static_records_round_trip() {
-        let decoded = decode(&encode(&static_record())).unwrap();
-        assert_eq!((decoded.id().to_string(), decoded.name().as_str()), (ID.to_owned(), "fx_key"));
-        assert_eq!(decoded.kind(), iron_vault_policy::CredentialKind::Static);
-        assert!(matches!(decoded.material(), CredentialMaterial::Static { key } if secret(key) == "QZJW-key"));
-        assert_eq!(decoded.origins(), static_record().origins());
-        assert_eq!(decoded.source(), Source::DirectEntry);
-    }
-
-    #[test]
-    fn basic_records_round_trip() {
-        let decoded = decode(&encode(&basic_record())).unwrap();
-        assert_eq!(decoded.kind(), iron_vault_policy::CredentialKind::Basic);
-        let is_alice = |username: &SecretString, password: &SecretString| secret(username) == "alice" && secret(password).is_empty();
-        assert!(matches!(decoded.material(), CredentialMaterial::Basic { username, password } if is_alice(username, password)));
-        assert_eq!(decoded.origins(), basic_record().origins());
-    }
-
-    #[test]
-    fn encoding_is_deterministic_and_independent_of_insertion_order() {
-        let key = || CredentialMaterial::Static { key: "k".into() };
-        let forward = record(key(), &[("a.example", 443), ("b.example", 443), ("a.example", 8443)]);
-        let backward = record(key(), &[("a.example", 8443), ("b.example", 443), ("a.example", 443)]);
-        assert_eq!(*encode(&forward), *encode(&backward));
-        assert_eq!(*encode(&static_record()), *encode(&static_record()));
-    }
-
-    #[test]
-    fn encoding_matches_the_documented_layout() {
-        assert_eq!(*encode(&decode(&Payload::valid().0).unwrap()), Payload::valid().0);
-        let expected = Payload::named("fx_key")
-            .raw(&[TAG_BASIC])
-            .field(b"alice")
-            .field(b"")
-            .len(2)
-            .origin("a.example", 8443)
-            .origin("b.example", 443)
-            .raw(&[TAG_DIRECT_ENTRY]);
-        assert_eq!(*encode(&basic_record()), expected.0);
-        assert_eq!(&expected.0[..5], b"IVCR\x01");
-    }
-
-    /// Checks the [example](../../../../design/storage-formats.md#record-payload-v1) byte for byte.
-    #[test]
-    fn documented_example_decodes() {
-        let hex = "49564352 01 7c9e6679742540de944be07fc1f90ae7 0000000000000006 66785f6b6579 01 0000000000000001 6b \
-                   0000000000000001 000000000000000b 6170692e6578616d706c65 01bb 01";
-        let bytes: Vec<u8> = hex
-            .split_whitespace()
-            .flat_map(|group| {
-                (0..group.len())
-                    .step_by(2)
-                    .map(move |i| u8::from_str_radix(&group[i..i + 2], 16).unwrap())
-            })
-            .collect();
-        assert_eq!(bytes, Payload::valid().0);
-        assert_eq!(*encode(&decode(&bytes).unwrap()), bytes);
-    }
-
-    #[test]
-    fn wrong_magic_and_unknown_versions_are_rejected() {
-        let mut bad_magic = Payload::valid();
-        bad_magic.0[0] = b'X';
-        assert_eq!(bad_magic.decode().err(), Some(RecordError::BadMagic));
-        let mut v2 = Payload::valid();
-        v2.0[4] = 2;
-        assert_eq!(v2.decode().err(), Some(RecordError::UnknownVersion(2)));
-        assert_eq!(decode(b"").err(), Some(RecordError::Truncated));
-    }
-
-    #[test]
-    fn every_truncation_is_rejected() {
-        let full = Payload::valid().0;
-        (0..full.len()).for_each(|len| {
-            let err = decode(&full[..len]).err();
-            assert!(
-                matches!(err, Some(RecordError::Truncated | RecordError::LengthPastEnd)),
-                "{len}: {err:?}"
-            );
-        });
-    }
-
-    #[test]
-    fn trailing_bytes_are_rejected() {
-        assert_eq!(Payload::valid().raw(&[0]).decode().err(), Some(RecordError::TrailingBytes));
-    }
-
-    #[test]
-    fn lengths_past_the_end_are_rejected() {
-        assert_eq!(
-            Payload::header().len(7).raw(b"fx_key").decode().err(),
-            Some(RecordError::LengthPastEnd)
-        );
-        assert_eq!(Payload::header().len(u64::MAX).decode().err(), Some(RecordError::LengthPastEnd));
-        assert_eq!(
-            Payload::static_key(b"k").len(u64::MAX).decode().err(),
-            Some(RecordError::LengthPastEnd)
-        );
-    }
-
-    #[test]
-    fn invalid_ids_are_rejected() {
-        let mut payload = Payload::valid();
-        payload.0[5..21].fill(0);
-        assert_eq!(payload.decode().err(), Some(RecordError::InvalidId(RecordIdError::NotVersion4)));
-    }
-
-    #[test]
-    fn invalid_names_are_rejected() {
-        let payload = Payload::named("Fx")
-            .raw(&[TAG_STATIC])
-            .field(b"k")
-            .len(1)
-            .origin("api.example", 443)
-            .raw(&[1]);
-        assert!(matches!(payload.decode().err(), Some(RecordError::InvalidName(_))));
-        let payload = Payload::header().field(&[0xff]);
-        assert_eq!(payload.decode().err(), Some(RecordError::NotUtf8 { field: "name" }));
-    }
-
-    #[test]
-    fn invalid_and_non_canonical_hosts_are_rejected() {
-        let invalid = Payload::with_origins(&[("*.example", 443)]).raw(&[1]);
-        assert_eq!(
-            invalid.decode().err(),
-            Some(RecordError::InvalidHost(HostError::ForbiddenCharacter('*')))
-        );
-        let upper = Payload::with_origins(&[("API.example", 443)]).raw(&[1]);
-        assert_eq!(upper.decode().err(), Some(RecordError::NonCanonicalHost));
-    }
-
-    #[test]
-    fn invalid_ports_are_rejected() {
-        let payload = Payload::with_origins(&[("api.example", 0)]).raw(&[1]);
-        assert_eq!(payload.decode().err(), Some(RecordError::InvalidPort(PortError::Zero)));
-    }
-
-    #[test]
-    fn empty_duplicate_and_unsorted_origins_are_rejected() {
-        assert_eq!(Payload::with_origins(&[]).raw(&[1]).decode().err(), Some(RecordError::NoOrigins));
-        let duplicate = Payload::with_origins(&[("a.example", 443), ("a.example", 443)]).raw(&[1]);
-        assert_eq!(duplicate.decode().err(), Some(RecordError::DuplicateOrigin));
-        let unsorted = Payload::with_origins(&[("b.example", 443), ("a.example", 443)]).raw(&[1]);
-        assert_eq!(unsorted.decode().err(), Some(RecordError::UnsortedOrigins));
-    }
-
-    #[test]
-    fn material_failing_its_kind_rules_is_rejected() {
-        let tail = |p: Payload| p.len(1).origin("api.example", 443).raw(&[TAG_DIRECT_ENTRY]);
-        let colon = tail(Payload::named("fx_key").raw(&[TAG_BASIC]).field(b"QZ:JW").field(b"p"));
-        assert_eq!(
-            colon.decode().err(),
-            Some(RecordError::InvalidMaterial(KindError::InvalidBasic(
-                iron_vault_kinds::BasicCredentialError::ColonInUsername
-            )))
-        );
-        let empty_key = tail(Payload::static_key(b""));
-        assert_eq!(
-            empty_key.decode().err(),
-            Some(RecordError::InvalidMaterial(KindError::InvalidValue(
-                iron_vault_policy::SlotValueError::Empty
-            )))
-        );
-        let not_utf8 = tail(Payload::static_key(&[0xc3]));
-        assert_eq!(not_utf8.decode().err(), Some(RecordError::NotUtf8 { field: "key" }));
-    }
-
-    #[test]
-    fn unknown_tags_are_rejected() {
-        assert_eq!(
-            Payload::named("fx_key").raw(&[9]).decode().err(),
-            Some(RecordError::UnknownMaterialTag(9))
-        );
-        assert_eq!(
-            Payload::with_origins(&[("api.example", 443)]).raw(&[0]).decode().err(),
-            Some(RecordError::UnknownSourceTag(0))
-        );
-    }
-
-    #[test]
-    fn errors_never_show_secret_bytes() {
-        let tail = |p: Payload| p.len(1).origin("api.example", 443).raw(&[TAG_DIRECT_ENTRY]);
-        let colon = tail(Payload::named("fx_key").raw(&[TAG_BASIC]).field(b"QZ:JW").field(b"QZJW-pw"));
-        let err = colon.decode().unwrap_err();
-        assert!(!format!("{err} {err:?}").contains("QZ"), "{err:?}");
-    }
-
-    proptest! {
-        #[test]
-        fn arbitrary_bytes_never_panic(bytes in proptest::collection::vec(any::<u8>(), 0..256)) {
-            let _ = decode(&bytes);
-        }
-
-        #[test]
-        fn mutated_valid_payloads_never_panic(index in any::<prop::sample::Index>(), byte in any::<u8>()) {
-            let mut payload = Payload::valid().0;
-            let at = index.index(payload.len());
-            payload[at] = byte;
-            let _ = decode(&payload);
-        }
-    }
-}
+mod oauth_tests;
+#[cfg(test)]
+mod tests;
