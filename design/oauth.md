@@ -31,8 +31,8 @@ request* and *Needs login*.
    in-memory vault identity ([storage-formats.md](storage-formats.md#macd-file-frame)), so it writes while Ready. A
    first login, and a login again to the same verified account, need no owner presence. Moving a record to another
    account or client, or widening its scopes or origins, needs owner presence. The route that names the record is
-   approved with `config approve` as any route is. This amends spec §6 and §16, which asked for owner presence before any login over
-   an existing record.
+   approved with `config approve` as any route is. This amends spec §6 and §16, which asked for owner presence before
+   any login over an existing record.
 3. **The rotation transaction is built now** ([future spec
    §1.3](future-specifications.md#13-refresh-token-rotation-and-crash-recovery)),
    and the shipped GitHub App definition exercises it.
@@ -270,9 +270,8 @@ sequenceDiagram
 
 1. **Checks before any prompt.** The vault is Ready. The client record exists, is healthy and is a client record. Scopes
    are given unless the definition says `none`, and required if it says `required`. Each origin is HTTPS and matches
-   the definition's `resource_hosts`. If the
-   name is taken, it must be an account record. It may name another client, which then needs owner presence at
-   step 6.
+   the definition's `resource_hosts`. If the name is taken, it must be an account record. It may name another client,
+   which then needs owner presence at step 6.
 2. **Consent URL.** The service makes a 32-byte verifier and a 32-byte state from the OS random source, and keeps both
    in the exchange only. A notice carries the URL: client ID, redirect, scopes (plus `add_scopes`), challenge,
    state and `authorize_params`.
@@ -299,7 +298,7 @@ sequenceDiagram
    - An existing record, same verified account (issuer and subject), same client, no new scopes or origins: the
      record is replaced with no owner presence. Signing the same account in again can't hand anything to anyone else.
    - An existing record and a different account, a different client, an added scope or an added origin: the service
-     shows a summary of the change (old and new account, added scopes, added origins) and asks for
+     shows a summary of the change (old and new account and client, added scopes, added origins) and asks for
      [owner presence](credential-commands.md#owner-presence). Presence comes after verification because the account
      isn't known before. If presence fails, the exchange ends and the record is left as it was.
    - Either way, a login whose verified account and client already belong to another account record is refused.
