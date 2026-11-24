@@ -133,6 +133,30 @@ outside Ready, `busy` while another command holds the service-wide lock, `recipi
 recipient commands do. A warning (a recovery check that is overdue, has never run or is not on record, or a broken
 independence rule) is not an error: it goes to stderr and the exit status is `0`.
 
+### `login`
+
+`login` signs a provider account in to an OAuth account record. This build does not carry it out yet: the service
+answers `not-implemented` and the command is hidden. When a `login` is refused, no record changes.
+
+| Code | Name | Meaning | What to do |
+|---|---|---|---|
+| `53` | `not-implemented` | The service knows the command but this build does not carry it out. Nothing was changed. | Wait for a release that does; until then, there is no OAuth login. |
+| `54` | `client-invalid` | `--client` names no credential, a damaged one, or one that is not an OAuth client record. | Check the name with `list`; enrol the client first. |
+| `55` | `address-invalid` | The pasted address does not parse, is not the redirect address the consent URL named, or lacks exactly one `state` and one `code`. | Run `login` again and paste the whole address from the browser's address bar. |
+| `56` | `state-mismatch` | The pasted address belongs to another login: its `state` is not the one this exchange made. | Run `login` again, and paste the address from the consent URL this run showed. |
+| `57` | `consent-refused` | The pasted address carries an `error`: you or the provider refused consent. The message gives the provider's error code. | Run `login` again and approve the consent screen. |
+| `58` | `provider-request-failed` | A request to the provider failed, was refused, or got an answer that does not parse. The message names the host and what failed, never the provider's answer. | Check the network and the client record, then run `login` again. A refused code cannot be redeemed twice. |
+| `59` | `account-unverified` | The provider's answer does not prove which account signed in. | Check that the client record's provider definition matches the provider, then run `login` again. |
+| `60` | `account-mismatch` | The account the provider verified is not `--account`. | Sign in to the browser as the account you named, or name the account you meant. |
+| `61` | `scopes-missing` | The provider granted fewer scopes than you asked for; the message names the missing ones. Google lets you untick scopes. | Run `login` again and leave every requested scope ticked. |
+| `62` | `account-taken` | Another account record already holds this account with this client. | Use that record, or remove it with `rm` before signing in under a new name. |
+
+`login` also answers `wrong-state` outside Ready, `busy` while another command holds the service-wide lock,
+`name-taken` when the name holds a record that is not an OAuth account record, `credential-invalid` for a name, scope or
+origin that breaks its rule or the client's provider definition, `approval-denied`, `approval-unavailable` and
+`tpm-locked-out` when owner presence fails, `random-source-failed`, and `vault-write-failed` and
+`committed-not-active` as `replace` does.
+
 ### `approver add` and `approver remove`
 
 | Code | Name | Meaning | What to do |

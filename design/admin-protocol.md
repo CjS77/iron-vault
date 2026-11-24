@@ -139,6 +139,7 @@ an error.
 | `20` | `import` | the [host unlock flag](#import), as `init`'s | the [vault ID, the record count, the committed and highest reserved versions, the config digest and the recipient roles](#import) |
 | `21` | `reset` | none | the [vault ID, the files removed, the foreign files left and whether the vault identity was cleared](#reset) |
 | `22` | `forget-machine` | the retired machine's recipient key text, tag 2 | whether the [independence rule holds and the recovery check state](#forget-machine) |
+| `23` | `login` | the account record's name, the client record's name, the scopes, the permitted origins and the account ([login](#login)) | the [verified account, the granted scopes and the outcome](#login) |
 
 **No command accepts an external signature** ([§5](iron-vault-specification.md#5-service-and-cli-separation-of-concerns)). The service signs only the pending config of its own approval
 transaction, and no command takes a signature, an approval envelope or a signing key as an argument, or as owner
@@ -675,6 +676,93 @@ Errors specific to `forget-machine`:
 | `machine-not-forgotten` | the key is still a recipient; the message names its role and says to run `recipient remove` with the same key; it never repeats the key or the label |
 | `recipient-inventory-damaged`, `vault-write-failed`, `busy` | as for `recipient list` |
 
+#### login
+
+Signs a provider account in to an [OAuth account record](glossary.md) by [paste-back login](glossary.md) (spec
+[§16](iron-vault-specification.md#16-administration-recovery-and-migration),
+[future spec §1.1](future-specifications.md#11-service-owned-consent)). The design, including why each step is where it
+is, is [oauth.md](oauth.md#login). Every argument is public: the pasted address is owner input, never an argument, and
+the code, the verifier, the state, the client secret and every token stay in the service.
+
+| Tag | Field | Value |
+|---|---|---|
+| 2 | name | UTF-8 text: the account record's credential name |
+| 3 | client | UTF-8 text: the OAuth client record's credential name |
+| 4 | scopes | byte value: the requested scopes below |
+| 5 | origins | byte value: the permitted origins, encoded and bounded as [`add`'s](#add) |
+| 6 | account | UTF-8 text: the account the owner means to sign in, Google's email or GitHub's login |
+
+The scopes value is a `u8` count, 0 to 64, then per scope a `u8` length, 1 to 255, and the scope's bytes, which must
+be UTF-8. Nothing may follow the last scope. As for origins, the decoder checks only these bounds; the service checks
+each scope against the client's provider definition. No scope is a valid request: a definition whose `scopes` is
+`none` takes none.
+
+The exchange, after the request, follows [oauth.md](oauth.md#login)'s steps:
+
+1. The service must be Ready, else `wrong-state`. The client record, the definition's scope rule, the origins and the
+   name are checked before any notice (`client-invalid`, `credential-invalid`, `name-taken`).
+2. **Consent URL.** The service makes the verifier and the state (`random-source-failed` if it cannot), then sends the
+   consent URL as one or more notices.
+3. **Paste.** A prompt, not secret, so the CLI reads it with echo on: `Address your browser was sent to`. An address
+   that does not parse, or lacks the redirect's parts, ends the exchange with `address-invalid`; a state that does not
+   match ends it with `state-mismatch`; an `error` parameter ends it with `consent-refused`. There is no second try.
+4. **Redemption.** A notice, `exchanging the code`, then the token request. A failed or refused provider request ends
+   the exchange with `provider-request-failed`.
+5. **Verifying the account.** An account the service cannot verify ends the exchange with `account-unverified`; a
+   verified display name that is not `account` ends it with `account-mismatch`; granted scopes that lack a requested
+   one end it with `scopes-missing`. A verified account and client that another account record holds end it with
+   `account-taken`.
+6. **Owner presence, when needed.** When the record moves to another account or client, or gains a scope or an origin,
+   the [vault change summary](credential-commands.md#vault-change-summary) goes out as notices, then the
+   [owner presence](credential-commands.md#owner-presence) prompt, secret and switchable while more than one approver
+   is pinned, as for `replace`. These are the existing notice, prompt and switch frames: `login` adds no frame kind.
+7. The service takes the service-wide lock (`busy` while it is held), writes the record, revokes an abandoned grant (a
+   failed revocation is a notice, never an error) and runs the config check, then answers.
+
+Each notice restarts the CLI's [read timeout](#cli-client), so the slow steps after the paste each get the whole of it.
+
+The success result:
+
+| Tag | Field | Value |
+|---|---|---|
+| 2 | display name | UTF-8 text: the verified account's display name, Google's `email` or GitHub's `login` |
+| 3 | issuer | UTF-8 text: the verified account's issuer |
+| 4 | granted scopes | byte value: the scopes the provider reported granting, encoded and bounded as the request's; a count of 0 when it reported none |
+| 5 | outcome | `u8`: `1` added, `2` same-account, `3` account-changed, `4` widened |
+
+The outcome names the change, as the `credential.login` audit event records it ([oauth.md](oauth.md#audit-events)):
+
+- **added:** the name held no record.
+- **same-account:** the record held the same verified account with the same client, and gained nothing; no owner
+  presence was asked.
+- **account-changed:** the record held another verified account; owner presence was asked.
+- **widened:** the record gained a scope or an origin; owner presence was asked.
+
+A login that keeps the account but moves the record to another client, gaining nothing, needs owner presence
+([oauth.md](oauth.md#login) step 6) but has no outcome of its own among the four the audit event names. Which it
+reports is left to the ticket that writes the record.
+
+No result field can hold a token, the code, the verifier, the state or the client secret: each is a provider-reported
+name or a fixed byte. Errors specific to `login`:
+
+| Code | When |
+|---|---|
+| `not-implemented` | this build decodes `login` but does not carry it out; answered before any check, notice or prompt |
+| `client-invalid` | the client record does not exist, is damaged or is not an OAuth client record |
+| `credential-invalid` | the name, a scope or an origin breaks its rule or the client's provider definition; scopes missing where the definition requires them; the message names the rule |
+| `name-taken` | the name holds a record that is not an OAuth account record |
+| `address-invalid` | the pasted address does not parse, is not at the redirect, or lacks exactly one `state` and one `code` |
+| `state-mismatch` | the pasted address's `state` is not the one the service made |
+| `consent-refused` | the pasted address carries an `error`: the owner or the provider refused consent |
+| `provider-request-failed` | a provider request failed, or the provider refused or sent a response that does not parse; the message names the endpoint's host and the failure category, never the response body |
+| `account-unverified` | the response does not verify an account: no `id_token`, a claim that fails a check, or no subject in the account response |
+| `account-mismatch` | the verified display name is not the requested account, ignoring ASCII case |
+| `scopes-missing` | the provider granted fewer scopes than requested; the message names the missing ones |
+| `account-taken` | another account record holds the verified account with the same client |
+| `approval-denied`, `approval-unavailable`, `tpm-locked-out` | owner presence failed, could not be checked, or the TPM refused the try, as for `replace` |
+| `random-source-failed` | the operating system's random source failed while making the verifier or the state, before any notice |
+| `vault-write-failed`, `committed-not-active` | as for `replace` |
+
 ### Prompt (kind 2)
 
 | Tag | Field | Value |
@@ -781,8 +869,8 @@ A command without a result answers with an empty body. A command with a result a
 
 `export`'s and `import`'s results are defined with their [commands](#export), `config approve`'s result is defined
 [with the command](#config-approve), `caller-token`'s [with its
-command](#caller-token), `init`'s [with its command](#init), `replace`'s [with its command](#replace), and
-`recovery check`'s [with its command](#recovery-check).
+command](#caller-token), `init`'s [with its command](#init), `replace`'s [with its command](#replace),
+`recovery check`'s [with its command](#recovery-check), and `login`'s [with its command](#login).
 
 Naming the command keeps the codec context-free: a success body decodes on its own, without knowing which request it
 answers, and the CLI can check that it answers the request it sent. A body that names a command without a result, or
@@ -938,10 +1026,10 @@ the message itself, and neither the code nor the message ever contains owner inp
 | `6` | `busy` | the service is already serving as many admin connections as it allows, or another operation holds the lock a command needs, or, for `import`, another import holds the import slot; try again |
 | `7` | `config-invalid` | `config approve`: the proposed config is invalid |
 | `8` | `declined` | the owner declined at a confirmation prompt, such as `init`'s and `import`'s recovery key confirmation |
-| `9` | `approval-denied` | `config approve`, `replace`, `rm`, `recipient remove`, `approver add`, `approver remove`: owner presence failed: the approval passphrase did not open the approver key, the key it opened is not the asked approver's, or the TPM refused a TPM approver's PIN (the message adds that each wrong PIN counts against the TPM's lockout) |
-| `10` | `approval-unavailable` | `config approve`: the service cannot run an approval now; `replace`, `rm`, `recipient remove`, `approver add`, `approver remove`: owner presence could not be checked, or a `lock` cancelled the change at its passphrase prompt; nothing was written |
+| `9` | `approval-denied` | `config approve`, `replace`, `rm`, `recipient remove`, `approver add`, `approver remove`, `login`: owner presence failed: the approval passphrase did not open the approver key, the key it opened is not the asked approver's, or the TPM refused a TPM approver's PIN (the message adds that each wrong PIN counts against the TPM's lockout) |
+| `10` | `approval-unavailable` | `config approve`: the service cannot run an approval now; `replace`, `rm`, `recipient remove`, `approver add`, `approver remove`, `login`: owner presence could not be checked, or a `lock` cancelled the change at its passphrase prompt; nothing was written |
 | `11` | `approval-failed` | `config approve`: failed after reserving a version, before committing it |
-| `12` | `committed-not-active` | `config approve`: committed, but not yet published or active; `replace`, `rm`: the change committed, but the config check after it left the service Unavailable |
+| `12` | `committed-not-active` | `config approve`: committed, but not yet published or active; `replace`, `rm`, `login`: the change committed, but the config check after it left the service Unavailable |
 | `13` | `wrong-state` | the command is not allowed in the service's current state; the message names the state. `export` needs Ready and `import` needs Locked |
 | `14` | `unlock-denied` | `unlock`: the vault passphrase was wrong |
 | `15` | `unlock-failed` | `unlock`: the vault did not open, for a reason other than the passphrase; the service stays Locked |
@@ -949,12 +1037,12 @@ the message itself, and neither the code nor the message ever contains owner inp
 | `17` | `already-initialized` | `init`, `import`: the directories already hold a vault, or files init did not write; nothing was changed. Raised after the reveal, the message says to discard the recovery key shown |
 | `18` | `passphrase-rejected` | `init`, `approver add`, `export`, `import`: a chosen passphrase broke a rule; the message names the rule, never the input |
 | `19` | `init-failed` | `init`: a write failed; the message names the step, says to re-run `init`, which discards the unfinished vault, and says to discard the recovery key shown (at step 9, where the outcome is unknown, to keep it until the re-run decides) |
-| `20` | `name-taken` | `add`: the name is already in the manifest, healthy or damaged; `add` never overwrites |
-| `21` | `credential-invalid` | `add`, `replace`, `rm`: the name, an origin or the material breaks its rule; the message names the rule, never a typed byte |
-| `22` | `vault-write-failed` | `add`, `replace`, `rm`, `recipient remove`: the vault write failed; `approver add`, `approver remove`: the approval state did not [read back](approval-signers.md#reading-the-approval-state-back) before any prompt, or the approver change failed; the message says whether it may have committed |
+| `20` | `name-taken` | `add`: the name is already in the manifest, healthy or damaged; `add` never overwrites; `login`: the name holds a record that is not an OAuth account record |
+| `21` | `credential-invalid` | `add`, `replace`, `rm`: the name, an origin or the material breaks its rule; `login`: the name, a scope or an origin breaks its rule or the client's provider definition; the message names the rule, never a typed byte |
+| `22` | `vault-write-failed` | `add`, `replace`, `rm`, `recipient remove`, `login`: the vault write failed; `approver add`, `approver remove`: the approval state did not [read back](approval-signers.md#reading-the-approval-state-back) before any prompt, or the approver change failed; the message says whether it may have committed |
 | `23` | `unknown-credential` | `replace`, `rm`: the manifest holds no credential of that name |
 | `24` | `credential-in-use` | `replace`, `rm`: a route of the active config uses the name and would not activate after the change; the message names each route and, for `replace`, why |
-| `25` | `random-source-failed` | `caller-token`: the operating system's random source failed; no token was made |
+| `25` | `random-source-failed` | `caller-token`: the operating system's random source failed; no token was made; `login`: it failed while making the verifier or the state, before any notice |
 | `26` | `list-too-large` | `list`: the credential list does not fit one frame; the message names the count |
 | `27` | `memory-unprotected` | `unlock`, `recovery check`, `init`, `import`: a protected install's memory is not locked, so the vault identity is not unwrapped, or for `init` and `import` not generated; the message names the memory-lock limit or the locking error, and the service state is unchanged |
 | `28` | `migration-denied` | `export`, `recipient add`: migration authorization was refused: the vault passphrase or TPM approval PIN was wrong, the envelopes it opened are not this vault's, or the authorization expired, was already used or is for another operation; nothing was exported or rewrapped |
@@ -980,8 +1068,21 @@ the message itself, and neither the code nor the message ever contains owner inp
 | `48` | `import-failed` | `import`: the host unlock flag was set and the service has no host unlock identity to enrol, raised before any prompt, so nothing was written; or a write failed, and the message names the step and says to run `import` again, which discards the unfinished import |
 | `49` | `nothing-to-reset` | `reset`: no vault file is in the state directory; the message says what to run next ([reset.md](reset.md#result)) |
 | `50` | `reset-failed` | `reset`: the directories could not be read, writing `reset.unfinished` failed, or a removal failed; the message names the step and the file ([reset.md](reset.md#result)) |
-| `51` | `tpm-locked-out` | `config approve`, `replace`, `rm`, `recipient remove`, `approver add`, `approver remove`, `export`, `recipient add`: the TPM is in dictionary-attack lockout, or the [lockout reserve](tpm-approval-signer.md#lockout-reserve) withheld the try; the message gives the whole seconds to wait; nothing was reserved, signed or changed |
+| `51` | `tpm-locked-out` | `config approve`, `replace`, `rm`, `recipient remove`, `approver add`, `approver remove`, `login`, `export`, `recipient add`: the TPM is in dictionary-attack lockout, or the [lockout reserve](tpm-approval-signer.md#lockout-reserve) withheld the try; the message gives the whole seconds to wait; nothing was reserved, signed or changed |
 | `52` | `machine-not-forgotten` | `forget-machine`: the key is still a recipient of the vault; the message names its role and says to run `recipient remove` with the same key ([forget-machine.md](forget-machine.md#what-it-checks)) |
+| `53` | `not-implemented` | the service decodes the command but this build does not carry it out (in v0, `login`); answered before any check, notice or prompt; nothing was changed |
+| `54` | `client-invalid` | `login`: the client record does not exist, is damaged or is not an OAuth client record |
+| `55` | `address-invalid` | `login`: the pasted address does not parse, is not at the redirect, or lacks exactly one `state` and one `code`; the message names the rule, never the address |
+| `56` | `state-mismatch` | `login`: the pasted address's `state` is not the one the service made; there is no second try |
+| `57` | `consent-refused` | `login`: the pasted address carries an `error`; the message names the provider's error code |
+| `58` | `provider-request-failed` | `login`: a provider request failed, was refused, or got a response that does not parse; the message names the endpoint's host and the failure category, never the response body |
+| `59` | `account-unverified` | `login`: the provider's response does not verify an account ([oauth.md](oauth.md#login) step 5) |
+| `60` | `account-mismatch` | `login`: the verified display name is not the requested account, ignoring ASCII case |
+| `61` | `scopes-missing` | `login`: the provider granted fewer scopes than requested; the message names the missing ones |
+| `62` | `account-taken` | `login`: another account record holds the verified account with the same client |
+
+Codes 54 to 62 are `login`'s, one for each way the exchange ends in [oauth.md](oauth.md#failures). No record changes
+when one is answered; whether a new grant is revoked is [oauth.md](oauth.md#login) step 7's rule.
 
 The migration codes 28, 29 and 33 are raised by the migration authorization step that `export` and `recipient add`
 share ([migration-authorization.md](migration-authorization.md#error-codes)). Codes 45 to 48 are the migration bundle's
@@ -996,7 +1097,8 @@ byte values, `config approve` (command 2), `caller-token` (command 3), `unlock` 
 (command 11), `recovery check` (command 12), `recipient list` (command 13), `recipient add` (command 14),
 `recipient remove` (command 15), `approver list` (command 16), `approver add` (command 17), `approver remove` (command 18), `status` tags 13 to 17,
 the prompt's `switchable` tag 3, the switch frame (kind 8), error codes 7 to 39, error codes 40 to 44, the bundle data
-frame (kind 9), `export` (command 19), `import` (command 20), `forget-machine` (command 22) and error codes 45 to 48 join it rather than starting
+frame (kind 9), `export` (command 19), `import` (command 20), `forget-machine` (command 22), `login` (command 23), error codes 45 to 48 and error codes 53
+to 62 join it rather than starting
 version 2.
 That is a default for the owner to confirm
 ([open question 11](config-approval.md#open-questions)).
@@ -1100,9 +1202,10 @@ forwarded socket ends the command with exit code 3 instead of hanging it. The ti
 the owner types, the CLI is reading the terminal or stdin, not the socket, so time at a prompt never counts against it;
 the service's prompt deadline bounds that wait on the other side. 60 seconds is longer than the request deadline,
 within which the service writes every prompt and response once it starts writing. It does not bound the handler's own
-work after an owner input arrives: that time, until the next frame, counts against the client's 60 seconds. Commands
-whose steps after a prompt can be slow, such as scrypt, a TPM, a touch or OAuth, will need a longer client timeout or
-a progress frame.
+work after an owner input arrives: that time, until the next frame, counts against the client's 60 seconds. Because
+the timeout is per socket call, every frame restarts it: a command whose steps after a prompt can be slow sends a
+notice before each one, and that notice is its progress frame. `login` does so before it redeems the code, so the
+token request, the account request and the write each start a fresh 60 seconds.
 
 **Hardening.** Before connecting, a client command disables core dumps: `RLIMIT_CORE` 0, and `PR_SET_DUMPABLE` 0,
 which also keeps other processes of the same account from attaching with `ptrace` and reading what the owner typed. A
@@ -1259,6 +1362,18 @@ stdout the key, the independence line (`independence rule: holds`, or `independe
 `recovery last checked:` line `status` prints, and then the fixed [guidance](forget-machine.md#the-guidance); each warning
 goes to stderr as `iron-vault: warning: …`, before anything is printed to stdout, and does not change the exit code `0`. `machine-not-forgotten` and every other
 service error go to stderr with exit code 1. Two runs against an unchanged vault and clock print the same bytes.
+
+### login
+
+`iron-vault login <name> --client <client> [--scope <SCOPE>...] --origin <ORIGIN>... --account <account>` sends the
+name, the client record's name, the scopes, the origins and the account. Each scope is 1 to 255 bytes of text, and at
+most 64 are sent; each origin is parsed as for `add`, one to 32 of them. Either bound broken is a usage error, exit
+code 2, whose message never repeats the value. The CLI shows the consent URL notice, reads the pasted address as one
+line with echo on, shows each progress notice, and answers the owner presence prompt when the service asks. On success
+it prints `signed in <name> as <display name> (<issuer>): <outcome>` and `granted scopes: <scope> ...` (or
+`none reported`) to stdout, with control characters dropped from the provider's text; a service error goes to stderr
+with exit code 1. The command is hidden from `--help`, the manual and the man pages while the service answers
+`not-implemented`.
 
 ### Owner input
 
