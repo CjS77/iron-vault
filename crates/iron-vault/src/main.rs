@@ -53,6 +53,22 @@ fn run() -> anyhow::Result<ExitCode> {
             cli::replace(cli.admin_socket.as_deref(), name, kind.into(), &origins)
         })),
         Command::Rm { name } => Ok(run_client(|| cli::rm(cli.admin_socket.as_deref(), name))),
+        Command::Login {
+            name,
+            client,
+            scopes,
+            origins,
+            account,
+        } => {
+            let arguments = cli::LoginArguments {
+                name,
+                client,
+                scopes,
+                origins,
+                account,
+            };
+            Ok(run_client(|| cli::login(cli.admin_socket.as_deref(), arguments)))
+        }
         // Not a client command: it reads nothing from the service, so it skips the admin socket and core-dump handling.
         Command::Completions { shell } => cli::completions(shell).map(|()| ExitCode::SUCCESS).map_err(Into::into),
         Command::Approver(ApproverCommand::List) => Ok(run_client(|| cli::approver_list(cli.admin_socket.as_deref()))),

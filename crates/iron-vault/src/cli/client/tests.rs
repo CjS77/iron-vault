@@ -9,10 +9,13 @@ use std::time::Duration;
 
 use iron_vault::admin::dispatch::{AdminHandler, HandlerFuture, Handlers};
 use iron_vault::admin::principal::{AdminPrincipal, AdminPrincipals};
-use iron_vault::admin::protocol::{AdminCommand, AdminRequest, AdminResponse, MAX_BODY_LEN, Prompt, RevealedSecret};
+use iron_vault::admin::protocol::{
+    AdminCommand, AdminRequest, AdminResponse, LoginOutcome, LoginResult, MAX_BODY_LEN, Prompt, RequestedOrigin, RevealedSecret,
+};
 use iron_vault::admin::server::{AdminServer, Exchange, ExchangeError, Limits};
 use iron_vault::deployment::DeploymentProfile;
 use iron_vault::path_metadata::invoking_user;
+use iron_vault_policy::Port;
 
 use super::*;
 use crate::cli::console::{InputError, OwnerConsole, Piped};
@@ -96,12 +99,17 @@ fn capture(logs: &Captured) -> impl tracing::Subscriber + Send + Sync + use<> {
 
 /// Serves one connection on `stream` with `handler` registered for `ping`.
 fn serve_one(stream: UnixStream, handler: impl AdminHandler + 'static) {
+    serve_one_as(stream, AdminCommand::Ping, handler);
+}
+
+/// Serves one connection on `stream` with `handler` registered for `command`.
+fn serve_one_as(stream: UnixStream, command: AdminCommand, handler: impl AdminHandler + 'static) {
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     runtime.block_on(async {
         stream.set_nonblocking(true).unwrap();
         let stream = tokio::net::UnixStream::from_std(stream).unwrap();
         let principals = AdminPrincipals::new(DeploymentProfile::Development, invoking_user().unwrap().uid);
-        let handlers = Handlers::default().with(AdminCommand::Ping, handler);
+        let handlers = Handlers::default().with(command, handler);
         AdminServer::new(principals, handlers, Limits::default())
             .serve_connection(stream)
             .await;
@@ -496,4 +504,151 @@ fn a_source_that_cannot_be_read_ends_the_exchange_with_the_file_error() {
     }
     let result = run_bundle(TakesBundle(Arc::default()), &mut Bundle::Send(&mut Failing));
     assert!(matches!(result, Err(ClientError::BundleFile(_))), "{result:?}");
+}
+
+/// The consent URL notice a scripted `login` service sends first.
+const CONSENT: &str = "Open this address in a browser and consent:\nhttps://accounts.example/auth?state=s\n";
+/// The progress notice before the code is redeemed.
+const EXCHANGING: &str = "exchanging the code\n";
+/// The paste prompt's label.
+const PASTE: &str = "Address your browser was sent to";
+
+fn gmail_login() -> AdminRequest {
+    AdminRequest::Login {
+        name: "gmail".to_owned(),
+        client: "google_client".to_owned(),
+        scopes: vec!["email".to_owned()],
+        origins: vec![RequestedOrigin {
+            host: "gmail.googleapis.com".to_owned(),
+            port: Port::HTTPS,
+        }],
+        account: "naomi@example.com".to_owned(),
+    }
+}
+
+fn gmail_result() -> LoginResult {
+    LoginResult {
+        display_name: "naomi@example.com".to_owned(),
+        issuer: "https://accounts.google.com".to_owned(),
+        scopes: vec!["email".to_owned(), "openid".to_owned()],
+        outcome: LoginOutcome::Added,
+    }
+}
+
+/// A scripted `login` service: the consent URL notice, the paste prompt with echo on, `progress` notices `pause` apart,
+/// then the result. It records the request and the pasted answer.
+struct ScriptedLogin {
+    progress: usize,
+    pause: Duration,
+    seen: Arc<Mutex<Option<(AdminRequest, Vec<u8>)>>>,
+}
+
+impl AdminHandler for ScriptedLogin {
+    fn handle<'a>(&'a self, _principal: AdminPrincipal, request: AdminRequest, exchange: &'a mut Exchange) -> HandlerFuture<'a> {
+        Box::pin(async move {
+            exchange.notice(CONSENT).await?;
+            let paste = Prompt {
+                label: PASTE.to_owned(),
+                secret: false,
+                switchable: false,
+            };
+            let pasted = exchange.prompt(&paste).await?;
+            *self.seen.lock().unwrap() = Some((request, pasted.expose_secret().to_vec()));
+            for _ in 0..self.progress {
+                tokio::time::sleep(self.pause).await;
+                exchange.notice(EXCHANGING).await?;
+            }
+            tokio::time::sleep(self.pause).await;
+            Ok(AdminResponse::Login(gmail_result()))
+        })
+    }
+}
+
+/// Runs `login` against `service` on a client whose socket reads time out after `timeout`, answering from a recording
+/// console; returns the result, what the console showed and what the service saw.
+fn run_login(
+    service: ScriptedLogin,
+    timeout: Duration,
+) -> (Result<AdminResponse, ClientError>, Vec<Shown>, Option<(AdminRequest, Vec<u8>)>) {
+    let seen = Arc::clone(&service.seen);
+    let (mut client, server) = UnixStream::pair().unwrap();
+    client.set_read_timeout(Some(timeout)).unwrap();
+    let served = std::thread::spawn(move || serve_one_as(server, AdminCommand::Login, service));
+    let mut console = Recording::default();
+    let result = converse(&mut client, gmail_login(), &mut console, &mut Bundle::None);
+    drop(client);
+    served.join().unwrap();
+    let seen = seen.lock().unwrap().take();
+    (result, console.0, seen)
+}
+
+#[test]
+fn login_shows_the_consent_url_takes_the_paste_shows_progress_then_the_result() {
+    let service = ScriptedLogin {
+        progress: 1,
+        pause: Duration::ZERO,
+        seen: Arc::default(),
+    };
+    let (result, shown, seen) = run_login(service, SOCKET_TIMEOUT);
+    match result.unwrap() {
+        AdminResponse::Login(result) => assert_eq!(result, gmail_result()),
+        other => panic!("expected a login result, got {other:?}"),
+    }
+    assert_eq!(
+        shown,
+        [
+            Shown::Notice(CONSENT.to_owned()),
+            Shown::Prompt(PASTE.to_owned()),
+            Shown::Notice(EXCHANGING.to_owned()),
+        ]
+    );
+    let (request, pasted) = seen.unwrap();
+    assert_eq!(request, gmail_login());
+    assert_eq!(pasted, b"yes");
+}
+
+/// The socket timeout bounds each read, so every notice restarts it: four pauses of 150 ms, 600 ms in all, pass under
+/// a 400 ms timeout because a frame arrives within each.
+#[test]
+fn each_notice_restarts_the_socket_timeout() {
+    let service = ScriptedLogin {
+        progress: 3,
+        pause: Duration::from_millis(150),
+        seen: Arc::default(),
+    };
+    let (result, shown, _) = run_login(service, Duration::from_millis(400));
+    assert!(matches!(result, Ok(AdminResponse::Login(_))), "{result:?}");
+    assert_eq!(
+        shown.iter().filter(|shown| **shown == Shown::Notice(EXCHANGING.to_owned())).count(),
+        3
+    );
+}
+
+#[test]
+fn a_step_longer_than_the_timeout_with_no_notice_times_out() {
+    let service = ScriptedLogin {
+        progress: 0,
+        pause: Duration::from_millis(600),
+        seen: Arc::default(),
+    };
+    let (result, _, _) = run_login(service, Duration::from_millis(200));
+    assert!(matches!(result, Err(ClientError::TimedOut)), "{result:?}");
+}
+
+#[test]
+fn a_login_prints_the_verified_account_the_outcome_and_the_granted_scopes() {
+    assert_eq!(
+        signed_in("gmail", &gmail_result()),
+        "signed in gmail as naomi@example.com (https://accounts.google.com): added\ngranted scopes: email openid\n"
+    );
+    let bare = LoginResult {
+        display_name: "octo\u{1b}[2Jcat".to_owned(),
+        issuer: "https://github.com".to_owned(),
+        scopes: Vec::new(),
+        outcome: LoginOutcome::Widened,
+    };
+    assert_eq!(
+        signed_in("gh", &bare),
+        "signed in gh as octo[2Jcat (https://github.com): widened\ngranted scopes: none reported\n"
+    );
 }

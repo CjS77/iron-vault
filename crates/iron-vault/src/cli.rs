@@ -72,7 +72,7 @@ use std::sync::LazyLock;
 use clap::builder::TypedValueParser;
 use clap::error::ErrorKind;
 use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
-use iron_vault::admin::protocol::{MAX_ORIGINS, RequestedSignerKind};
+use iron_vault::admin::protocol::{MAX_ORIGINS, MAX_SCOPE_LEN, MAX_SCOPES, RequestedSignerKind};
 use iron_vault::deployment;
 use iron_vault_policy::{CredentialKind, Host, Port, parse_origin};
 
@@ -246,6 +246,29 @@ pub enum Command {
         /// The credential name to remove.
         name: String,
     },
+    /// Sign a provider account in to the OAuth account record NAME by paste-back. The service shows a consent URL to
+    /// open in a browser, then asks for the address the browser was sent to, read with echo on; it checks the account
+    /// the provider verified against ACCOUNT. Hidden until the service carries the exchange out: it answers
+    /// `not-implemented` for now.
+    #[command(hide = true)]
+    Login {
+        /// The account record's credential name, which routes reference.
+        name: String,
+        /// The OAuth client record to sign in with.
+        #[arg(long)]
+        client: String,
+        /// A scope to ask for. Repeat for each scope, up to 64; the client's provider definition says whether any is
+        /// needed.
+        #[arg(long = "scope", value_name = "SCOPE", value_parser = ScopeParser)]
+        scopes: Vec<String>,
+        /// A permitted origin, as for `add`, matching the provider definition's resource hosts. Repeat for each origin,
+        /// up to 32.
+        #[arg(long = "origin", value_name = "ORIGIN", required = true, value_parser = OriginParser)]
+        origins: Vec<(Host, Port)>,
+        /// The account you mean to sign in: Google's email, or GitHub's login.
+        #[arg(long)]
+        account: String,
+    },
     /// Change the approved configuration.
     #[command(subcommand)]
     Config(ConfigCommand),
@@ -314,6 +337,25 @@ impl TypedValueParser for OriginParser {
             None => "an origin must be UTF-8 text".to_owned(),
         };
         Err(cmd.clone().error(ErrorKind::ValueValidation, format!("invalid --origin: {rule}")))
+    }
+}
+
+/// Parses `--scope`: 1 to [`MAX_SCOPE_LEN`] bytes of text, the bounds the admin protocol carries. The service checks
+/// the scope against the provider definition. Its usage error never echoes the value.
+#[derive(Debug, Clone, Copy)]
+struct ScopeParser;
+
+impl TypedValueParser for ScopeParser {
+    type Value = String;
+
+    fn parse_ref(&self, cmd: &clap::Command, _arg: Option<&clap::Arg>, value: &OsStr) -> Result<Self::Value, clap::Error> {
+        match value.to_str() {
+            Some(scope) if (1..=MAX_SCOPE_LEN).contains(&scope.len()) => Ok(scope.to_owned()),
+            _ => Err(cmd.clone().error(
+                ErrorKind::ValueValidation,
+                format!("invalid --scope: a scope is 1 to {MAX_SCOPE_LEN} bytes of UTF-8 text"),
+            )),
+        }
     }
 }
 
@@ -469,6 +511,11 @@ impl Cli {
             )),
             (Command::Add { origins, .. }, _) if origins.len() > MAX_ORIGINS => Err(too_many_origins("add")),
             (Command::Replace { origins, .. }, _) if origins.len() > MAX_ORIGINS => Err(too_many_origins("replace")),
+            (Command::Login { origins, .. }, _) if origins.len() > MAX_ORIGINS => Err(too_many_origins("login")),
+            (Command::Login { scopes, .. }, _) if scopes.len() > MAX_SCOPES => Err(Self::command().error(
+                ErrorKind::TooManyValues,
+                format!("`login` takes at most {MAX_SCOPES} --scope values"),
+            )),
             _ => Ok(cli),
         }
     }
@@ -600,6 +647,34 @@ pub fn replace(socket: Option<&Path>, name: String, kind: CredentialKind, origin
 #[cfg(target_os = "linux")]
 pub fn rm(socket: Option<&Path>, name: String) -> ExitCode {
     client::rm(socket, name).into()
+}
+
+/// What `login` sends: the record's name, the client record's name, the scopes, the origins and the account.
+#[derive(Debug)]
+pub struct LoginArguments {
+    /// The account record's credential name.
+    pub name: String,
+    /// The OAuth client record's credential name.
+    pub client: String,
+    /// The scopes to ask for.
+    pub scopes: Vec<String>,
+    /// The parsed permitted origins.
+    pub origins: Vec<(Host, Port)>,
+    /// The account the owner means to sign in.
+    pub account: String,
+}
+
+/// `iron-vault login`: sends `login` with its arguments, shows the consent URL and the progress notices, answers the
+/// prompts from the owner console, and prints the verified account and the outcome.
+#[cfg(target_os = "linux")]
+pub fn login(socket: Option<&Path>, arguments: LoginArguments) -> ExitCode {
+    client::login(socket, arguments).into()
+}
+
+/// The client is Linux-only for now, like the service.
+#[cfg(not(target_os = "linux"))]
+pub fn login(_socket: Option<&Path>, _arguments: LoginArguments) -> ExitCode {
+    unsupported_platform()
 }
 
 /// `iron-vault config approve FILE`: sends FILE's bytes for approval, answers the service's prompts, and shows the

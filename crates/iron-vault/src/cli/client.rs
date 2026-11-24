@@ -32,8 +32,8 @@ use std::time::Duration;
 use anyhow::Context;
 use iron_vault::admin::ADMIN_SOCKET_NAME;
 use iron_vault::admin::protocol::{
-    self, AdminRequest, AdminResponse, ApprovalResult, BundleChunk, Decoded, ErrorCode, Frame, FrameError, HEADER_LEN, MAX_BODY_LEN,
-    OwnerInput, PROTOCOL_VERSION, PromptAnswer, RequestedOrigin, RequestedSignerKind, digest_text,
+    self, AdminRequest, AdminResponse, ApprovalResult, BundleChunk, Decoded, ErrorCode, Frame, FrameError, HEADER_LEN, LoginResult,
+    MAX_BODY_LEN, OwnerInput, PROTOCOL_VERSION, PromptAnswer, RequestedOrigin, RequestedSignerKind, digest_text,
 };
 use iron_vault::deployment::{Accounts, DeploymentProfile, ProfileEnv};
 use iron_vault::hardening::MEMLOCK_REMEDIATION;
@@ -48,11 +48,11 @@ use super::config_check::read_config;
 use super::console::{InputError, OwnerConsole, ProcessConsole};
 
 /// How long one read or write on the admin socket may wait, so a wedged service or a stalled forwarded socket ends the
-/// command instead of hanging it. It bounds only socket calls: while the owner types, the CLI is not waiting on the
-/// socket, so the time spent at a prompt never counts. It is longer than the service's request deadline, which bounds
-/// each frame's write once it starts, but not the handler's own work between an owner input and its next frame: that
-/// counts here, so a command with a slow step after a prompt (scrypt, a TPM, a touch, OAuth) will need a longer timeout
-/// or a progress frame.
+/// command instead of hanging it. It bounds only socket calls, so it restarts with every frame: while the owner types,
+/// the CLI is not waiting on the socket, so the time spent at a prompt never counts. It is longer than the service's
+/// request deadline, which bounds each frame's write once it starts, but not the handler's own work between an owner
+/// input and its next frame: that counts here. A command with several slow steps after a prompt sends a notice before
+/// each, as `login` does before it redeems the code, so each step gets the whole timeout.
 const SOCKET_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// In a protected install only root is an admin principal
@@ -286,6 +286,48 @@ pub fn rm(socket: Option<&Path>, name: String) -> Exit {
         }
         _ => unexpected(),
     })
+}
+
+/// Runs `login`. The service sends the consent URL as a notice, prompts for the address the browser was sent to (not
+/// secret, so it is read with echo on), and sends a notice before each slow step; each answer comes from the owner
+/// console. On success the verified account, the outcome and the granted scopes go to stdout.
+pub fn login(socket: Option<&Path>, arguments: super::LoginArguments) -> Exit {
+    let name = arguments.name.clone();
+    let request = AdminRequest::Login {
+        name: arguments.name,
+        client: arguments.client,
+        scopes: arguments.scopes,
+        origins: requested_origins(&arguments.origins),
+        account: arguments.account,
+    };
+    run(socket, request, |response| match response {
+        AdminResponse::Login(result) => {
+            print!("{}", signed_in(&name, &result));
+            Exit::Success
+        }
+        _ => unexpected(),
+    })
+}
+
+/// The `login` success lines: the record, the verified account, its issuer and the outcome, then the granted scopes.
+/// The account, the issuer and the scopes are the provider's text shown to a terminal, so control characters are
+/// dropped, as `approver list` does with labels.
+fn signed_in(name: &str, result: &LoginResult) -> String {
+    let scopes = match result.scopes.as_slice() {
+        [] => "none reported".to_owned(),
+        scopes => scopes.iter().map(|scope| printable(scope)).collect::<Vec<_>>().join(" "),
+    };
+    format!(
+        "signed in {name} as {} ({}): {}\ngranted scopes: {scopes}\n",
+        printable(&result.display_name),
+        printable(&result.issuer),
+        result.outcome.name()
+    )
+}
+
+/// `text` without control characters.
+fn printable(text: &str) -> String {
+    text.chars().filter(|c| !c.is_control()).collect()
 }
 
 /// Runs `approver list` and prints one line per approver on stdout.
