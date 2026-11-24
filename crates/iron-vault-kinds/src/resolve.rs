@@ -3,13 +3,18 @@
 //! ([future spec §2.2](../../../design/future-specifications.md#22-credential-kinds)).
 //!
 //! [`resolve()`] is the one entry point the store calls for each request. It dispatches on the material's variant to the
-//! kind that handles it, so every caller outside this crate stays the same when a kind is added.
+//! kind that handles it, so every caller outside this crate stays the same when a kind is added. An OAuth account
+//! record goes through [`resolve_token`] instead, since its value comes from the service's token slot, not the record
+//! ([oauth.md § Request path](../../../design/oauth.md#request-path)).
 
 use iron_vault_policy::{AuthorizedRequest, Slot, SlotValue, SlotValueError};
 use thiserror::Error;
 
 use crate::basic_kind::{self, BasicCredentialError};
 use crate::material::CredentialMaterial;
+use crate::oauth_kind::{self, AccessToken};
+use crate::oauth_material::{OAuthAccount, OAuthClient};
+use crate::record_id::RecordId;
 use crate::scrub::ScrubPatterns;
 use crate::static_kind;
 
@@ -28,7 +33,7 @@ pub enum KindError {
     /// The credential's kind cannot fill this kind of slot, such as a `static` key on a `basic` slot.
     #[error("a {kind} credential cannot fill a {slot} slot")]
     SlotMismatch {
-        /// The credential's kind: `static` or `basic`.
+        /// The credential's kind: `static`, `basic` or `oauth_refresh`.
         kind: &'static str,
         /// The slot's kind: `header`, `query` or `basic`.
         slot: &'static str,
@@ -41,6 +46,9 @@ pub enum KindError {
     /// value.
     #[error(transparent)]
     InvalidBasic(#[from] BasicCredentialError),
+    /// An OAuth account record was handed an access token issued for another record.
+    #[error("the access token was issued for another credential record")]
+    ForeignToken,
 }
 
 impl Resolution {
@@ -76,6 +84,25 @@ pub fn resolve(material: &CredentialMaterial, slot: &Slot, request: &AuthorizedR
         CredentialMaterial::Static { key } => static_kind::resolve(key, slot, request),
         CredentialMaterial::Basic { username, password } => basic_kind::resolve(username, password, slot, request),
     }
+}
+
+/// Resolves `token` into the value for `slot` on behalf of the OAuth account record `account`, whose record ID is
+/// `own`, with the scrub set that covers its access token, its refresh token and `client`'s secret
+/// ([oauth.md § Scrubbing](../../../design/oauth.md#scrubbing)).
+///
+/// `client` is the OAuth client record the account names. A client record has no entry point of its own: it fills no
+/// slot.
+///
+/// Fails with [`KindError::SlotMismatch`] for a query or `basic` slot, since a bearer token there lands in logs or loses
+/// its scheme, and with [`KindError::ForeignToken`] when `token` was issued for a record other than `own`.
+pub fn resolve_token(
+    account: &OAuthAccount,
+    own: RecordId,
+    client: &OAuthClient,
+    token: &AccessToken,
+    slot: &Slot,
+) -> Result<Resolution, KindError> {
+    oauth_kind::resolve(account, own, client, token, slot)
 }
 
 /// Names a slot's kind for errors: `header`, `query` or `basic`.
