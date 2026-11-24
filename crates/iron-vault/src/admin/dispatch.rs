@@ -3,7 +3,8 @@
 //! admin request here, after the admin principal check, and runs its handler. A command with no handler is answered
 //! `unknown-command`.
 //!
-//! `ping`, `lock`, `status` and `caller-token` are handled in this module, because each is a few lines. Every other
+//! `ping`, `lock`, `status`, `caller-token` and the `login` placeholder are handled in this module, because each is a
+//! few lines. Every other
 //! command has a module of its own.
 
 use std::collections::BTreeMap;
@@ -72,7 +73,7 @@ impl Handlers {
     /// Registers the running service's handlers: [`standard`](Self::standard)'s, for `service`'s profile, then
     /// `status`, `unlock`, `lock`, `config approve`, `add`, `replace`, `init`, `list`, `rm`, `recovery check`,
     /// `recipient list`, `recipient add`, `recipient remove`, `forget-machine`, `approver list`, `approver add`,
-    /// `approver remove`, `export`, `import` and `reset`. Each handler that acts on the service holds a clone of
+    /// `approver remove`, `export`, `import`, `reset` and the `login` placeholder. Each handler that acts on the service holds a clone of
     /// `service`.
     pub fn for_service<F: StoreFs + Send + Sync + 'static>(service: &Arc<ServiceContext<F>>) -> Self {
         Self::standard(service.paths().profile)
@@ -94,6 +95,7 @@ impl Handlers {
             .with(AdminCommand::ApproverRemove, ApproverRemove::new(Arc::clone(service)))
             .with(AdminCommand::Export, Export::new(Arc::clone(service)))
             .with(AdminCommand::Import, Import::new(Arc::clone(service)))
+            .with(AdminCommand::Login, LoginNotImplemented)
             .with_lock_drain(service, LOCK_DRAIN)
     }
 
@@ -162,6 +164,19 @@ impl<F: StoreFs + Send + Sync + 'static> AdminHandler for Lock<F> {
                 },
             })
         })
+    }
+}
+
+/// `login`'s placeholder until the service side of paste-back login lands: it answers `not-implemented` before any
+/// notice or prompt and changes nothing, so the protocol and the CLI can ship first.
+struct LoginNotImplemented;
+
+impl AdminHandler for LoginNotImplemented {
+    fn handle<'a>(&'a self, _principal: AdminPrincipal, _request: AdminRequest, _exchange: &'a mut Exchange) -> HandlerFuture<'a> {
+        Box::pin(future::ready(Ok(AdminResponse::Error {
+            code: ErrorCode::NotImplemented,
+            message: "this service does not carry out `login` yet; nothing was changed".to_owned(),
+        })))
     }
 }
 

@@ -2,6 +2,7 @@
 //! The bodies of every frame kind except owner input, which is never read as fields.
 
 use super::fields::{self, exact, first, read_flag, read_profile, read_text, read_u16, read_u64};
+use super::login::{self, LoginArguments, LoginResult};
 use super::recovery_status::RecoveryStatus;
 use super::status::{self, StatusReport};
 use super::{AdminCommand, AdminRequest, AdminResponse, ApprovalResult, ErrorCode, FrameError, Notice, Prompt, ProposedConfig};
@@ -57,13 +58,14 @@ const COMMAND_EXPORT: u16 = AdminCommand::Export as u16;
 const COMMAND_IMPORT: u16 = AdminCommand::Import as u16;
 const COMMAND_RESET: u16 = AdminCommand::Reset as u16;
 const COMMAND_FORGET_MACHINE: u16 = AdminCommand::ForgetMachine as u16;
+const COMMAND_LOGIN: u16 = AdminCommand::Login as u16;
 const TAG_RECIPIENT: u16 = 2;
 const TAG_RECIPIENT_COUNT: u16 = 2;
 const TAG_CHECKED_AT: u16 = 3;
 const TAG_RECORDED: u16 = 4;
 const TAG_NAME: u16 = 2;
 
-/// Encodes a request body. Only `add` and `replace`, whose origins have bounds, can be refused.
+/// Encodes a request body. Only `add`, `replace` and `login`, whose origins and scopes have bounds, can be refused.
 pub(super) fn encode_request(request: &AdminRequest) -> Result<Vec<u8>, FrameError> {
     match request {
         AdminRequest::Add { name, kind, origins } => return add::encode_request(COMMAND_ADD, name, *kind, origins),
@@ -77,6 +79,22 @@ pub(super) fn encode_request(request: &AdminRequest) -> Result<Vec<u8>, FrameErr
         AdminRequest::RecipientAddRecovery { label } => return Ok(recipient_add::encode_recovery_request(COMMAND_RECIPIENT_ADD, label)),
         AdminRequest::ApproverAdd { kind, label } => return Ok(approver_add::encode_request(COMMAND_APPROVER_ADD, *kind, label)),
         AdminRequest::ApproverRemove { approver } => return Ok(approver_remove::encode_request(COMMAND_APPROVER_REMOVE, approver)),
+        AdminRequest::Login {
+            name,
+            client,
+            scopes,
+            origins,
+            account,
+        } => {
+            let arguments = LoginArguments {
+                name,
+                client,
+                scopes,
+                origins,
+                account,
+            };
+            return login::encode_request(COMMAND_LOGIN, &arguments);
+        }
         _ => {}
     }
     let mut out = Vec::new();
@@ -152,6 +170,7 @@ pub(super) fn decode_request(body: &[u8]) -> Result<AdminRequest, FrameError> {
                 recipient: read_text(TAG_RECIPIENT, recipient)?,
             })
         }
+        COMMAND_LOGIN => login::decode_request(&fields),
         unknown => Err(FrameError::UnknownCommand(unknown)),
     }
 }
@@ -429,6 +448,7 @@ pub(super) fn decode_success(body: &[u8]) -> Result<AdminResponse, FrameError> {
         COMMAND_IMPORT => bundle::decode_import_result(&fields),
         COMMAND_RESET => reset::decode_result(&fields),
         COMMAND_FORGET_MACHINE => forget_machine::decode_result(&fields),
+        COMMAND_LOGIN => login::decode_result(&fields),
         COMMAND_RECIPIENT_REMOVE => {
             let [_, count] = exact(&fields, [TAG_COMMAND, TAG_RECIPIENT_COUNT])?;
             match count {
@@ -439,6 +459,11 @@ pub(super) fn decode_success(body: &[u8]) -> Result<AdminResponse, FrameError> {
         COMMAND_REPLACE => add::decode_result(&fields).map(|record_id| AdminResponse::Replace { record_id }),
         unknown => Err(FrameError::UnknownCommand(unknown)),
     }
+}
+
+/// Encodes `login`'s success body; granted scopes out of bounds are refused rather than truncated.
+pub(super) fn encode_login_result(result: &LoginResult) -> Result<Vec<u8>, FrameError> {
+    login::encode_result(COMMAND_LOGIN, result)
 }
 
 pub(super) fn encode_error(code: ErrorCode, message: &str) -> Vec<u8> {
@@ -510,6 +535,16 @@ fn error_code(number: u16) -> Result<ErrorCode, FrameError> {
         ErrorCode::ResetFailed,
         ErrorCode::TpmLockedOut,
         ErrorCode::MachineNotForgotten,
+        ErrorCode::NotImplemented,
+        ErrorCode::ClientInvalid,
+        ErrorCode::AddressInvalid,
+        ErrorCode::StateMismatch,
+        ErrorCode::ConsentRefused,
+        ErrorCode::ProviderRequestFailed,
+        ErrorCode::AccountUnverified,
+        ErrorCode::AccountMismatch,
+        ErrorCode::ScopesMissing,
+        ErrorCode::AccountTaken,
     ]
     .into_iter()
     .find(|code| *code as u16 == number)

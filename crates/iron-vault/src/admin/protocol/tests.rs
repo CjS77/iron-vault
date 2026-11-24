@@ -7,7 +7,7 @@ use super::*;
 use crate::deployment::DeploymentProfile;
 use crate::secret_types_tests::MARKER;
 use crate::service_context::{HostUnlockOutcome, HostUnlockRefusal};
-use crate::service_state::{FailureReason, ServiceState};
+use crate::service_state::{AdminOperation, FailureReason, ServiceState};
 use crate::standing::{CredentialStanding, RouteFault, RouteFaultKind, Standing};
 use iron_vault_policy::caller_token::CALLER_TOKEN_LEN;
 use iron_vault_policy::{CallerToken, CredentialKind, Port, TokenHash};
@@ -140,6 +140,7 @@ fn same_response(a: &AdminResponse, b: &AdminResponse) -> bool {
                 finish_uncertain: v,
             },
         ) => (a, n, f, c, u) == (b, m, g, d, v),
+        (R::Login(a), R::Login(b)) => a == b,
         (R::Error { code: a, message: m }, R::Error { code: b, message: n }) => a == b && m == n,
         _ => false,
     }
@@ -244,6 +245,16 @@ fn error_code() -> impl Strategy<Value = ErrorCode> {
         Just(ErrorCode::ApproverKindUnavailable),
         Just(ErrorCode::TpmLockedOut),
         Just(ErrorCode::MachineNotForgotten),
+        Just(ErrorCode::NotImplemented),
+        Just(ErrorCode::ClientInvalid),
+        Just(ErrorCode::AddressInvalid),
+        Just(ErrorCode::StateMismatch),
+        Just(ErrorCode::ConsentRefused),
+        Just(ErrorCode::ProviderRequestFailed),
+        Just(ErrorCode::AccountUnverified),
+        Just(ErrorCode::AccountMismatch),
+        Just(ErrorCode::ScopesMissing),
+        Just(ErrorCode::AccountTaken),
     ]
 }
 
@@ -299,6 +310,7 @@ fn any_frame() -> impl Strategy<Value = Frame> {
             any::<[u8; 16]>().prop_map(|approver| AdminRequest::ApproverRemove { approver }),
             add_request(),
             replace_request(),
+            login_request(),
             text(256).prop_map(|name| AdminRequest::Rm { name }),
             config_bytes().prop_map(|bytes| AdminRequest::ConfigApprove(ProposedConfig::new(bytes).unwrap())),
         ]
@@ -370,6 +382,7 @@ fn any_frame() -> impl Strategy<Value = Frame> {
                     finish_uncertain
                 })
             ),
+        login_result().prop_map(|result| Frame::Response(AdminResponse::Login(result))),
         any::<[u8; 16]>().prop_map(|bytes| Frame::Response(AdminResponse::Add { record_id: v4(bytes) })),
         any::<[u8; 16]>().prop_map(|bytes| Frame::Response(AdminResponse::Replace { record_id: v4(bytes) })),
         any::<[u8; 32]>().prop_map(|bytes| Frame::Response(AdminResponse::CallerToken {
@@ -534,6 +547,44 @@ fn replace_request() -> impl Strategy<Value = AdminRequest> {
     add_request().prop_map(|request| match request {
         AdminRequest::Add { name, kind, origins } => AdminRequest::Replace { name, kind, origins },
         other => other,
+    })
+}
+
+/// A scope within the bounds: 1 to 255 bytes of text.
+fn scope() -> impl Strategy<Value = String> {
+    prop_oneof!["[!-~]{1,80}", Just("é".repeat(MAX_SCOPE_LEN / 2)), Just("s".repeat(MAX_SCOPE_LEN))]
+}
+
+fn scopes() -> impl Strategy<Value = Vec<String>> {
+    prop::collection::vec(scope(), 0..=MAX_SCOPES)
+}
+
+fn login_request() -> impl Strategy<Value = AdminRequest> {
+    let origins = prop::collection::vec(requested_origin(), 1..=MAX_ORIGINS);
+    (text(256), text(256), scopes(), origins, text(256)).prop_map(|(name, client, scopes, origins, account)| AdminRequest::Login {
+        name,
+        client,
+        scopes,
+        origins,
+        account,
+    })
+}
+
+fn login_outcome() -> impl Strategy<Value = LoginOutcome> {
+    prop_oneof![
+        Just(LoginOutcome::Added),
+        Just(LoginOutcome::SameAccount),
+        Just(LoginOutcome::AccountChanged),
+        Just(LoginOutcome::Widened)
+    ]
+}
+
+fn login_result() -> impl Strategy<Value = LoginResult> {
+    (text(256), text(256), scopes(), login_outcome()).prop_map(|(display_name, issuer, scopes, outcome)| LoginResult {
+        display_name,
+        issuer,
+        scopes,
+        outcome,
     })
 }
 
@@ -721,8 +772,8 @@ fn wrong_state_is_error_code_13() {
 fn a_success_result_must_name_a_command_with_a_result_and_a_known_profile() {
     let no_command = field(2, &[1]);
     assert_eq!(decode_err(&raw(1, 4, &no_command)), FrameError::MissingField(1));
-    let unknown = body(&[field(1, &[0, 23]), field(2, &[1])]);
-    assert_eq!(decode_err(&raw(1, 4, &unknown)), FrameError::UnknownCommand(23));
+    let unknown = body(&[field(1, &[0, 24]), field(2, &[1])]);
+    assert_eq!(decode_err(&raw(1, 4, &unknown)), FrameError::UnknownCommand(24));
     let without_profile = field(1, &[0, 1]);
     assert_eq!(decode_err(&raw(1, 4, &without_profile)), FrameError::MissingField(2));
     [&[][..], &[0], &[4], &[1, 1]].into_iter().for_each(|profile| {
@@ -860,7 +911,7 @@ fn unknown_tags_are_refused() {
 
 #[test]
 fn unknown_commands_are_refused_whatever_follows() {
-    assert_eq!(decode_err(&raw(1, 1, &field(1, &[0, 23]))), FrameError::UnknownCommand(23));
+    assert_eq!(decode_err(&raw(1, 1, &field(1, &[0, 24]))), FrameError::UnknownCommand(24));
     let with_arguments = body(&[field(1, &[0xff, 0xff]), field(2, b"argument")]);
     assert_eq!(decode_err(&raw(1, 1, &with_arguments)), FrameError::UnknownCommand(0xffff));
 }
@@ -905,7 +956,7 @@ fn malformed_fixed_width_values_and_flags_are_refused() {
 
 #[test]
 fn unknown_error_codes_are_refused() {
-    [0, 53, 0xffff].into_iter().for_each(|code: u16| {
+    [0, 63, 0xffff].into_iter().for_each(|code: u16| {
         let error = body(&[field(1, &code.to_be_bytes()), field(2, b"m")]);
         assert_eq!(decode_err(&raw(1, 5, &error)), FrameError::UnknownErrorCode(code));
     });
@@ -1885,4 +1936,240 @@ fn forget_machine_has_command_id_22_one_key_argument_and_a_fixed_result() {
             ])
         )
     );
+}
+
+/// One scope in its wire form.
+fn scope_bytes(scope: &[u8]) -> Vec<u8> {
+    [&[u8::try_from(scope.len()).unwrap()][..], scope].concat()
+}
+
+/// A `login` request body with `scopes` and `origins` as the raw values.
+fn login_body(scopes: &[u8], origins: &[u8]) -> Vec<u8> {
+    body(&[
+        field(1, &[0, 23]),
+        field(2, b"gmail"),
+        field(3, b"google_client"),
+        field(4, scopes),
+        field(5, origins),
+        field(6, b"naomi@example.com"),
+    ])
+}
+
+fn one_origin() -> Vec<u8> {
+    [&[1][..], &origin_bytes(b"gmail.googleapis.com", 443)].concat()
+}
+
+fn gmail_login() -> AdminRequest {
+    AdminRequest::Login {
+        name: "gmail".to_owned(),
+        client: "google_client".to_owned(),
+        scopes: vec!["email".to_owned(), "openid".to_owned()],
+        origins: vec![RequestedOrigin {
+            host: "gmail.googleapis.com".to_owned(),
+            port: Port::HTTPS,
+        }],
+        account: "naomi@example.com".to_owned(),
+    }
+}
+
+fn gmail_result(outcome: LoginOutcome) -> LoginResult {
+    LoginResult {
+        display_name: "naomi@example.com".to_owned(),
+        issuer: "https://accounts.google.com".to_owned(),
+        scopes: vec!["email".to_owned()],
+        outcome,
+    }
+}
+
+#[test]
+fn login_has_command_id_23_and_the_documented_encoding() {
+    let request = gmail_login();
+    assert_eq!((AdminCommand::Login as u16, request.command().name()), (23, "login"));
+    assert_eq!(request.command().operation(), AdminOperation::VaultChange);
+    let scopes = [&[2][..], &scope_bytes(b"email"), &scope_bytes(b"openid")].concat();
+    assert_eq!(
+        encoded(&Frame::Request(request.clone())),
+        raw(1, 1, &login_body(&scopes, &one_origin()))
+    );
+    assert_round_trips(&Frame::Request(request));
+}
+
+#[test]
+fn a_login_may_ask_for_no_scope_and_up_to_64() {
+    let many = |count: u8| [&[count][..], &scope_bytes(b"s").repeat(usize::from(count))].concat();
+    [0, 1, 64].into_iter().for_each(|count| {
+        let (frame, _) = decoded(&raw(1, 1, &login_body(&many(count), &one_origin())));
+        assert!(matches!(frame, Frame::Request(AdminRequest::Login { scopes, .. }) if scopes.len() == usize::from(count)));
+    });
+    assert_eq!(
+        decode_err(&raw(1, 1, &login_body(&many(65), &one_origin()))),
+        FrameError::InvalidValue(4)
+    );
+}
+
+#[test]
+fn login_scopes_must_be_1_to_255_bytes_of_text_with_nothing_after_them() {
+    let whole = [&[1][..], &scope_bytes(b"email")].concat();
+    let refused = [
+        (vec![], FrameError::InvalidValue(4)),
+        (vec![1, 0], FrameError::InvalidValue(4)),
+        ([&[1][..], &[255], &[b's'; 254]].concat(), FrameError::InvalidValue(4)),
+        ([&whole[..], &[0]].concat(), FrameError::InvalidValue(4)),
+        ([&[2][..], &whole[1..]].concat(), FrameError::InvalidValue(4)),
+        ([&[1][..], &scope_bytes(&[0xff])].concat(), FrameError::InvalidUtf8(4)),
+    ];
+    refused
+        .iter()
+        .for_each(|(scopes, error)| assert_eq!(decode_err(&raw(1, 1, &login_body(scopes, &one_origin()))), *error));
+    let longest = [&[1][..], &scope_bytes(&[b's'; MAX_SCOPE_LEN])].concat();
+    assert!(decode(&raw(1, 1, &login_body(&longest, &one_origin()))).is_ok());
+}
+
+#[test]
+fn login_origins_are_adds_encoding_at_tag_5() {
+    let none = [0u8];
+    assert_eq!(decode_err(&raw(1, 1, &login_body(&[0], &none))), FrameError::InvalidValue(5));
+    let bad_port = [&[1][..], &origin_bytes(b"h", 0)].concat();
+    assert_eq!(decode_err(&raw(1, 1, &login_body(&[0], &bad_port))), FrameError::InvalidValue(5));
+    let bad_host = [&[1][..], &origin_bytes(&[0xff], 443)].concat();
+    assert_eq!(decode_err(&raw(1, 1, &login_body(&[0], &bad_host))), FrameError::InvalidUtf8(5));
+}
+
+#[test]
+fn login_refuses_a_missing_or_reordered_field() {
+    let scopes = [0u8];
+    let no_account = body(&[
+        field(1, &[0, 23]),
+        field(2, b"gmail"),
+        field(3, b"c"),
+        field(4, &scopes),
+        field(5, &one_origin()),
+    ]);
+    assert_eq!(decode_err(&raw(1, 1, &no_account)), FrameError::MissingField(6));
+    let reordered = body(&[
+        field(1, &[0, 23]),
+        field(3, b"c"),
+        field(2, b"gmail"),
+        field(4, &scopes),
+        field(5, &one_origin()),
+        field(6, b"a"),
+    ]);
+    assert_eq!(decode_err(&raw(1, 1, &reordered)), FrameError::TagOutOfOrder(2));
+}
+
+#[test]
+fn login_requests_out_of_bounds_are_not_encoded() {
+    let with = |scopes: Vec<String>, origins: Vec<RequestedOrigin>| match gmail_login() {
+        AdminRequest::Login { name, client, account, .. } => Frame::Request(AdminRequest::Login {
+            name,
+            client,
+            scopes,
+            origins,
+            account,
+        }),
+        other => Frame::Request(other),
+    };
+    let origin = || vec![fx_origin()];
+    [
+        (with(vec!["s".to_owned(); MAX_SCOPES + 1], origin()), 4),
+        (with(vec![String::new()], origin()), 4),
+        (with(vec!["s".repeat(MAX_SCOPE_LEN + 1)], origin()), 4),
+        (with(Vec::new(), Vec::new()), 5),
+        (with(Vec::new(), vec![fx_origin(); MAX_ORIGINS + 1]), 5),
+    ]
+    .iter()
+    .for_each(|(frame, tag)| assert_eq!(encode(frame, &mut Vec::new()), Err(FrameError::InvalidValue(*tag))));
+}
+
+#[test]
+fn the_login_result_has_the_documented_encoding() {
+    let result = gmail_result(LoginOutcome::SameAccount);
+    let expected = body(&[
+        field(1, &[0, 23]),
+        field(2, b"naomi@example.com"),
+        field(3, b"https://accounts.google.com"),
+        field(4, &[&[1][..], &scope_bytes(b"email")].concat()),
+        field(5, &[2]),
+    ]);
+    let frame = Frame::Response(AdminResponse::Login(result));
+    assert_eq!(encoded(&frame), raw(1, 4, &expected));
+    assert_round_trips(&frame);
+}
+
+#[test]
+fn every_login_outcome_has_its_documented_byte_and_name_and_no_other_byte_decodes() {
+    [
+        (LoginOutcome::Added, 1, "added"),
+        (LoginOutcome::SameAccount, 2, "same-account"),
+        (LoginOutcome::AccountChanged, 3, "account-changed"),
+        (LoginOutcome::Widened, 4, "widened"),
+    ]
+    .into_iter()
+    .for_each(|(outcome, byte, name)| {
+        assert_eq!((outcome as u8, outcome.name()), (byte, name));
+        assert_round_trips(&Frame::Response(AdminResponse::Login(gmail_result(outcome))));
+    });
+    [&[0][..], &[5], &[], &[1, 1]].into_iter().for_each(|outcome| {
+        let result = body(&[
+            field(1, &[0, 23]),
+            field(2, b"a"),
+            field(3, b"i"),
+            field(4, &[0]),
+            field(5, outcome),
+        ]);
+        assert_eq!(decode_err(&raw(1, 4, &result)), FrameError::InvalidValue(5));
+    });
+}
+
+#[test]
+fn a_login_result_with_too_many_granted_scopes_is_not_encoded() {
+    let mut result = gmail_result(LoginOutcome::Added);
+    result.scopes = vec!["s".to_owned(); MAX_SCOPES + 1];
+    assert_eq!(
+        encode(&Frame::Response(AdminResponse::Login(result)), &mut Vec::new()),
+        Err(FrameError::InvalidValue(4))
+    );
+}
+
+/// The login result's fields, listed by an exhaustive destructuring, so a new field does not compile until it is
+/// listed and checked here. Each is a display name, an issuer, scopes or an outcome: none can hold a token, the code,
+/// the verifier or the client secret ([oauth.md § Release checks](../../../../../design/oauth.md#release-checks)).
+#[test]
+fn no_login_result_field_can_hold_a_token_a_code_a_verifier_or_a_secret() {
+    let LoginResult {
+        display_name: _,
+        issuer: _,
+        scopes: _,
+        outcome: _,
+    } = gmail_result(LoginOutcome::Added);
+    let fields = ["display_name", "issuer", "scopes", "outcome"];
+    fields.iter().for_each(|field| {
+        ["token", "code", "verifier", "secret", "state"]
+            .iter()
+            .for_each(|word| assert!(!field.contains(word), "result field `{field}` looks like a {word}"));
+    });
+}
+
+#[test]
+fn the_login_error_codes_have_their_documented_numbers_and_names() {
+    [
+        (ErrorCode::NotImplemented, 53, "not-implemented"),
+        (ErrorCode::ClientInvalid, 54, "client-invalid"),
+        (ErrorCode::AddressInvalid, 55, "address-invalid"),
+        (ErrorCode::StateMismatch, 56, "state-mismatch"),
+        (ErrorCode::ConsentRefused, 57, "consent-refused"),
+        (ErrorCode::ProviderRequestFailed, 58, "provider-request-failed"),
+        (ErrorCode::AccountUnverified, 59, "account-unverified"),
+        (ErrorCode::AccountMismatch, 60, "account-mismatch"),
+        (ErrorCode::ScopesMissing, 61, "scopes-missing"),
+        (ErrorCode::AccountTaken, 62, "account-taken"),
+    ]
+    .into_iter()
+    .for_each(|(code, number, name)| {
+        assert_eq!((code as u16, code.name()), (number, name));
+        assert_round_trips(&Frame::Response(AdminResponse::Error {
+            code,
+            message: name.to_owned(),
+        }));
+    });
 }

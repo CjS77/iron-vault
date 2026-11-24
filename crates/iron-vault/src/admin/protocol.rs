@@ -49,6 +49,7 @@ mod fields;
 mod forget_machine;
 mod host_unlock_status;
 mod list;
+mod login;
 mod recipient_add;
 mod recipient_list;
 mod recovery_status;
@@ -73,6 +74,7 @@ pub use approver_add::RequestedSignerKind;
 pub use approver_list::ApproverEntry;
 pub use bundle::{BundleChunk, ImportResult};
 pub use iron_vault_store::MAX_CONFIG_LEN;
+pub use login::{LoginOutcome, LoginResult};
 pub use recovery_status::RecoveryStatus;
 pub use status::{MemoryStatus, StatusReport, UnlockedVault, VaultStatus};
 
@@ -86,6 +88,10 @@ pub const HEADER_LEN: usize = 7;
 pub const MAX_ORIGINS: usize = 32;
 /// The longest requested origin host, in bytes: the DNS name limit.
 pub const MAX_ORIGIN_HOST_LEN: usize = 253;
+/// The most scopes one `login` request asks for, and the most granted scopes its result reports.
+pub const MAX_SCOPES: usize = 64;
+/// The longest scope, in bytes.
+pub const MAX_SCOPE_LEN: usize = 255;
 /// The most foreign files a `reset` result names, so that escaped names of up to 255 bytes each fit one frame.
 pub const MAX_RESET_FOREIGN: usize = 16;
 
@@ -211,6 +217,23 @@ pub enum AdminRequest {
         /// The retired machine's `age1...` key as the owner wrote it; the service parses it.
         recipient: String,
     },
+    /// Signs a provider account in by paste-back and writes its account record; Ready only. The service sends the
+    /// consent URL as a notice and prompts for the pasted address, so neither the code nor any token travels as an
+    /// argument or in the result. Command ID 23.
+    Login {
+        /// The account record's credential name, as the owner wrote it; the service validates it.
+        name: String,
+        /// The OAuth client record's credential name, as the owner wrote it.
+        client: String,
+        /// The scopes to ask for, at most [`MAX_SCOPES`] of them; the service checks them against the client record's
+        /// provider definition.
+        scopes: Vec<String>,
+        /// The permitted origins, 1 to [`MAX_ORIGINS`] of them; the service checks them against the definition's
+        /// resource hosts.
+        origins: Vec<RequestedOrigin>,
+        /// The account the owner means to sign in, as the owner wrote it: an email for Google, a login for GitHub.
+        account: String,
+    },
 }
 
 /// A requested origin: one permitted origin as an `add` or `replace` request carries it. The host stays text on the
@@ -251,6 +274,7 @@ impl AdminRequest {
             Self::Import { .. } => AdminCommand::Import,
             Self::Reset => AdminCommand::Reset,
             Self::ForgetMachine { .. } => AdminCommand::ForgetMachine,
+            Self::Login { .. } => AdminCommand::Login,
         }
     }
 }
@@ -302,6 +326,8 @@ pub enum AdminCommand {
     Reset = 21,
     /// `forget-machine`.
     ForgetMachine = 22,
+    /// `login`.
+    Login = 23,
 }
 
 impl AdminCommand {
@@ -330,6 +356,7 @@ impl AdminCommand {
             Self::Import => "import",
             Self::Reset => "reset",
             Self::ForgetMachine => "forget-machine",
+            Self::Login => "login",
         }
     }
 
@@ -359,6 +386,7 @@ impl AdminCommand {
             Self::Import => "import",
             Self::Reset => "reset",
             Self::ForgetMachine => "forget_machine",
+            Self::Login => "login",
         }
     }
 
@@ -385,7 +413,8 @@ impl AdminCommand {
             | Self::ApproverAdd
             | Self::ApproverRemove
             | Self::ForgetMachine
-            | Self::Export => AdminOperation::VaultChange,
+            | Self::Export
+            | Self::Login => AdminOperation::VaultChange,
         }
     }
 }
@@ -421,10 +450,11 @@ mod no_external_signatures {
             AdminCommand::RecipientRemove | AdminCommand::ForgetMachine => &["recipient"],
             AdminCommand::ApproverAdd => &["kind", "label"],
             AdminCommand::ApproverRemove => &["approver"],
+            AdminCommand::Login => &["name", "client", "scopes", "origins", "account"],
         }
     }
 
-    const COMMANDS: [AdminCommand; 22] = [
+    const COMMANDS: [AdminCommand; 23] = [
         AdminCommand::Ping,
         AdminCommand::ConfigApprove,
         AdminCommand::CallerToken,
@@ -447,6 +477,7 @@ mod no_external_signatures {
         AdminCommand::Import,
         AdminCommand::Reset,
         AdminCommand::ForgetMachine,
+        AdminCommand::Login,
     ];
 
     #[test]
@@ -736,6 +767,9 @@ pub enum AdminResponse {
         /// after a power loss.
         finish_uncertain: bool,
     },
+    /// `login` completed: the account record is written. The result names the account and the scopes, never a token,
+    /// the code, the verifier or the client secret.
+    Login(LoginResult),
     /// `forget-machine` completed: the key is not a recipient. The two facts the guidance is conditional on follow.
     ForgetMachine {
         /// Which part of the independence rule the inventory as it stands fails, as a sentence; `None` when it holds.
@@ -790,18 +824,19 @@ pub enum ErrorCode {
     ConfigInvalid = 7,
     /// The owner declined at a confirmation prompt: `init`'s recovery key confirmation, `import`'s, and `reset`'s.
     Declined = 8,
-    /// `config approve`, `replace`, `rm`, `recipient remove`, `approver add`, `approver remove`: owner presence failed.
+    /// `config approve`, `replace`, `rm`, `recipient remove`, `approver add`, `approver remove`, `login`: owner presence
+    /// failed.
     /// The approval passphrase did not open the approver key, the key it opened is not the asked approver's, or the TPM
     /// refused a TPM approver's PIN.
     ApprovalDenied = 9,
     /// `config approve`: the service cannot run an approval now; no version was reserved. `replace`, `rm`,
-    /// `recipient remove`, `approver add`, `approver remove`: owner presence could not be checked, or a `lock`
+    /// `recipient remove`, `approver add`, `approver remove`, `login`: owner presence could not be checked, or a `lock`
     /// cancelled the change at its passphrase prompt; nothing was written.
     ApprovalUnavailable = 10,
     /// `config approve`: failed after reserving a version, before committing it; the version is consumed.
     ApprovalFailed = 11,
-    /// `config approve`: committed, but not published or active; the service is Unavailable. `replace`, `rm`: the change
-    /// committed, but the config check after it left the service Unavailable.
+    /// `config approve`: committed, but not published or active; the service is Unavailable. `replace`, `rm`, `login`:
+    /// the change committed, but the config check after it left the service Unavailable.
     CommittedNotActive = 12,
     /// The command is not allowed in the service's current state; the message names the state. `export` needs Ready and
     /// `import` needs Locked.
@@ -820,11 +855,13 @@ pub enum ErrorCode {
     PassphraseRejected = 18,
     /// `init`: a write failed; the message names the step and what to do with the recovery key shown.
     InitFailed = 19,
-    /// `add`: the name is already in the manifest, healthy or damaged; `add` never overwrites.
+    /// `add`: the name is already in the manifest, healthy or damaged; `add` never overwrites. `login`: the name holds a
+    /// record that is not an OAuth account record.
     NameTaken = 20,
     /// `add`: the name, an origin or the material breaks its rule; the message names the rule, never a typed byte.
+    /// `login`: the name, a scope or an origin breaks its rule or the client's provider definition.
     CredentialInvalid = 21,
-    /// `add`, `replace`, `rm`, `recipient remove`: writing the vault failed. `approver add`, `approver remove`: the
+    /// `add`, `replace`, `rm`, `recipient remove`, `login`: writing the vault failed. `approver add`, `approver remove`: the
     /// approval state did not read back before any prompt, or the approver change failed. Either way the message says
     /// whether the change may have committed.
     VaultWriteFailed = 22,
@@ -833,7 +870,8 @@ pub enum ErrorCode {
     /// `replace`, `rm`: a route of the active config uses the name and would not activate after the change; the message
     /// names each route and why.
     CredentialInUse = 24,
-    /// `caller-token`: the operating system's random source failed, so no token was made.
+    /// `caller-token`: the operating system's random source failed, so no token was made. `login`: it failed while making
+    /// the verifier or the state, before any notice.
     RandomSourceFailed = 25,
     /// `list`: the credential list does not fit one frame; the message names the count.
     ListTooLarge = 26,
@@ -906,13 +944,40 @@ pub enum ErrorCode {
     /// `reset`: writing `reset.unfinished`, a removal or the state read failed; the message names the step and the
     /// file, and says whether the vault is intact or the next `reset` resumes.
     ResetFailed = 50,
-    /// `config approve`, `replace`, `rm`, `recipient remove`, `recipient add`, `approver add`, `approver remove` and
-    /// `export`: the TPM is in dictionary-attack lockout, or the lockout reserve withheld the try. The message gives the
+    /// `config approve`, `replace`, `rm`, `recipient remove`, `recipient add`, `approver add`, `approver remove`,
+    /// `export` and `login`: the TPM is in dictionary-attack lockout, or the lockout reserve withheld the try. The message gives the
     /// whole seconds to wait; nothing was reserved, signed or changed.
     TpmLockedOut = 51,
     /// `forget-machine`: the key is still a recipient of the vault; the message names the key's role only, says to run
     /// `recipient remove` with the same key, and never repeats the key or the label. Nothing was changed.
     MachineNotForgotten = 52,
+    /// `login`: this service does not carry the command out yet; nothing was changed.
+    NotImplemented = 53,
+    /// `login`: the client names no healthy OAuth client record: no record of that name, a damaged record, or a record
+    /// of another kind; the message says which. Raised before any prompt.
+    ClientInvalid = 54,
+    /// `login`: the pasted text is not an address at the client's redirect with exactly one `state` and one `code`, or
+    /// one `error`; the message names the rule, never the text. There is no second try.
+    AddressInvalid = 55,
+    /// `login`: the pasted address's state is not this exchange's; nothing was redeemed, and there is no second try.
+    StateMismatch = 56,
+    /// `login`: the pasted address carries an `error`, so the provider granted nothing; the message is fixed and never
+    /// repeats the pasted value.
+    ConsentRefused = 57,
+    /// `login`: the token request or the account request failed, was refused, or its response did not parse; the
+    /// message names the request and the HTTP status or error kind, never a response byte.
+    ProviderRequestFailed = 58,
+    /// `login`: the provider's response does not verify an account by the definition's mechanism; the message names the
+    /// check that failed.
+    AccountUnverified = 59,
+    /// `login`: the verified display name is not the requested account, ignoring ASCII case; the message names the
+    /// verified display name.
+    AccountMismatch = 60,
+    /// `login`: the granted scopes lack a requested scope; the message names each missing scope.
+    ScopesMissing = 61,
+    /// `login`: another account record already holds the verified account with this client; the message names that
+    /// record.
+    AccountTaken = 62,
 }
 
 impl ErrorCode {
@@ -974,6 +1039,16 @@ impl ErrorCode {
             Self::ResetFailed => "reset-failed",
             Self::TpmLockedOut => "tpm-locked-out",
             Self::MachineNotForgotten => "machine-not-forgotten",
+            Self::NotImplemented => "not-implemented",
+            Self::ClientInvalid => "client-invalid",
+            Self::AddressInvalid => "address-invalid",
+            Self::StateMismatch => "state-mismatch",
+            Self::ConsentRefused => "consent-refused",
+            Self::ProviderRequestFailed => "provider-request-failed",
+            Self::AccountUnverified => "account-unverified",
+            Self::AccountMismatch => "account-mismatch",
+            Self::ScopesMissing => "scopes-missing",
+            Self::AccountTaken => "account-taken",
         }
     }
 
@@ -1159,6 +1234,7 @@ pub fn encode(frame: &Frame, out: &mut Vec<u8>) -> Result<(), FrameError> {
             FrameKind::Success,
             &body::encode_forget_machine_result(independence.as_deref(), recovery),
         ),
+        Frame::Response(AdminResponse::Login(result)) => put_frame(out, FrameKind::Success, &body::encode_login_result(result)?),
         Frame::Response(AdminResponse::RecipientRemove { recipients }) => {
             put_frame(out, FrameKind::Success, &body::encode_recipient_remove_result(*recipients))
         }
