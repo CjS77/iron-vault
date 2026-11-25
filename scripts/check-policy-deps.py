@@ -29,6 +29,7 @@ ALLOWED_DIRECT = {
     "base64",  # K-76: encodes a caller token's random bytes; pure computation
     "rand_core",  # K-76: CallerToken::from_random takes a CryptoRngCore; traits only, the getrandom feature stays off here
     "toml",  # K-10: config document parsing; it parses bytes the caller already holds and opens no files or sockets
+    "psl",  # K-401: the Public Suffix List compiled into a lookup at build time; no_std, so it opens no files or sockets
 }
 
 DENIED_TRANSITIVE = {"tokio", "mio", "socket2", "hyper", "reqwest", "async-std", "async-io", "smol", "async-net"}
