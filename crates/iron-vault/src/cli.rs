@@ -153,10 +153,10 @@ pub enum Command {
     Ping,
     /// Show the service, vault, approval, memory protection, host unlock outcome and credential states, without
     /// secrets. A credential that needs login shows its cause (`refused` or `uncertain`) and the routes it makes
-    /// unavailable, including a cause a refresh met since the last config check. When an approved listener did not open (a TLS key that does not match its certificate, an address in
-    /// use, a socket directory that is missing), it adds a `Listeners not open:` section naming each listener and a
-    /// short reason; the other listeners keep serving, and that alone does not change the exit code. It exits 4 when
-    /// the service answers and is not Ready.
+    /// unavailable, including a cause a refresh met since the last config check. When an approved listener did not
+    /// open (a TLS key that does not match its certificate, an address in use, a socket directory that is missing), it
+    /// adds a `Listeners not open:` section naming each listener and a short reason; the other listeners keep serving,
+    /// and that alone does not change the exit code. It exits 4 when the service answers and is not Ready.
     Status,
     /// List every credential with its kind, permitted origins and standing, never a secret. An OAuth client shows its
     /// token endpoint's host and rotation; an OAuth account shows its client, the verified account's display name and
@@ -400,8 +400,8 @@ pub enum ConfigCommand {
     /// Propose FILE as the new config: the service shows its summary, asks for confirmation and the approval
     /// passphrase, then commits, publishes and activates it. The summary ends with the verified account (display name,
     /// issuer and subject) each route reaches through an OAuth account, so you see whose account it is before you
-    /// sign. Stdin is not read for the config, because it carries the
-    /// answers to the prompts when it is not a terminal.
+    /// sign. Stdin is not read for the config, because it carries the answers to the prompts when it is not a
+    /// terminal.
     Approve {
         /// The proposed config file.
         file: PathBuf,

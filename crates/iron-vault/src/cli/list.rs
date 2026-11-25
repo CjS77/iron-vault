@@ -5,7 +5,8 @@
 //! for another field or line.
 
 use iron_vault::standing::{AccountSummary, ClientSummary, CredentialStanding, OAuthSummary, RecordSummary, Standing};
-use iron_vault_policy::{Rotation, escaped};
+use iron_vault_kinds::Scope;
+use iron_vault_policy::{Rotation, quoted};
 
 /// What `list` prints while no vault is open.
 const LOCKED: &str = "credentials: unknown while the vault is locked";
@@ -53,7 +54,7 @@ fn client_text(client: &ClientSummary) -> String {
 /// vault lists no record with its record ID, and the scopes `none` when none were granted.
 fn account_text(account: &AccountSummary) -> String {
     let client = account.client.as_ref().map_or_else(|| "unknown".to_owned(), ToString::to_string);
-    let scopes = account.scopes.iter().map(|scope| escaped(scope.as_str())).collect::<Vec<_>>();
+    let scopes = account.scopes.iter().map(Scope::as_str).collect::<Vec<_>>();
     let scopes = match scopes.is_empty() {
         true => "none".to_owned(),
         false => scopes.join(" "),
@@ -63,11 +64,6 @@ fn account_text(account: &AccountSummary) -> String {
         quoted(&account.display_name),
         quoted(&account.issuer)
     )
-}
-
-/// Provider text in double quotes, with quotes, backslashes, control and non-ASCII characters escaped.
-fn quoted(text: &str) -> String {
-    format!("\"{}\"", text.escape_default())
 }
 
 /// The record's permitted origins as `host:port`, joined by commas.

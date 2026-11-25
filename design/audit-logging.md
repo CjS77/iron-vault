@@ -677,7 +677,8 @@ A staged approval for the committed version with another digest cannot come from
 signature over the same version, or a file written by something other than the service. The approval summary goes
 into `summary` as one string; `tracing` fields cannot hold nested objects, and the summary is already text the service
 built from configured names. When the approval moves the log destination, the summary shows it
-([config-approval.md](config-approval.md#approval-summary)).
+([config-approval.md](config-approval.md#approval-summary)). Its accounts section also holds provider text, the
+display name, issuer and subject of each verified account a route reaches, quoted and escaped like a configured name.
 
 **Credentials and vault writes:**
 

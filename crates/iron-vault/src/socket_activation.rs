@@ -24,7 +24,7 @@
 use std::collections::BTreeMap;
 use std::os::fd::RawFd;
 
-use iron_vault_policy::{Endpoint, ListenerName};
+use iron_vault_policy::{Endpoint, ListenerName, quoted};
 
 use crate::deployment::DeploymentProfile;
 
@@ -222,11 +222,6 @@ fn check_unique(listeners: &[ListenerName]) -> Result<(), ActivationError> {
             None => Ok(seen),
         })
         .map(|_| ())
-}
-
-/// Returns `s` in double quotes with control and non-ASCII characters escaped, since the environment may hold anything.
-fn quoted(s: &str) -> String {
-    format!("\"{}\"", s.escape_default())
 }
 
 #[cfg(test)]

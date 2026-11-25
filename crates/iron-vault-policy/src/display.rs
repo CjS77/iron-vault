@@ -6,9 +6,10 @@
 
 use crate::name::CallerName;
 
-/// Wraps `s` in double quotes and escapes control and non-ASCII characters, so a rejected value never reaches a log
-/// raw.
-pub(crate) fn quoted(s: &str) -> String {
+/// Wraps `s` in double quotes and escapes quotes, backslashes, control and non-ASCII characters, as `escape_default`
+/// does, so a rejected value never reaches a log raw and untrusted text, such as a provider's display name, cannot pass
+/// for another field or line.
+pub fn quoted(s: &str) -> String {
     format!("\"{}\"", s.escape_default())
 }
 

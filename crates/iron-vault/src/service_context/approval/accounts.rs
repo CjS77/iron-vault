@@ -8,7 +8,7 @@
 //! substitution). It is not a diff: it lists every such route of the pending config, whatever changed.
 
 use iron_vault_kinds::{CredentialMaterial, VerifiedAccount};
-use iron_vault_policy::{CredentialName, RouteName, ValidatedConfig};
+use iron_vault_policy::{CredentialName, RouteName, ValidatedConfig, quoted};
 use iron_vault_store::Vault;
 
 /// One route of the pending config that names an OAuth account record, with the account the record holds.
@@ -44,9 +44,10 @@ pub(super) fn accounts_section(config: &ValidatedConfig, vault: &Vault) -> Strin
 fn render(entries: Vec<RouteAccount<'_>>) -> String {
     match entries.is_empty() {
         true => String::new(),
-        false => entries
-            .iter()
-            .fold("accounts:\n".to_owned(), |text, entry| format!("{text}{}\n", line(entry))),
+        false => {
+            let lines = entries.iter().map(|entry| format!("{}\n", line(entry))).collect::<String>();
+            format!("accounts:\n{lines}")
+        }
     }
 }
 
@@ -63,12 +64,6 @@ fn line(entry: &RouteAccount<'_>) -> String {
         quoted(account.issuer()),
         quoted(account.subject()),
     )
-}
-
-/// Provider text in double quotes, with quotes, backslashes, control and non-ASCII characters escaped, so it cannot pass
-/// for another field or line.
-fn quoted(text: &str) -> String {
-    format!("\"{}\"", text.escape_default())
 }
 
 #[cfg(test)]

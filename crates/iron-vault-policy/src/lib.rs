@@ -46,7 +46,7 @@ pub mod config_path;
 pub mod confirmation;
 pub mod credential_kind;
 mod display;
-pub use display::escaped;
+pub use display::{escaped, quoted};
 mod escape;
 pub mod final_check;
 pub mod header_name;
