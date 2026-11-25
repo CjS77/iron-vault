@@ -139,8 +139,9 @@ A reserved version is never a completed approval: look for `config.approval-comp
 | `credential.replaced` | INFO | A `replace` committed | `credential`, `old_record_id`, `record_id`, `kind`, `origins`; `old_kind` and `old_origins` when the old record was healthy |
 | `credential.removed` | INFO | An `rm` committed | `credential`, `record_id` |
 | `credential.short-secret` | WARN | A record just written has a short secret, which the scrubber may also match in innocent text | `credential`, `secret_field`, `len` |
-| `credential.refreshed` | INFO, or WARN when `rotated` | A refresh put a new access token in an OAuth account's token slot. WARN when the provider also sent a new refresh token | `credential`, `client`, `rotated` |
+| `credential.refreshed` | INFO, or WARN | A refresh put a new access token in an OAuth account's token slot. WARN when the provider sent a new refresh token that could not be written to the vault yet, so a restart goes back to the stored one | `credential`, `client`, `rotated` |
 | `credential.refresh-failed` | WARN | A refresh gave no access token, and the account does not need login. The next refresh is tried after the provider's minimum retry interval | `credential`, `client`, `failure`; `provider_status` when the provider answered |
+| `credential.refresh-write-failed` | ERROR | A refresh of an account whose provider rotates refresh tokens, such as a GitHub App, succeeded, but the new refresh token could not be written to the vault. The account's routes answer `token_unavailable` until the next request's retried write stores it; a restart before then finds the account needs login | `credential`, `client`, `error_kind` |
 | `credential.needs-login` | WARN | An OAuth account needs a new login | `credential`, `client`, `cause` |
 | `vault.unindexed-removed` | WARN | A vault write first removed a record file the manifest does not list | `file` |
 | `vault.superseded-left` | WARN | A write committed but could not remove the file it replaced; the next write removes it | `file`, `error_kind` |
