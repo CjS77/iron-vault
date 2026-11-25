@@ -1,0 +1,31 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH iron-vault-login 1  "Iron Vault" "Iron Vault Manual"
+.SH NAME
+iron\-vault\-login \- Sign a provider account in to the OAuth account record NAME by paste\-back. The service shows a consent URL to open in a browser, then asks for the address the browser was sent to, read with echo on; it checks the account the provider verified against ACCOUNT. For now NAME must be new: a name that holds a record answers `name\-taken`
+.SH SYNOPSIS
+\fBiron\-vault login\fR [\fB\-\-admin\-socket\fR] [\fB\-\-scope\fR] [\fB\-h\fR|\fB\-\-help\fR] <\fB\-\-client\fR> <\fB\-\-origin\fR> <\fB\-\-account\fR> <\fINAME\fR> 
+.SH DESCRIPTION
+Sign a provider account in to the OAuth account record NAME by paste\-back. The service shows a consent URL to open in a browser, then asks for the address the browser was sent to, read with echo on; it checks the account the provider verified against ACCOUNT. For now NAME must be new: a name that holds a record answers `name\-taken`
+.SH OPTIONS
+.TP
+\fB\-\-admin\-socket\fR \fI<PATH>\fR
+Use the admin socket at PATH instead of this installation\*(Aqs, for example one forwarded over SSH. Every client command takes it; `serve` refuses it, because the service always binds its own installation\*(Aqs socket
+.TP
+\fB\-\-client\fR \fI<CLIENT>\fR
+The OAuth client record to sign in with
+.TP
+\fB\-\-scope\fR \fI<SCOPE>\fR
+A scope to ask for. Repeat for each scope, up to 64; the client\*(Aqs provider definition says whether any is needed
+.TP
+\fB\-\-origin\fR \fI<ORIGIN>\fR
+A permitted origin, as for `add`, matching the provider definition\*(Aqs resource hosts. Repeat for each origin, up to 32
+.TP
+\fB\-\-account\fR \fI<ACCOUNT>\fR
+The account you mean to sign in: Google\*(Aqs email, or GitHub\*(Aqs login
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.TP
+<\fINAME\fR>
+The account record\*(Aqs credential name, which routes reference

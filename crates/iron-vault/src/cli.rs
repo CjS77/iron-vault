@@ -259,9 +259,7 @@ pub enum Command {
     },
     /// Sign a provider account in to the OAuth account record NAME by paste-back. The service shows a consent URL to
     /// open in a browser, then asks for the address the browser was sent to, read with echo on; it checks the account
-    /// the provider verified against ACCOUNT. Hidden until the service carries the exchange out: it answers
-    /// `not-implemented` for now.
-    #[command(hide = true)]
+    /// the provider verified against ACCOUNT. For now NAME must be new: a name that holds a record answers `name-taken`.
     Login {
         /// The account record's credential name, which routes reference.
         name: String,

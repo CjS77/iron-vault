@@ -240,6 +240,26 @@ Remove the credential NAME after you type the approval passphrase. It refuses wh
 - `<NAME>`: The credential name to remove.
   - required
 
+## `iron-vault login`
+
+```text
+iron-vault login [OPTIONS] --client <CLIENT> --origin <ORIGIN> --account <ACCOUNT> <NAME>
+```
+
+Sign a provider account in to the OAuth account record NAME by paste-back. The service shows a consent URL to open in a browser, then asks for the address the browser was sent to, read with echo on; it checks the account the provider verified against ACCOUNT. For now NAME must be new: a name that holds a record answers `name-taken`.
+
+- `<NAME>`: The account record's credential name, which routes reference.
+  - required
+- `--client <CLIENT>`: The OAuth client record to sign in with.
+  - required
+- `--scope <SCOPE>`: A scope to ask for. Repeat for each scope, up to 64; the client's provider definition says whether any is needed.
+  - repeatable
+- `--origin <ORIGIN>`: A permitted origin, as for `add`, matching the provider definition's resource hosts. Repeat for each origin, up to 32.
+  - required
+  - repeatable
+- `--account <ACCOUNT>`: The account you mean to sign in: Google's email, or GitHub's login.
+  - required
+
 ## `iron-vault config`
 
 ```text

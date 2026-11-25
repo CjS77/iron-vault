@@ -61,6 +61,9 @@ Replace NAME\*(Aqs record with a new one, and with it the kind and the origins; 
 iron\-vault\-rm(1)
 Remove the credential NAME after you type the approval passphrase. It refuses while a route of the active config uses the name: approve a config without those routes first
 .TP
+iron\-vault\-login(1)
+Sign a provider account in to the OAuth account record NAME by paste\-back. The service shows a consent URL to open in a browser, then asks for the address the browser was sent to, read with echo on; it checks the account the provider verified against ACCOUNT. For now NAME must be new: a name that holds a record answers `name\-taken`
+.TP
 iron\-vault\-config(1)
 Change the approved configuration
 .TP
