@@ -37,7 +37,7 @@ use tokio::sync::OwnedMutexGuard;
 use super::super::{
     ApproverSecret, Inner, OpenVault, OwnerPresence, PresenceRefusal, ServiceContext, ServiceLocks, SettleGuard, Settler, log_task_crash,
 };
-use super::grant::{AbandonedGrant, held_grant};
+use super::grant::{AbandonedGrant, RefusedChange, held_grant};
 use super::{VaultChangeRefusal, audit_write_report, change_failed, log_committed};
 use crate::audit::corruption::open_vault;
 use crate::audit::vault::emit_commit_uncertain;
@@ -227,21 +227,26 @@ impl<'a, F: StoreFs + Send + Sync + 'static> VaultChangePlan<'a, F> {
         // Taken by value, so one proof authorizes one change.
         _proof: OwnerPresence,
     ) -> Result<CredentialChanged, VaultChangeRefusal> {
-        self.commit(material).await.map(|(changed, _)| changed)
+        // A `replace` abandons no grant, so its refusal carries none.
+        self.commit(material)
+            .await
+            .map(|(changed, _)| changed)
+            .map_err(|refused| refused.refusal)
     }
 
     /// Writes the planned removal as [`change_credential`](Self::change_credential) does, and hands back the grant of
     /// the OAuth account record it removed, for the caller to revoke once the change has settled in Ready
-    /// ([oauth.md § Removal](../../../../../design/oauth.md#removal)). Any other kind of record has none.
+    /// ([oauth.md § Removal](../../../../../design/oauth.md#removal)). Any other kind of record has none. A removal that
+    /// committed but did not settle in Ready hands the grant back beside [`VaultChangeRefusal::NotActive`].
     pub async fn remove_credential(
         self,
         // Taken by value, so one proof authorizes one change.
         _proof: OwnerPresence,
-    ) -> Result<Option<AbandonedGrant>, VaultChangeRefusal> {
+    ) -> Result<Option<AbandonedGrant>, RefusedChange> {
         self.commit(None).await.map(|(_, grant)| grant)
     }
 
-    async fn commit(self, material: Option<CredentialMaterial>) -> Result<(CredentialChanged, Option<AbandonedGrant>), VaultChangeRefusal> {
+    async fn commit(self, material: Option<CredentialMaterial>) -> Result<(CredentialChanged, Option<AbandonedGrant>), RefusedChange> {
         let Self {
             service,
             service_wide,
@@ -256,7 +261,7 @@ impl<'a, F: StoreFs + Send + Sync + 'static> VaultChangePlan<'a, F> {
             .clone()
             .filter(|_| inner.state == ServiceState::Ready && inner.checks == checks)
         else {
-            return Err(VaultChangeRefusal::WrongState(inner.state));
+            return Err(VaultChangeRefusal::WrongState(inner.state).into());
         };
         let (settler, mut guard) = (service.settler(), SettleGuard::new(inner, Arc::clone(&service.holder)));
         let running = tokio::spawn(async move {
@@ -271,7 +276,8 @@ impl<'a, F: StoreFs + Send + Sync + 'static> VaultChangePlan<'a, F> {
                 Err(VaultChangeRefusal::ChangeUncertain {
                     cause: "the vault change did not finish".to_owned(),
                     state: service.inner.lock().await.state,
-                })
+                }
+                .into())
             }
         }
     }
@@ -297,9 +303,9 @@ impl<F: StoreFs + Send + Sync + 'static> Settler<F> {
         identity: Arc<VaultIdentity>,
         write: Write,
         summary: &VaultChangeSummary,
-    ) -> Result<(CredentialChanged, Option<AbandonedGrant>), VaultChangeRefusal> {
+    ) -> Result<(CredentialChanged, Option<AbandonedGrant>), RefusedChange> {
         let committed = match self.write_on_blocking_pool(Arc::clone(&identity), write).await {
-            Written::Refused(refusal) => return Err(refusal),
+            Written::Refused(refusal) => return Err(refusal.into()),
             Written::Committed(changed, grant) => {
                 // Logged at the commit: a config check that then fails answers `committed-not-active`, which carries no
                 // record ID, although the change is durable.
@@ -314,8 +320,11 @@ impl<F: StoreFs + Send + Sync + 'static> Settler<F> {
             .unwrap_or_else(|illegal| illegal.state);
         match (committed, state) {
             (Ok(changed), ServiceState::Ready) => Ok(changed),
-            (Ok(_), state) => Err(VaultChangeRefusal::NotActive(state)),
-            (Err(cause), state) => Err(VaultChangeRefusal::ChangeUncertain { cause, state }),
+            (Ok((_, abandoned)), state) => Err(RefusedChange {
+                refusal: VaultChangeRefusal::NotActive(state),
+                abandoned: abandoned.map(Box::new),
+            }),
+            (Err(cause), state) => Err(VaultChangeRefusal::ChangeUncertain { cause, state }.into()),
         }
     }
 

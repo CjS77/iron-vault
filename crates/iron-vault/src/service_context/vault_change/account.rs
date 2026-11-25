@@ -26,7 +26,7 @@ use thiserror::Error;
 use tokio::sync::OwnedMutexGuard;
 
 use super::super::{Inner, OwnerPresence, ServiceContext, ServiceLocks, SettleGuard, Settler, log_task_crash};
-use super::grant::{AbandonedGrant, held_grant};
+use super::grant::{AbandonedGrant, RefusedChange, held_grant};
 use super::{NewRecord, VaultChangePlan, VaultChangeRefusal, Written, add_record, audit_write_report, change_failed};
 use crate::admin::protocol::LoginOutcome;
 use crate::audit::AuditEvent;
@@ -207,7 +207,8 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
             .try_lock_owned()
             .map_err(|_| VaultChangeRefusal::Busy)?;
         let written = self.write_account(service_wide, None, new, None).await;
-        written.map(|(record_id, _, _)| record_id)
+        // An added record replaces none, so it abandons no grant and its refusal carries none.
+        written.map(|(record_id, _, _)| record_id).map_err(|refused| refused.refusal)
     }
 
     /// Whether an account record in the serving snapshot holds `account` (by issuer and subject) with the client record
@@ -242,11 +243,11 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
         checks: Option<u64>,
         new: NewAccount,
         over: Option<Over>,
-    ) -> Result<AccountChanged, VaultChangeRefusal> {
+    ) -> Result<AccountChanged, RefusedChange> {
         let inner = Arc::clone(&self.inner).lock_owned().await;
         let current = |inner: &Inner| inner.state.admin_allows(AdminOperation::VaultChange) && checks.is_none_or(|at| inner.checks == at);
         let Some(identity) = inner.identity.clone().filter(|_| current(&inner)) else {
-            return Err(VaultChangeRefusal::WrongState(inner.state));
+            return Err(VaultChangeRefusal::WrongState(inner.state).into());
         };
         let (settler, mut guard) = (self.settler(), SettleGuard::new(inner, Arc::clone(&self.holder)));
         let running = tokio::spawn(async move {
@@ -261,7 +262,8 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
                 Err(VaultChangeRefusal::ChangeUncertain {
                     cause: "the login's write did not finish".to_owned(),
                     state: self.inner.lock().await.state,
-                })
+                }
+                .into())
             }
         }
     }
@@ -274,14 +276,15 @@ impl<F: StoreFs + Send + Sync + 'static> VaultChangePlan<'_, F> {
     /// The write checks again, on the vault it goes through, that the record is still `replaces`, and works out the
     /// outcome from it: one that needs owner presence is refused without `proof`
     /// ([oauth.md § Login](../../../../../design/oauth.md#login) step 6). An `account-changed` write hands back the grant
-    /// of the record it replaced, for the caller to revoke (step 7).
+    /// of the record it replaced, for the caller to revoke (step 7); one that committed but did not settle in Ready hands
+    /// it back beside [`VaultChangeRefusal::NotActive`].
     pub async fn change_account(
         self,
         new: NewAccount,
         replaces: RecordId,
         // Taken by value, so one proof authorizes one change.
         proof: Option<OwnerPresence>,
-    ) -> Result<AccountChanged, VaultChangeRefusal> {
+    ) -> Result<AccountChanged, RefusedChange> {
         let (service, service_wide, checks, summary) = self.into_parts();
         let planned = PlannedChange::Replace {
             name: new.name.clone(),
@@ -289,9 +292,7 @@ impl<F: StoreFs + Send + Sync + 'static> VaultChangePlan<'_, F> {
             origins: new.origins.clone(),
         };
         if summary.change() != &planned {
-            return Err(VaultChangeRefusal::Invalid(
-                "the account record does not match the planned change".to_owned(),
-            ));
+            return Err(VaultChangeRefusal::Invalid("the account record does not match the planned change".to_owned()).into());
         }
         let over = Over {
             record_id: replaces,
@@ -334,11 +335,11 @@ impl<F: StoreFs + Send + Sync + 'static> Settler<F> {
         identity: Arc<VaultIdentity>,
         new: NewAccount,
         over: Option<Over>,
-    ) -> Result<AccountChanged, VaultChangeRefusal> {
+    ) -> Result<AccountChanged, RefusedChange> {
         let (name, client) = (new.name.clone(), new.client.clone());
         let display_name = new.account.account().display_name().to_owned();
         let committed = match self.write_account_on_blocking_pool(Arc::clone(&identity), new, over).await {
-            AccountWritten::Refused(refusal) => return Err(refusal),
+            AccountWritten::Refused(refusal) => return Err(refusal.into()),
             AccountWritten::Committed {
                 record_id,
                 outcome,
@@ -364,9 +365,12 @@ impl<F: StoreFs + Send + Sync + 'static> Settler<F> {
             .unwrap_or_else(|illegal| illegal.state);
         match (committed, state) {
             (Ok((record_id, outcome, true, abandoned)), ServiceState::Ready) => Ok((record_id, outcome, abandoned)),
-            (Ok((_, _, false, _)), _) => Err(VaultChangeRefusal::Uncertain { present: Some(true) }),
-            (Ok(_), state) => Err(VaultChangeRefusal::NotActive(state)),
-            (Err(cause), state) => Err(VaultChangeRefusal::ChangeUncertain { cause, state }),
+            (Ok((_, _, false, _)), _) => Err(VaultChangeRefusal::Uncertain { present: Some(true) }.into()),
+            (Ok((_, _, true, abandoned)), state) => Err(RefusedChange {
+                refusal: VaultChangeRefusal::NotActive(state),
+                abandoned: abandoned.map(Box::new),
+            }),
+            (Err(cause), state) => Err(VaultChangeRefusal::ChangeUncertain { cause, state }.into()),
         }
     }
 

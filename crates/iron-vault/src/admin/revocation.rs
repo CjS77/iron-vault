@@ -6,8 +6,9 @@
 //! The client record is read again, by the ID the grant names, and its sealed definition picks the mechanism: an
 //! `rfc7009` definition gets one revocation request, a `none` definition a notice telling the owner to revoke at the
 //! provider. Nothing here fails the command: a revocation that cannot be sent, or that the provider refuses, is a
-//! notice and a `credential.revoke-failed` event. A notice that cannot be sent is dropped too, since the command's own
-//! answer reports a closed connection.
+//! notice and a `credential.revoke-failed` event. A change that committed but did not settle in Ready abandons its grant
+//! all the same, and [`not_serving`] tells the owner so with no request sent. A notice that cannot be sent is dropped
+//! too, since the command's own answer reports a closed connection.
 
 use iron_vault_kinds::{TokenResponse, TokenResponseError};
 use iron_vault_policy::{ClientCredentials, ProviderRequestPlan, Revocation, check_provider_request, escaped};
@@ -120,6 +121,13 @@ pub(super) async fn revoke<F: StoreFs + Send + Sync + 'static>(
     }
 }
 
+/// Tells the owner to revoke `grant` at the provider, and logs `credential.revoke-failed` with `not_serving`, for a
+/// change that committed, abandoning the grant, but did not settle in Ready. Nothing is sent: the service is not serving,
+/// so it neither reads the client record nor makes a provider request.
+pub(super) async fn not_serving(exchange: &mut Exchange, grant: AbandonedGrant) {
+    revoke_failed(exchange, &grant, RevocationFailure::NotServing).await;
+}
+
 /// Sends the revocation request, racing the serving snapshot's withdrawal, so a `lock` ends it at once and the copy of
 /// the client record is dropped with the command's answer.
 async fn sent<F: StoreFs + Send + Sync + 'static>(
@@ -152,7 +160,7 @@ async fn sent<F: StoreFs + Send + Sync + 'static>(
 }
 
 /// Reads the provider's answer. RFC 7009 answers success with 200 and any body; an `error` field is read whatever the
-/// status, as GitHub refuses with HTTP 200.
+/// status, since some providers refuse with HTTP 200.
 fn answered(response: &ProviderResponse) -> Result<(), RevocationFailure> {
     let status = response.status();
     match TokenResponse::parse(response.body()) {

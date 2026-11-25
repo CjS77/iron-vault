@@ -20,7 +20,7 @@ mod grant;
 mod plan;
 
 pub use account::{HeldAccount, LoginClient, LoginClientRefusal, NewAccount};
-pub use grant::AbandonedGrant;
+pub use grant::{AbandonedGrant, RefusedChange};
 pub use plan::{CredentialChanged, CurrentRecord, VaultChangePlan};
 
 use std::sync::Arc;

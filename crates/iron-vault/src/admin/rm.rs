@@ -9,6 +9,8 @@
 //!
 //! Removing an OAuth account record abandons its grant, which is revoked, best effort, once the removal has settled in
 //! Ready, with the refresh token the write copied out of the record ([oauth.md § Removal](../../../../design/oauth.md#removal)).
+//! A removal that committed but did not settle in Ready sends no request: a notice tells the owner to revoke at the
+//! provider.
 //!
 //! [s6]: ../../../../design/iron-vault-specification.md#6-credential-records-and-configuration
 //! [s16]: ../../../../design/iron-vault-specification.md#16-administration-recovery-and-migration
@@ -24,10 +26,10 @@ use super::login::{ProviderClients, built_in_clients};
 use super::owner_presence::{no_presence, require_owner_presence};
 use super::principal::AdminPrincipal;
 use super::protocol::{AdminRequest, AdminResponse, ErrorCode};
-use super::revocation::revoke;
+use super::revocation::{not_serving, revoke};
 use super::server::{Exchange, ExchangeError};
 use super::unlock::state_name;
-use crate::service_context::{OwnerPresence, ServiceContext, VaultChangePlan, VaultChangeRefusal};
+use crate::service_context::{OwnerPresence, RefusedChange, ServiceContext, VaultChangePlan, VaultChangeRefusal};
 use crate::service_state::AdminOperation;
 use crate::vault_change_check::PlannedChange;
 
@@ -84,8 +86,8 @@ impl<F: StoreFs + Send + Sync + 'static> Rm<F> {
         }
     }
 
-    /// Writes the removal and settles the config check, then revokes the grant of an account record it removed and
-    /// answers. The service context logs `credential.removed` at the commit.
+    /// Writes the removal and settles the config check, then revokes the grant of an account record it removed, or tells
+    /// the owner to when the check did not settle in Ready, and answers. The service context logs `credential.removed` at the commit.
     async fn remove(&self, exchange: &mut Exchange, plan: VaultChangePlan<'_, F>, proof: OwnerPresence) -> AdminResponse {
         match plan.remove_credential(proof).await {
             Ok(grant) => {
@@ -95,7 +97,12 @@ impl<F: StoreFs + Send + Sync + 'static> Rm<F> {
                 }
                 AdminResponse::Success
             }
-            Err(refusal) => refused(refusal),
+            Err(RefusedChange { refusal, abandoned }) => {
+                if let Some(grant) = abandoned {
+                    not_serving(exchange, *grant).await;
+                }
+                refused(refusal)
+            }
         }
     }
 }

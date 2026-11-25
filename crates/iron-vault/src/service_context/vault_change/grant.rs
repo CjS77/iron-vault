@@ -4,13 +4,17 @@
 //! [glossary: *Abandoned grant*](../../../../../design/glossary.md#terms)).
 //!
 //! A write copies the refresh token out of the record it removes or replaces, on the vault it goes through, so the token
-//! can be revoked once the change is durable. The client record is read again when the revocation is sent, as a login
+//! can be revoked once the change has settled in Ready. A change that committed but settled elsewhere hands the grant
+//! back beside its refusal, in a [`RefusedChange`], so the owner is still told to revoke it at the provider. The client
+//! record is read again when the revocation is sent, as a login
 //! reads it for each of its provider requests, so no client secret waits beside the token.
 
 use iron_vault_kinds::{CredentialMaterial, VerifiedAccount};
 use iron_vault_policy::CredentialName;
 use iron_vault_store::{RecordId, Vault};
 use secrecy::{ExposeSecret, SecretString};
+
+use super::VaultChangeRefusal;
 
 /// A refresh token no account record uses any more, with what its revocation names. No `Clone` or `Debug`, since it
 /// holds the refresh token.
@@ -25,6 +29,23 @@ pub struct AbandonedGrant {
     pub account: VerifiedAccount,
     /// The refresh token to revoke.
     pub refresh_token: SecretString,
+}
+
+/// A vault change that did not answer success, with the grant its write abandoned. `abandoned` is `Some` only when the
+/// write committed, abandoning a grant, and the config check after it did not settle in Ready
+/// ([`VaultChangeRefusal::NotActive`]): the grant is let go of durably, yet the service cannot revoke it, so the caller
+/// tells the owner to. No `Debug`, since the grant holds the refresh token.
+pub struct RefusedChange {
+    /// Why the change did not answer success.
+    pub refusal: VaultChangeRefusal,
+    /// The grant the committed write abandoned, boxed so the common refusal stays small.
+    pub abandoned: Option<Box<AbandonedGrant>>,
+}
+
+impl From<VaultChangeRefusal> for RefusedChange {
+    fn from(refusal: VaultChangeRefusal) -> Self {
+        Self { refusal, abandoned: None }
+    }
 }
 
 /// Copies the grant of the account record `name` in `vault`; `None` when the name holds no healthy account record.

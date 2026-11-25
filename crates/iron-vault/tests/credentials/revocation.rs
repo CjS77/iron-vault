@@ -3,16 +3,18 @@
 //! `rm` of an account record and a login to another account or client revoke the old grant once the change is written;
 //! a login that ends after its account is verified revokes the new one, unless a record holds that account with that
 //! client. A `none` definition gets a notice instead, and a failed revocation is a notice and an audit event, never a
-//! failed command. The same account through the same client is never revoked.
+//! failed command. A change that commits but does not settle in Ready sends nothing and tells the owner to revoke. The
+//! same account through the same client is never revoked.
 
 #![cfg(target_os = "linux")]
 
 use crate::common;
 
+use std::fs;
 use std::sync::Arc;
 
 use common::approval_harness::{
-    APPROVAL_PASSPHRASE, Captured, Exchanged, Fixture, WRONG_PASSPHRASE, assert_audit_record, captured_logs, converse, send,
+    APPROVAL_PASSPHRASE, Captured, Exchanged, Fixture, WRONG_PASSPHRASE, assert_audit_record, captured_logs, converse, error_code, send,
     serve_admin_with,
 };
 use iron_vault::admin::dispatch::Handlers;
@@ -68,6 +70,33 @@ async fn rm(service: &Arc<ServiceContext>, provider: &Provider, credential: &str
     let exchanged = converse(&mut stream, &[APPROVAL_PASSPHRASE]).await;
     let _ = stop.send(());
     exchanged
+}
+
+/// Edits the approved config on disk, so its signature no longer matches and the config check after the next vault
+/// change fails: the change commits but does not settle in Ready.
+fn break_config(fixture: &Fixture) {
+    let config = fixture.path("etc/config.toml");
+    let edited = format!("{}\n# edited after approval\n", fs::read_to_string(&config).unwrap());
+    fs::write(&config, edited).unwrap();
+}
+
+/// Checks that the owner was told to revoke Naomi's grant, and `credential.revoke-failed` logged `not_serving`.
+fn assert_told_not_serving(logs: &Captured, credential: &str, notices: &str) {
+    let told = "the revocation failed (not_serving): revoke the app's access for naomi@example.com";
+    assert!(notices.contains(told), "{notices}");
+    let event = one_event(
+        logs,
+        "credential.revoke-failed",
+        credential,
+        "WARN",
+        &["credential", "client", "failure"],
+    );
+    assert_eq!(
+        (event["failure"].as_str(), event["client"].as_str()),
+        (Some("not_serving"), Some("google_client"))
+    );
+    assert!(events_for(logs, "credential.revoked", credential).is_empty());
+    assert_no_secret(logs, notices);
 }
 
 /// Checks that one revocation request carried `token` and the client's credentials, form-encoded.
@@ -185,6 +214,24 @@ async fn rm_of_a_github_app_account_tells_the_owner_to_revoke_at_the_provider() 
 }
 
 #[tokio::test]
+async fn rm_that_does_not_settle_in_ready_tells_the_owner_to_revoke() {
+    const CREDENTIAL: &str = "gmail_rm_not_serving";
+    let logs = captured_logs();
+    let fixture = Fixture::new().await;
+    let service = signed_in(&fixture, CREDENTIAL).await;
+    let provider = Provider::start(fixture.ca(), String::new(), String::new()).await;
+    break_config(&fixture);
+
+    let removed = rm(&service, &provider, CREDENTIAL).await;
+
+    assert_eq!(error_code(&removed.response), ErrorCode::CommittedNotActive, "{removed:?}");
+    assert_ne!(service.state().await, ServiceState::Ready);
+    assert!(record_named(&fixture, CREDENTIAL).is_none());
+    assert!(provider.requests().is_empty(), "{:?}", provider.requests());
+    assert_told_not_serving(&logs, CREDENTIAL, &removed.notices);
+}
+
+#[tokio::test]
 async fn a_login_to_another_account_revokes_the_old_grant_once_written() {
     const CREDENTIAL: &str = "gmail_changed_revoked";
     let logs = captured_logs();
@@ -199,6 +246,24 @@ async fn a_login_to_another_account_revokes_the_old_grant_once_written() {
     assert_revoked_token(&provider, REFRESH_TOKEN);
     one_event(&logs, "credential.revoked", CREDENTIAL, "INFO", &["credential", "client"]);
     assert_no_secret(&logs, &logged_in.notices);
+}
+
+#[tokio::test]
+async fn a_login_to_another_account_that_does_not_settle_in_ready_tells_the_owner_to_revoke() {
+    const CREDENTIAL: &str = "gmail_changed_not_serving";
+    let logs = captured_logs();
+    let fixture = Fixture::new().await;
+    let service = signed_in(&fixture, CREDENTIAL).await;
+    let provider = Provider::start(fixture.ca(), amos_answer(), String::new()).await;
+    let again = login(CREDENTIAL, "google_client", &[GMAIL], "gmail.googleapis.com", AMOS);
+    break_config(&fixture);
+
+    let logged_in = run_present(&service, &provider, again, APPROVAL_PASSPHRASE).await;
+
+    assert_eq!(logged_in.error(), ErrorCode::CommittedNotActive, "{logged_in:?}");
+    assert_ne!(service.state().await, ServiceState::Ready);
+    assert!(provider.revocations().is_empty(), "{:?}", provider.requests());
+    assert_told_not_serving(&logs, CREDENTIAL, &logged_in.notices);
 }
 
 #[tokio::test]

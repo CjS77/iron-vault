@@ -10,7 +10,7 @@
 //! The code is spent by then. When presence is refused, or nothing is written, the new grant is abandoned only for
 //! another account or client: for the same account and client, it may be the grant the record's refresh token is part
 //! of (step 7). A write to another account or client abandons the old grant instead, which is revoked once the write
-//! has settled.
+//! has settled in Ready; when it committed but settled elsewhere, a notice tells the owner to revoke it at the provider.
 
 use iron_vault_kinds::{OAuthAccount, TokenResponse, VerifiedAccount};
 use iron_vault_policy::{CredentialKind, escaped};
@@ -18,10 +18,10 @@ use iron_vault_store::StoreFs;
 
 use super::super::owner_presence::{no_presence_error, require_owner_presence};
 use super::super::protocol::{AdminResponse, ErrorCode, LoginOutcome};
-use super::super::revocation::revoke;
+use super::super::revocation::{not_serving, revoke};
 use super::super::server::Exchange;
 use super::{Checked, Login, Stop, ended, logged_in, refused, write_ended};
-use crate::service_context::{HeldAccount, NewAccount, OwnerPresence, VaultChangePlan, VaultChangeRefusal};
+use crate::service_context::{HeldAccount, NewAccount, OwnerPresence, RefusedChange, VaultChangePlan, VaultChangeRefusal};
 use crate::vault_change_check::PlannedChange;
 
 impl<F: StoreFs + Send + Sync + 'static> Login<F> {
@@ -88,7 +88,13 @@ impl<F: StoreFs + Send + Sync + 'static> Login<F> {
                 }
                 Ok(logged_in(&account, &tokens, outcome))
             }
-            Err(refusal) => Err(write_ended(refusal, tokens, &account, names, abandons)),
+            Err(RefusedChange { refusal, abandoned }) => {
+                // Committed, but not serving, so the old grant cannot be revoked: the owner is told to.
+                if let Some(old) = abandoned {
+                    not_serving(exchange, *old).await;
+                }
+                Err(write_ended(refusal, tokens, &account, names, abandons))
+            }
         }
     }
 }
