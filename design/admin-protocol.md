@@ -762,10 +762,9 @@ name or a fixed byte. Errors specific to `login`:
 
 | Code | When |
 |---|---|
-| `not-implemented` | this build decodes `login` but does not carry it out; answered before any check, notice or prompt |
 | `client-invalid` | the client record does not exist, is damaged or is not an OAuth client record |
 | `credential-invalid` | the name, a scope or an origin breaks its rule or the client's provider definition; scopes missing where the definition requires them; the message names the rule |
-| `name-taken` | the name holds a record that is not an OAuth account record |
+| `name-taken` | the name holds a record that is not an OAuth account record; until login again exists, any record |
 | `address-invalid` | the pasted address does not parse, is not at the redirect, or lacks exactly one `state` and one `code` |
 | `state-mismatch` | the pasted address's `state` is not the one the service made |
 | `consent-refused` | the pasted address carries an `error`: the owner or the provider refused consent; the message is fixed |
@@ -1088,7 +1087,7 @@ the message itself, and neither the code nor the message ever contains owner inp
 | `50` | `reset-failed` | `reset`: the directories could not be read, writing `reset.unfinished` failed, or a removal failed; the message names the step and the file ([reset.md](reset.md#result)) |
 | `51` | `tpm-locked-out` | `config approve`, `replace`, `rm`, `recipient remove`, `approver add`, `approver remove`, `login`, `export`, `recipient add`: the TPM is in dictionary-attack lockout, or the [lockout reserve](tpm-approval-signer.md#lockout-reserve) withheld the try; the message gives the whole seconds to wait; nothing was reserved, signed or changed |
 | `52` | `machine-not-forgotten` | `forget-machine`: the key is still a recipient of the vault; the message names its role and says to run `recipient remove` with the same key ([forget-machine.md](forget-machine.md#what-it-checks)) |
-| `53` | `not-implemented` | the service decodes the command but this build does not carry it out (for now, `login`); answered before any check, notice or prompt; nothing was changed |
+| `53` | `not-implemented` | the service decodes the command but this build does not carry it out; answered before any check, notice or prompt; nothing was changed. No command answers it now that `login` is carried out |
 | `54` | `client-invalid` | `login`: the client record does not exist, is damaged or is not an OAuth client record |
 | `55` | `address-invalid` | `login`: the pasted address does not parse, is not at the redirect, or lacks exactly one `state` and one `code`; the message names the rule, never the address |
 | `56` | `state-mismatch` | `login`: the pasted address's `state` is not the one the service made; there is no second try |
@@ -1400,8 +1399,7 @@ code 2, whose message never repeats the value. The CLI shows the consent URL not
 line with echo on, shows each progress notice, and answers the owner presence prompt when the service asks. On success
 it prints `signed in <name> as <display name> (<issuer>): <outcome>` and `granted scopes: <scope> ...` (or
 `none reported`) to stdout, with control characters dropped from the provider's text; a service error goes to stderr
-with exit code 1. The command is hidden from `--help`, the manual and the man pages while the service answers
-`not-implemented`.
+with exit code 1.
 
 ### Owner input
 

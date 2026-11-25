@@ -3,8 +3,8 @@
 //! admin request here, after the admin principal check, and runs its handler. A command with no handler is answered
 //! `unknown-command`.
 //!
-//! `ping`, `lock`, `status`, `caller-token` and the `login` placeholder are handled in this module, because each is a
-//! few lines. Every other command has a module of its own.
+//! `ping`, `lock`, `status` and `caller-token` are handled in this module, because each is a few lines. Every other
+//! command has a module of its own.
 
 use std::collections::BTreeMap;
 use std::future::{self, Future};
@@ -22,6 +22,8 @@ use super::forget_machine::ForgetMachine;
 use super::import::Import;
 use super::init::Init;
 use super::list::List;
+use super::login::Login;
+pub use super::login::ProviderClients;
 use super::principal::AdminPrincipal;
 use super::protocol::{AdminCommand, AdminRequest, AdminResponse, ErrorCode};
 use super::recipient_add::RecipientAdd;
@@ -72,7 +74,7 @@ impl Handlers {
     /// Registers the running service's handlers: [`standard`](Self::standard)'s, for `service`'s profile, then
     /// `status`, `unlock`, `lock`, `config approve`, `add`, `replace`, `init`, `list`, `rm`, `recovery check`,
     /// `recipient list`, `recipient add`, `recipient remove`, `forget-machine`, `approver list`, `approver add`,
-    /// `approver remove`, `export`, `import`, `reset` and the `login` placeholder. Each handler that acts on the service
+    /// `approver remove`, `export`, `import`, `reset` and `login`. Each handler that acts on the service
     /// holds a clone of `service`.
     pub fn for_service<F: StoreFs + Send + Sync + 'static>(service: &Arc<ServiceContext<F>>) -> Self {
         Self::standard(service.paths().profile)
@@ -94,7 +96,7 @@ impl Handlers {
             .with(AdminCommand::ApproverRemove, ApproverRemove::new(Arc::clone(service)))
             .with(AdminCommand::Export, Export::new(Arc::clone(service)))
             .with(AdminCommand::Import, Import::new(Arc::clone(service)))
-            .with(AdminCommand::Login, LoginNotImplemented)
+            .with(AdminCommand::Login, Login::new(Arc::clone(service)))
             .with_lock_drain(service, LOCK_DRAIN)
     }
 
@@ -110,6 +112,17 @@ impl Handlers {
             },
         )
         .with(AdminCommand::Reset, Reset::new(Arc::clone(service), drain))
+    }
+
+    /// Registers `login` for `service` with its provider requests sent through the clients `clients` builds, so a test
+    /// can trust a test CA and resolve a shipped definition's endpoints to a test provider.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_login_clients<F: StoreFs + Send + Sync + 'static>(
+        self,
+        service: &Arc<ServiceContext<F>>,
+        clients: ProviderClients,
+    ) -> Self {
+        self.with(AdminCommand::Login, Login::with_clients(Arc::clone(service), clients))
     }
 
     /// Registers `handler` for `command`, replacing any handler it had.
@@ -163,19 +176,6 @@ impl<F: StoreFs + Send + Sync + 'static> AdminHandler for Lock<F> {
                 },
             })
         })
-    }
-}
-
-/// `login`'s placeholder until the service side of paste-back login lands: it answers `not-implemented` before any
-/// notice or prompt and changes nothing, so the protocol and the CLI can ship first.
-struct LoginNotImplemented;
-
-impl AdminHandler for LoginNotImplemented {
-    fn handle<'a>(&'a self, _principal: AdminPrincipal, _request: AdminRequest, _exchange: &'a mut Exchange) -> HandlerFuture<'a> {
-        Box::pin(future::ready(Ok(AdminResponse::Error {
-            code: ErrorCode::NotImplemented,
-            message: "this service does not carry out `login` yet; nothing was changed".to_owned(),
-        })))
     }
 }
 

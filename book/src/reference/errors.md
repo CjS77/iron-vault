@@ -135,12 +135,12 @@ independence rule) is not an error: it goes to stderr and the exit status is `0`
 
 ### `login`
 
-`login` signs a provider account in to an OAuth account record. This build does not carry it out yet: the service
-answers `not-implemented` and the command is hidden. When a `login` is refused, no record changes.
+`login` signs a provider account in to an OAuth account record. This build signs in only to a new name: a name that
+already holds a record answers `name-taken`. When a `login` is refused, no record changes.
 
 | Code | Name | Meaning | What to do |
 |---|---|---|---|
-| `53` | `not-implemented` | The service knows the command but this build does not carry it out. Nothing was changed. | Wait for a release that does; until then, there is no OAuth login. |
+| `53` | `not-implemented` | The service knows the command but this build does not carry it out. Nothing was changed. No command answers it in this release. | Check that the CLI and the service are the same release. |
 | `54` | `client-invalid` | `--client` names no credential, a damaged one, or one that is not an OAuth client record. | Check the name with `list`; enrol the client first. |
 | `55` | `address-invalid` | The pasted address does not parse, is not the redirect address the consent URL named, or lacks exactly one `state` and one `code`. | Run `login` again and paste the whole address from the browser's address bar. |
 | `56` | `state-mismatch` | The pasted address belongs to another login: its `state` is not the one this exchange made. | Run `login` again, and paste the address from the consent URL this run showed. |
@@ -152,7 +152,7 @@ answers `not-implemented` and the command is hidden. When a `login` is refused, 
 | `62` | `account-taken` | Another account record already holds this account with this client. | Use that record, or remove it with `rm` before signing in under a new name. |
 
 `login` also answers `wrong-state` outside Ready, `busy` while another command holds the service-wide lock,
-`name-taken` when the name holds a record that is not an OAuth account record, `credential-invalid` for a name, scope or
+`name-taken` when the name already holds a record, `credential-invalid` for a name, scope or
 origin that breaks its rule or the client's provider definition, `approval-denied`, `approval-unavailable` and
 `tpm-locked-out` when owner presence fails, `random-source-failed`, and `vault-write-failed` and
 `committed-not-active` as `replace` does.
