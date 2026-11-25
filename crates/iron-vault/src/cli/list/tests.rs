@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-use iron_vault::standing::Standing;
+use iron_vault::standing::{NeedsLoginCause, Standing};
 use iron_vault_policy::CredentialKind;
 use iron_vault_store::RecordDamage;
 
@@ -42,6 +42,16 @@ fn each_credential_is_one_line_of_name_kind_origins_and_standing() {
         "brave_key  unknown  unknown  damaged (missing)\n\
          fx_key  static  api.fx.example:443,[::1]:8443  healthy\n\
          web  basic  web.example:443  healthy\n"
+    );
+}
+
+#[test]
+fn a_record_that_needs_login_prints_its_kind_origins_and_cause() {
+    let mut gmail = healthy("gmail", CredentialKind::OAuthRefresh, &[("gmail.googleapis.com", 443)]);
+    gmail.standing = Standing::NeedsLogin(NeedsLoginCause::Uncertain);
+    assert_eq!(
+        render(Some(&[gmail])),
+        "gmail  oauth_refresh  gmail.googleapis.com:443  needs login (uncertain)\n"
     );
 }
 

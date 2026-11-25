@@ -91,7 +91,7 @@ impl VaultChangeSummary {
                 let unknown = format!("unknown (record damaged: {damage})");
                 (unknown.clone(), unknown)
             }
-            (Standing::Healthy, None) => ("unknown".to_owned(), "unknown".to_owned()),
+            (Standing::Healthy | Standing::NeedsLogin(_), None) => ("unknown".to_owned(), "unknown".to_owned()),
         }
     }
 

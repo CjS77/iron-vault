@@ -5,7 +5,7 @@ use super::*;
 use crate::logging::tests::{capture, parse};
 use crate::request_server::FormViolation;
 
-const ALL_REASONS: [ReasonCode; 42] = [
+const ALL_REASONS: [ReasonCode; 43] = [
     ReasonCode::ConnectNotSupported,
     ReasonCode::NotOriginForm,
     ReasonCode::UpgradeNotSupported,
@@ -30,6 +30,7 @@ const ALL_REASONS: [ReasonCode; 42] = [
     ReasonCode::RateLimited,
     ReasonCode::CredentialUnavailable,
     ReasonCode::CredentialUnusable,
+    ReasonCode::CredentialNeedsLogin,
     ReasonCode::ForeignMarker,
     ReasonCode::MalformedMarker,
     ReasonCode::ServiceDefect,

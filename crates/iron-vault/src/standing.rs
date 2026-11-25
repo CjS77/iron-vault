@@ -15,12 +15,12 @@ use iron_vault_store::RecordDamage;
 pub struct CredentialStanding {
     /// The credential's name.
     pub name: CredentialName,
-    /// Whether its record loaded or is damaged.
+    /// Whether its record loaded, is damaged or needs login.
     pub standing: Standing,
     /// The routes that cannot serve because of it, in name order; never a route unavailable only through a route fault.
     pub unavailable_routes: Vec<RouteName>,
     /// The record's kind and permitted origins. `None` for a damaged record, whose origins cannot be trusted, and in a
-    /// status report, whose wire form leaves them out.
+    /// status report, whose wire form leaves them out. A record that needs login loaded, so it has them.
     pub summary: Option<RecordSummary>,
 }
 
@@ -40,6 +40,28 @@ pub enum Standing {
     Healthy,
     /// The manifest lists the record but it did not load.
     Damaged(RecordDamage),
+    /// The record loaded, but it is an OAuth account record holding no refresh token the service may use, so only a new
+    /// login clears it ([glossary: *Needs login*](../../../design/glossary.md#terms)).
+    NeedsLogin(NeedsLoginCause),
+}
+
+impl Standing {
+    /// Returns `true` if and only if the record loaded, so its kind and permitted origins can be trusted.
+    pub fn loaded(self) -> bool {
+        !matches!(self, Self::Damaged(_))
+    }
+}
+
+/// Why an OAuth account record needs login ([oauth.md § Needs login](../../../design/oauth.md#needs-login)).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum NeedsLoginCause {
+    /// The provider refused the refresh token.
+    #[error("refused")]
+    Refused,
+    /// A rotating refresh may have reached the provider, so the refresh token on disk may already be retired. Trying it
+    /// to find out could make the provider treat it as stolen.
+    #[error("uncertain")]
+    Uncertain,
 }
 
 /// A route unavailable for a cause of its own, which no credential standing explains

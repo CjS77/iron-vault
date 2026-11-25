@@ -8,18 +8,20 @@ use std::path::{Path, PathBuf};
 
 use ed25519_dalek::{Signer, SigningKey};
 use iron_vault_kinds::CredentialMaterial;
-use iron_vault_policy::{AccountDirectory, AccountName, Port, UnavailableCause};
+use iron_vault_policy::{AccountDirectory, AccountName, CallerToken, Port, TokenHash, UnavailableCause};
 use iron_vault_store::{
     ApprovalEnvelope, ApprovalPayload, ApprovalSigner, ApprovalStorage, ApprovalVersion, ApproverId, ApproverPublicKey, ConfigDigest,
     ConfigDirLock, ConfigFileName, OsFs, PendingConfig, PermittedOrigins, PinnedApprover, PublishedPairFault, RecordId, SignError,
     SignatureAlgorithm, StateDirLock, StateFileName, StoreFs, VaultId, VaultIdentity, VerifyError,
 };
 
+use secrecy::ExposeSecret;
+
 use super::*;
 use crate::secret_types_tests::MARKER;
 use crate::serving_snapshot::SnapshotHolder;
 use crate::serving_snapshot::tests::Scratch;
-use crate::standing::{RouteFaultKind, Standing};
+use crate::standing::{NeedsLoginCause, RouteFaultKind, Standing};
 
 const IDENTITY: &str = "AGE-SECRET-KEY-1QYPQXPQ9QCRSSZG2PVXQ6RS0ZQG3YYC5Z5TPWXQERGD3C8G7RUSQGPQYEE";
 
@@ -763,4 +765,74 @@ fn a_route_unavailable_through_its_credential_and_its_pinned_ca_reports_both() {
     assert_eq!(alpha.unavailable_routes, [route("pinned"), route("plain")]);
     assert_eq!(route_faults.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["pinned"]);
     assert!(snapshot.policy().is_available(&route("other")));
+}
+
+/// An approved vault holding `alpha` (static) and `gmail`, an OAuth account record found with its refresh marker set, with
+/// one route each and a caller whose token is [`CALLER_TOKEN`].
+fn marked_fixture() -> Fixture {
+    let mut fixture = Fixture::new(&["alpha"]);
+    let (mut vault, _) = Vault::open(&fixture.state_lock, &OsFs, identity()).unwrap();
+    let origins = PermittedOrigins::new([("api.gmail.example".parse().unwrap(), Port::HTTPS)].into()).unwrap();
+    let account = crate::service_catalog::tests::account(iron_vault_kinds::RefreshMarker::Set);
+    vault
+        .add(&fixture.state_lock, &OsFs, "gmail".parse().unwrap(), account, origins)
+        .unwrap();
+    let hash = TokenHash::of(&CallerToken::from_bytes(CALLER_TOKEN)).to_string();
+    let config = config(&[("alpha", "alpha"), ("gmail", "gmail")]);
+    fixture.approve(&config.replace(CONFIG_TOKEN_HASH, &hash));
+    fixture
+}
+
+const CALLER_TOKEN: [u8; 32] = [9; 32];
+
+/// The `token_hash` value [`config`] writes, which matches no token.
+const CONFIG_TOKEN_HASH: &str = "blake2b:0123456789abcdef00112233445566778899aabbccddeeff0f1e2d3c4b5a6978";
+
+/// Runs `GET /<route>/x` from the caller through the request pipeline, a few seconds after the check so a token waits.
+fn request(snapshot: &ServingSnapshot, route: &str) -> Result<crate::pipeline::Prepared, crate::pipeline::PipelineRefusal> {
+    let token = format!("Bearer {}", CallerToken::from_bytes(CALLER_TOKEN).expose_once().expose_secret());
+    let head = crate::pipeline::RequestHead {
+        method: "GET".to_owned(),
+        target: format!("/{route}/x"),
+        headers: vec![("Proxy-Authorization".parse().unwrap(), token.as_str().try_into().unwrap())],
+    };
+    let tags = crate::connection_tags::ConnectionTags::new("local".parse().unwrap(), None);
+    let later = Instant::now() + std::time::Duration::from_secs(3);
+    crate::pipeline::prepare(snapshot, &tags, head, later, &mut crate::pipeline::Identified::default())
+}
+
+#[test]
+fn a_marked_account_record_needs_login_and_only_its_routes_are_unavailable() {
+    let Checked { snapshot, credentials, .. } = marked_fixture().open_and_check().unwrap();
+
+    let gmail = credentials.iter().find(|c| c.name.as_str() == "gmail").unwrap();
+    assert_eq!(gmail.standing, Standing::NeedsLogin(NeedsLoginCause::Uncertain));
+    assert_eq!(gmail.unavailable_routes, [route("gmail")]);
+    assert!(
+        gmail.summary.is_some(),
+        "a record that needs login loaded, so its kind and origins are known"
+    );
+    let alpha = credentials.iter().find(|c| c.name.as_str() == "alpha").unwrap();
+    assert_eq!(alpha.standing, Standing::Healthy);
+    assert!(snapshot.policy().is_available(&route("alpha")));
+    assert!(!snapshot.policy().is_available(&route("gmail")));
+    assert!(snapshot.record(&"gmail".parse().unwrap()).is_none());
+}
+
+#[test]
+fn a_marked_account_records_routes_answer_503_credential_needs_login_while_others_serve() {
+    let Checked { snapshot, .. } = marked_fixture().open_and_check().unwrap();
+
+    assert!(request(&snapshot, "alpha").is_ok());
+    let refusal = request(&snapshot, "gmail").unwrap_err();
+    assert_eq!(
+        refusal,
+        crate::pipeline::PipelineRefusal::NeedsLogin {
+            route: route("gmail"),
+            credential: "gmail".parse().unwrap(),
+        }
+    );
+    assert_eq!(refusal.status(), 503);
+    assert_eq!(refusal.respond().body(), "service unavailable");
+    assert_eq!(crate::audit::ReasonCode::from(&refusal).as_str(), "credential_needs_login");
 }

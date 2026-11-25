@@ -18,7 +18,7 @@ use crate::hardening::MemoryProtection;
 use crate::listener_failure::{ListenerFailure, ListenerFailureReason};
 use crate::service_context::HostUnlockOutcome;
 use crate::service_state::{FailureReason, ServiceState};
-use crate::standing::{CredentialStanding, RouteFault, RouteFaultKind, Standing};
+use crate::standing::{CredentialStanding, NeedsLoginCause, RouteFault, RouteFaultKind, Standing};
 
 const TAG_STATE: u16 = 2;
 const TAG_REASON: u16 = 3;
@@ -327,6 +327,8 @@ pub(super) fn standing_code(standing: Standing) -> u8 {
         Standing::Damaged(RecordDamage::Missing) => 1,
         Standing::Damaged(RecordDamage::Substituted) => 2,
         Standing::Damaged(RecordDamage::Unreadable) => 3,
+        Standing::NeedsLogin(NeedsLoginCause::Refused) => 4,
+        Standing::NeedsLogin(NeedsLoginCause::Uncertain) => 5,
     }
 }
 
@@ -336,6 +338,8 @@ pub(super) fn read_standing(code: u8) -> Result<Standing, FrameError> {
         1 => Ok(Standing::Damaged(RecordDamage::Missing)),
         2 => Ok(Standing::Damaged(RecordDamage::Substituted)),
         3 => Ok(Standing::Damaged(RecordDamage::Unreadable)),
+        4 => Ok(Standing::NeedsLogin(NeedsLoginCause::Refused)),
+        5 => Ok(Standing::NeedsLogin(NeedsLoginCause::Uncertain)),
         _ => Err(invalid_credentials()),
     }
 }

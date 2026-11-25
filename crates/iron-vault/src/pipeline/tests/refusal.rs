@@ -54,6 +54,13 @@ fn no_record() -> PipelineRefusal {
     }
 }
 
+fn needs_login() -> PipelineRefusal {
+    PipelineRefusal::NeedsLogin {
+        route: route("brave"),
+        credential: credential("brave"),
+    }
+}
+
 fn kind() -> PipelineRefusal {
     KindError::SlotMismatch {
         kind: "static",
@@ -114,6 +121,7 @@ fn every_variant_has_its_status_body_and_headers() {
         (not_found(&token), 404, "not found"),
         (unavailable(), 503, "service unavailable"),
         (no_record(), 503, "service unavailable"),
+        (needs_login(), 503, "service unavailable"),
         (kind(), 503, "service unavailable"),
         (target(), 400, "bad request"),
         (PipelineRefusal::Method, 400, "bad request"),
@@ -141,6 +149,7 @@ fn a_500_is_answered_exactly_when_the_refusal_is_a_defect() {
         not_found(&token),
         unavailable(),
         no_record(),
+        needs_login(),
         kind(),
         target(),
         PipelineRefusal::Method,
@@ -228,6 +237,7 @@ fn every_refusal_maps_to_its_reason_code() {
         (sanitize(), ReasonCode::AmbiguousFraming),
         (rate_limited(), ReasonCode::RateLimited),
         (no_record(), ReasonCode::CredentialUnavailable),
+        (needs_login(), ReasonCode::CredentialNeedsLogin),
         (kind(), ReasonCode::CredentialUnusable),
         (AssembleError::ForeignMarker.into(), ReasonCode::ForeignMarker),
         (AssembleError::MalformedMarker.into(), ReasonCode::MalformedMarker),

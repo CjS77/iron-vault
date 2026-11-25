@@ -181,21 +181,27 @@ fn route_fault_line(route: &RouteFault) -> String {
     format!("route {}: unavailable ({})", route.name, route.kind)
 }
 
-/// One credential's line: its standing, and for a damaged one the routes it leaves unavailable.
+/// One credential's line: its standing, and for a damaged one or one that needs login the routes it leaves unavailable.
 fn credential_line(credential: &CredentialStanding) -> String {
     let name = &credential.name;
+    let routes = || unavailable_routes(credential);
     match credential.standing {
         Standing::Healthy => format!("credential {name}: healthy"),
-        Standing::Damaged(damage) => {
-            let routes = credential
-                .unavailable_routes
-                .iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join(", ");
-            let routes = if routes.is_empty() { "none".to_owned() } else { routes };
-            format!("credential {name}: damaged ({damage}); unavailable routes: {routes}")
-        }
+        Standing::Damaged(damage) => format!("credential {name}: damaged ({damage}); unavailable routes: {}", routes()),
+        Standing::NeedsLogin(cause) => format!("credential {name}: needs login ({cause}); unavailable routes: {}", routes()),
+    }
+}
+
+/// The routes `credential` leaves unavailable, joined by commas, or `none`.
+fn unavailable_routes(credential: &CredentialStanding) -> String {
+    match credential.unavailable_routes.is_empty() {
+        true => "none".to_owned(),
+        false => credential
+            .unavailable_routes
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(", "),
     }
 }
 

@@ -8,7 +8,7 @@ use crate::deployment::DeploymentProfile;
 use crate::secret_types_tests::MARKER;
 use crate::service_context::{HostUnlockOutcome, HostUnlockRefusal};
 use crate::service_state::{AdminOperation, FailureReason, ServiceState};
-use crate::standing::{CredentialStanding, RouteFault, RouteFaultKind, Standing};
+use crate::standing::{CredentialStanding, NeedsLoginCause, RouteFault, RouteFaultKind, Standing};
 use iron_vault_policy::caller_token::CALLER_TOKEN_LEN;
 use iron_vault_policy::{CallerToken, CredentialKind, Port, TokenHash};
 use iron_vault_store::{ApproverId, RecipientRole, RecordDamage, RecordId, UtcSecond, VaultId};
@@ -520,6 +520,8 @@ fn credential_standing() -> impl Strategy<Value = CredentialStanding> {
         Just(Standing::Damaged(RecordDamage::Missing)),
         Just(Standing::Damaged(RecordDamage::Substituted)),
         Just(Standing::Damaged(RecordDamage::Unreadable)),
+        Just(Standing::NeedsLogin(NeedsLoginCause::Refused)),
+        Just(Standing::NeedsLogin(NeedsLoginCause::Uncertain)),
     ];
     (name(), standing, prop::collection::vec(name(), 0..4)).prop_map(|(name, standing, unavailable_routes)| CredentialStanding {
         name,

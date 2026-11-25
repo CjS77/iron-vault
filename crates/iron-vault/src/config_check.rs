@@ -48,6 +48,7 @@ use crate::audit::config::{record_recovery, record_unverified_publish};
 use crate::audit::corruption::open_vault;
 use crate::audit::{AuditEvent, CheckFailed};
 use crate::deployment::DeploymentProfile;
+use crate::service_catalog::ServiceCatalog;
 use crate::service_state::{FailureReason, UnavailableReason};
 use crate::serving_snapshot::{ServingSnapshot, SnapshotError};
 use crate::standing::{CredentialStanding, RouteFault};
@@ -401,7 +402,8 @@ pub fn validate_config(bytes: &[u8]) -> Result<ValidatedConfig, InvalidConfig> {
     ValidatedConfig::try_from(parsed).map_err(InvalidConfig::Validation)
 }
 
-/// Parses, validates and activates `bytes` against `vault`'s credential catalog.
+/// Parses, validates and activates `bytes` against `vault`'s credential catalog, as the service serves it: a record that
+/// needs login is unusable.
 pub(crate) fn activate_config(bytes: &[u8], vault: &Vault, accounts: &impl AccountDirectory) -> Result<ActivePolicy, InvalidConfig> {
-    activate(&validate_config(bytes)?, vault, accounts).map_err(InvalidConfig::Activation)
+    activate(&validate_config(bytes)?, &ServiceCatalog::new(vault), accounts).map_err(InvalidConfig::Activation)
 }

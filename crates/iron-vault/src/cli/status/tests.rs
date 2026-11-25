@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 use iron_vault::hardening::MemoryProtection;
 use iron_vault::service_context::HostUnlockOutcome;
-use iron_vault::standing::RouteFaultKind;
+use iron_vault::standing::{NeedsLoginCause, RouteFaultKind};
 use iron_vault_store::{RecordDamage, UtcSecond, VaultId};
 
 use super::*;
@@ -82,6 +82,8 @@ fn a_ready_service_lists_each_credential_in_the_order_given() {
     let credentials = vec![
         credential("brave", Standing::Damaged(RecordDamage::Missing), &["brave", "brave-alt"]),
         credential("fx", Standing::Healthy, &[]),
+        credential("github", Standing::NeedsLogin(NeedsLoginCause::Refused), &[]),
+        credential("gmail", Standing::NeedsLogin(NeedsLoginCause::Uncertain), &["gmail"]),
         credential("venice", Standing::Damaged(RecordDamage::Unreadable), &[]),
     ];
     let text = render(&ready(credentials), alice);
@@ -97,6 +99,8 @@ fn a_ready_service_lists_each_credential_in_the_order_given() {
          recovery last checked: unknown (no check record yet)\n\
          credential brave: damaged (missing); unavailable routes: brave, brave-alt\n\
          credential fx: healthy\n\
+         credential github: needs login (refused); unavailable routes: none\n\
+         credential gmail: needs login (uncertain); unavailable routes: gmail\n\
          credential venice: damaged (unreadable); unavailable routes: none\n"
     );
 }

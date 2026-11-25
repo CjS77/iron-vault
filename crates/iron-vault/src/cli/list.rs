@@ -31,11 +31,12 @@ fn hosts(summary: &RecordSummary) -> String {
     origins.collect::<Vec<_>>().join(",")
 }
 
-/// `healthy`, or `damaged (<damage>)`.
+/// `healthy`, `damaged (<damage>)` or `needs login (<cause>)`.
 fn standing_text(standing: Standing) -> String {
     match standing {
         Standing::Healthy => "healthy".to_owned(),
         Standing::Damaged(damage) => format!("damaged ({damage})"),
+        Standing::NeedsLogin(cause) => format!("needs login ({cause})"),
     }
 }
 

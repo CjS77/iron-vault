@@ -5,6 +5,8 @@ use super::super::{Decoded, Frame, FrameKind, put_frame};
 use super::*;
 use iron_vault_store::RecordDamage;
 
+use crate::standing::{NeedsLoginCause, Standing};
+
 fn response_frame(entries: &[u8], open: u8) -> Vec<u8> {
     let mut body = Vec::new();
     fields::put(&mut body, TAG_COMMAND, &9u16.to_be_bytes());
@@ -132,8 +134,10 @@ fn a_list_too_long_for_one_frame_is_refused_never_truncated() {
 }
 
 #[test]
-fn a_healthy_entry_without_its_summary_is_not_encoded() {
-    assert_eq!(encoded(Some(vec![entry("a", Standing::Healthy, None)])), Err(INVALID_ENTRIES));
+fn a_loaded_entry_without_its_summary_is_not_encoded() {
+    [Standing::Healthy, Standing::NeedsLogin(NeedsLoginCause::Uncertain)]
+        .into_iter()
+        .for_each(|standing| assert_eq!(encoded(Some(vec![entry("a", standing, None)])), Err(INVALID_ENTRIES)));
 }
 
 #[test]

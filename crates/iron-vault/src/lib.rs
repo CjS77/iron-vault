@@ -41,6 +41,7 @@ pub mod request_server;
 #[cfg(target_os = "linux")]
 pub mod request_socket;
 pub mod scrub;
+pub mod service_catalog;
 // The service context serves its request listeners on tokio, which this crate depends on only on Linux.
 #[cfg(target_os = "linux")]
 pub mod service_context;

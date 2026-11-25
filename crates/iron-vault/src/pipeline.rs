@@ -164,6 +164,16 @@ pub enum PipelineRefusal {
     /// A rate limit is exhausted, or the limiter does not know the route or caller.
     #[error(transparent)]
     Charge(#[from] ChargeError),
+    /// The route is unavailable because its credential is an OAuth account record that needs login
+    /// ([oauth.md § Needs login](../../../design/oauth.md#needs-login)). Told apart from other unavailable routes so the
+    /// owner's log says that a new login, not a repair, brings it back.
+    #[error("route {route} is unavailable: credential {credential} needs login")]
+    NeedsLogin {
+        /// The route authorized.
+        route: RouteName,
+        /// The credential the route names.
+        credential: CredentialName,
+    },
     /// The vault holds no healthy record for the route's credential: it is missing or damaged.
     #[error("route {route} has no healthy record for credential {credential}")]
     NoHealthyRecord {
@@ -206,6 +216,8 @@ trait Sources {
     fn limiter(&self) -> &RateLimiter;
     /// The healthy record named `credential`.
     fn record(&self, credential: &CredentialName) -> Option<&CredentialRecord>;
+    /// Returns `true` if and only if the record named `credential` needs login.
+    fn needs_login(&self, credential: &CredentialName) -> bool;
 }
 
 impl Sources for ServingSnapshot {
@@ -219,6 +231,10 @@ impl Sources for ServingSnapshot {
 
     fn record(&self, credential: &CredentialName) -> Option<&CredentialRecord> {
         ServingSnapshot::record(self, credential)
+    }
+
+    fn needs_login(&self, credential: &CredentialName) -> bool {
+        ServingSnapshot::needs_login(self, credential).is_some()
     }
 }
 
@@ -234,9 +250,9 @@ fn run(
     let RequestHead { method, target, headers } = head;
     let caller = identify_caller(policy, tags.listener(), tags.peer_uid(), &headers)?;
     identified.caller = Some(caller.clone());
-    let authorized = authorize_request(policy, &caller, &method, &target).inspect_err(|refusal| {
-        identified.route = refused_route(policy, refusal);
-    })?;
+    let authorized = authorize_request(policy, &caller, &method, &target)
+        .inspect_err(|refusal| identified.route = refused_route(policy, refusal))
+        .map_err(|refusal| needs_login(sources, refusal))?;
     // Looked up before sanitizing, so every later refusal can name the route and credential, and before the charge, so
     // nothing that can fail runs after it except resolution onward.
     let route = selected_route(policy, &authorized)?;
@@ -302,6 +318,21 @@ fn refused_route(policy: &ActivePolicy, refusal: &PipelineRefusal) -> Option<(Ro
             policy.config().routes().get(route).map(|config| selected(route, config))
         }
         _ => None,
+    }
+}
+
+/// Turns an unavailable route whose credential needs login into [`PipelineRefusal::NeedsLogin`]; any other refusal is
+/// returned as it is. A route unavailable for its pinned CA as well still needs a login before it can serve.
+fn needs_login(sources: &impl Sources, refusal: PipelineRefusal) -> PipelineRefusal {
+    let PipelineRefusal::Authz(AuthzError::Unavailable { route }) = &refusal else {
+        return refusal;
+    };
+    match sources.policy().config().routes().get(route).map(RouteConfig::credential) {
+        Some(credential) if sources.needs_login(credential) => PipelineRefusal::NeedsLogin {
+            route: route.clone(),
+            credential: credential.clone(),
+        },
+        _ => refusal,
     }
 }
 

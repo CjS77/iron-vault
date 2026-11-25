@@ -88,7 +88,7 @@ impl PipelineRefusal {
             Self::Authz(AuthzError::Forbidden { .. }) => 403,
             Self::Authz(AuthzError::NotFound) => 404,
             Self::Charge(ChargeError::Limited(_)) => 429,
-            Self::Authz(AuthzError::Unavailable { .. }) | Self::NoHealthyRecord { .. } | Self::Kind(_) => 503,
+            Self::Authz(AuthzError::Unavailable { .. }) | Self::NeedsLogin { .. } | Self::NoHealthyRecord { .. } | Self::Kind(_) => 503,
             Self::Target(_) | Self::Method | Self::Sanitize(_) => 400,
             Self::Assemble(AssembleError::ForeignMarker | AssembleError::MalformedMarker) => 400,
             // §15 has no row for these: only a service defect reaches them, so `500` is the honest status. This list
@@ -121,6 +121,7 @@ impl PipelineRefusal {
             Self::Charge(error) => charge_label(error),
             Self::Unauthenticated(_)
             | Self::Authz(_)
+            | Self::NeedsLogin { .. }
             | Self::NoHealthyRecord { .. }
             | Self::Kind(_)
             | Self::Target(_)

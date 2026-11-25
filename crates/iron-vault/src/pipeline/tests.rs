@@ -235,6 +235,10 @@ impl Sources for TestSources {
         self.looked_up.borrow_mut().push(credential.to_string());
         self.records.get(credential)
     }
+
+    fn needs_login(&self, credential: &CredentialName) -> bool {
+        self.records.get(credential).and_then(crate::service_catalog::needs_login).is_some()
+    }
 }
 
 fn tags(listener: &str, peer_uid: Option<u32>) -> ConnectionTags {

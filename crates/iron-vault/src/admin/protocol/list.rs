@@ -8,7 +8,7 @@ use iron_vault_policy::{CredentialKind, Host, Port};
 use super::fields::{self, Field, exact, read_flag};
 use super::status::{put_name, read_standing, standing_code, take_in, take_name_in};
 use super::{AdminResponse, FrameError};
-use crate::standing::{CredentialStanding, RecordSummary, Standing};
+use crate::standing::{CredentialStanding, RecordSummary};
 
 const TAG_COMMAND: u16 = super::body::TAG_COMMAND;
 const TAG_OPEN: u16 = 2;
@@ -48,7 +48,7 @@ fn encode_entries(credentials: &[CredentialStanding]) -> Result<Vec<u8>, FrameEr
         put_name(&mut out, credential.name.as_str());
         out.push(standing_code(credential.standing));
         let summary = credential.summary.as_ref();
-        if (credential.standing == Standing::Healthy) != summary.is_some() {
+        if credential.standing.loaded() != summary.is_some() {
             return Err(INVALID_ENTRIES);
         }
         out.push(summary.map_or(Ok(KIND_UNKNOWN), |summary| kind_code(summary.kind))?);
@@ -68,15 +68,15 @@ fn decode_entries(mut rest: &[u8]) -> Result<Vec<CredentialStanding>, FrameError
     std::iter::from_fn(|| (!rest.is_empty()).then(|| take_entry(&mut rest))).collect()
 }
 
-/// Takes one entry from the front of `rest`. A damaged record has no kind and no origins; a healthy one has a kind and
-/// at least one origin.
+/// Takes one entry from the front of `rest`. A damaged record has no kind and no origins; one that loaded, healthy or
+/// needing login, has a kind and at least one origin.
 fn take_entry(rest: &mut &[u8]) -> Result<CredentialStanding, FrameError> {
     let name = take_name_in(TAG_ENTRIES, rest)?;
     let [standing, kind, count] = *take_in(TAG_ENTRIES, rest, 3)?.first_chunk::<3>().ok_or(INVALID_ENTRIES)?;
     let standing = read_standing(standing).map_err(|_| INVALID_ENTRIES)?;
-    let summary = match (standing, read_kind(kind)?) {
-        (Standing::Damaged(_), None) if count == 0 => None,
-        (Standing::Healthy, Some(kind)) if count > 0 => Some(RecordSummary {
+    let summary = match (standing.loaded(), read_kind(kind)?) {
+        (false, None) if count == 0 => None,
+        (true, Some(kind)) if count > 0 => Some(RecordSummary {
             kind,
             origins: (0..count).map(|_| take_origin(rest)).collect::<Result<_, _>>()?,
         }),

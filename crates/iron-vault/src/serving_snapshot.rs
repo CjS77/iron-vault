@@ -31,8 +31,9 @@ use iron_vault_store::{ApproverId, CredentialRecord, OpenReport, RecordId, Vault
 use tokio::sync::oneshot;
 use tokio_util::sync::{CancellationToken, WaitForCancellationFutureOwned};
 
+use crate::service_catalog::{ServiceCatalog, needs_login};
 use crate::service_state::{FailureReason, UnavailableReason};
-use crate::standing::{CredentialStanding, RecordSummary, RouteFault, RouteFaultKind, Standing};
+use crate::standing::{CredentialStanding, NeedsLoginCause, RecordSummary, RouteFault, RouteFaultKind, Standing};
 use crate::upstream::clients::UpstreamClients;
 
 /// The active policy, the vault's healthy records, the upstream clients and the rate limiter for one activation.
@@ -56,7 +57,7 @@ pub struct ServingSnapshot {
 }
 
 /// Why a policy and a vault cannot form one snapshot: whether a route is unavailable through its credential disagrees
-/// with whether the vault holds a healthy record for it.
+/// with whether the vault holds a healthy record for it that may serve.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SnapshotError {
     /// The policy does not mark the route's credential unusable, but the vault has no healthy record for it, so a
@@ -87,19 +88,21 @@ impl ServingSnapshot {
     /// Joins the four parts, after checking that `policy` was activated against `vault`'s catalog.
     ///
     /// Activation records no fingerprint of its catalog, so the check uses what the policy does expose: a route is
-    /// unavailable through its credential exactly when the vault holds no healthy record for it. A route unavailable
+    /// unavailable through its credential exactly when the vault holds no healthy record for it that may serve, one that
+    /// needs login counting as none ([`ServiceCatalog`]). A route unavailable
     /// only through its pinned CA has a healthy record. This catches a policy activated against another vault, or
     /// before a record was damaged or repaired: the mix that would send a request to a route with no record to resolve.
     /// It cannot tell apart two vaults with the same healthy names, and it does not compare permitted origins or kinds.
     /// The clients and the limiter carry no identity to check.
     pub fn new(policy: ActivePolicy, vault: Vault, clients: UpstreamClients, limiter: RateLimiter) -> Result<Self, SnapshotError> {
+        let catalog = ServiceCatalog::new(&vault);
         let mismatch = policy
             .config()
             .routes()
             .iter()
             .map(|(name, route)| {
                 let usable = !policy.is_unavailable_for(name, UnavailableCause::CredentialUnusable);
-                (name, usable, vault.record(route.credential()).is_some())
+                (name, usable, catalog.usable(route.credential()).is_some())
             })
             .find(|(_, usable, healthy)| usable != healthy);
         match mismatch {
@@ -145,10 +148,15 @@ impl ServingSnapshot {
         &self.policy
     }
 
-    /// Returns the healthy record named `credential`, or `None` when it is missing or damaged. A request resolves the
-    /// slot value and its permitted origins from this one record.
+    /// Returns the healthy record named `credential`, or `None` when it is missing, damaged or needs login. A request
+    /// resolves the slot value and its permitted origins from this one record.
     pub fn record(&self, credential: &CredentialName) -> Option<&CredentialRecord> {
-        self.vault.record(credential)
+        ServiceCatalog::new(&self.vault).usable(credential)
+    }
+
+    /// Returns why the record named `credential` needs login, or `None` when it does not, or did not load.
+    pub fn needs_login(&self, credential: &CredentialName) -> Option<NeedsLoginCause> {
+        self.vault.record(credential).and_then(needs_login)
     }
 
     /// Lists every credential the vault manifest lists, in name order, with its standing and the routes that standing
@@ -167,11 +175,19 @@ impl ServingSnapshot {
             .into_iter()
             .map(|name| CredentialStanding {
                 name: name.clone(),
-                standing: opened.damaged().get(name).copied().map_or(Standing::Healthy, Standing::Damaged),
+                standing: self.standing_of(name, opened),
                 unavailable_routes: self.unavailable_routes_of(name),
                 summary: self.vault.record(name).map(summary_of),
             })
             .collect()
+    }
+
+    /// Returns the standing of the credential `name`: damaged as the open report found it, else needs login or healthy.
+    fn standing_of(&self, name: &CredentialName, opened: &OpenReport) -> Standing {
+        match opened.damaged().get(name) {
+            Some(damage) => Standing::Damaged(*damage),
+            None => self.needs_login(name).map_or(Standing::Healthy, Standing::NeedsLogin),
+        }
     }
 
     /// Maps every credential the vault manifest lists, damaged ones included, to its record ID, for a vault change's
@@ -234,7 +250,7 @@ impl ServingSnapshot {
 /// change on this catalog, and activates the approved config against the result.
 impl CredentialCatalog for ServingSnapshot {
     fn entry(&self, name: &CredentialName) -> CatalogEntry {
-        self.vault.entry(name)
+        ServiceCatalog::new(&self.vault).entry(name)
     }
 }
 
