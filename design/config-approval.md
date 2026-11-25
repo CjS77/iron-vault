@@ -557,6 +557,16 @@ The order is fixed, so the same two configs always give the same text:
     [approval signer is rotated](approval-signers.md). With no active config the line never appears, even for the
     committed digest: after [`import`](migration-bundle.md#the-config) the committed config was approved for another
     host, so the summary lists all of it as added.
+11. **Accounts**: after every other section, including the lines of items 9 and 10, one line per route of the pending
+    config whose credential is an [OAuth account record](oauth.md#records) that loaded:
+    `route <route>: credential <name> reaches "<display name>" (issuer "<issuer>", subject "<subject>") through client
+    <client>`, with `client unknown` when the manifest lists no record with the ID the account names. It is not a diff:
+    a first login asks for no owner presence, so a compromised CLI could paste back a code for an account it controls,
+    and this approval is the owner's first sight of whose account each route reaches
+    ([oauth.md § Threats](oauth.md#threats)). The section is read from the vault, not the two configs, so the command
+    adds it beside the header. A damaged account record cannot serve, so it has no line; with no such route the section
+    is left out. It is not counted in the headline. The display name, issuer and subject are provider text, so they are
+    quoted, with quotes, backslashes, control and non-ASCII characters escaped as Rust's `escape_default` does.
 
 Within each section, entries are in name order (`BTreeMap` order). Each entry is marked `+` added, `-` removed or `~`
 changed. Every configured name is printed through the configured-name escaping, so a hostile name cannot forge a

@@ -972,10 +972,14 @@ The credential list is one entry per credential in the vault manifest, in creden
 
 A healthy credential makes no route unavailable. A credential that [needs login](oauth.md#needs-login) carries its
 cause: *refused* when the provider refused its refresh token, *uncertain* when its record was found with the refresh
-marker set. An [unusable](glossary.md#terms) OAuth account record carries why it cannot serve although it loaded: its
-client record is missing, damaged or not an OAuth client record, or one of its permitted origins is outside the client
-definition's `resource_hosts` ([oauth.md](oauth.md#failures)). An account record that is both unusable and marked shows
-as unusable, since a login through the same client and origins would be refused.
+marker set. The config check finds a marker that is set; a cause a refresh learns afterwards is held only in its
+[token slot](oauth.md#where-the-token-lives), so the service reads the slots on each `status` and `list` while it serves, and
+reports a credential the check found healthy with the slot's cause and every route that names it as unavailable.
+
+An [unusable](glossary.md#terms) OAuth account record carries why it cannot serve although it loaded: its client record
+is missing, damaged or not an OAuth client record, or one of its permitted origins is outside the client definition's
+`resource_hosts` ([oauth.md](oauth.md#failures)). An account record that is both unusable and marked shows as unusable,
+since a login through the same client and origins would be refused.
 
 The credential list shares the [64 KiB frame bound](#frame) with the rest of the report. A report that would not fit
 is never truncated; `status` has no error to give for it yet, so the service closes the connection, which the CLI
@@ -1026,18 +1030,46 @@ entries. One entry per credential in the vault manifest, in credential-name orde
 | 1 | name length `n`, 1 to 64 |
 | `n` | credential name |
 | 1 | standing, with the codes of the [credential list](#status) |
-| 1 | kind: `0` unknown because the record is damaged, `1` static, `2` basic, `3` oauth_client |
+| 1 | kind: `0` unknown because the record is damaged, `1` static, `2` basic, `3` oauth_client, `4` oauth_refresh |
 | 1 | origin count `o`: `0` for a damaged record |
 | `o` times | host length (1 byte), the host, then the `u16` port, in ascending host and port order |
-| kind `3` only | token host length (1 byte), then the host of the token endpoint the client's provider definition names |
+| kind `3` only | the client details below |
+| kind `4` only | the account details below |
 
 A damaged record's origins cannot be trusted, so a damaged entry has kind `0` and no origins; a healthy entry, and one
-that needs login or is unusable (its record loaded), has a kind and at least one origin. A decoder refuses any other combination,
-including an origin count above `0` with kind `0`. The token host tells the owner whose app a client record is; an OAuth
-account record has no kind code yet, so `list` refuses to encode one rather than misreport it.
+that needs login or is unusable (its record loaded), has a kind and at least one origin. A decoder refuses any other
+combination, including an origin count above `0` with kind `0`.
+
+An OAuth client record's details tell the owner whose app it is and how its provider treats refresh tokens:
+
+| Size | Part |
+|---|---|
+| 1 | token host length `t` |
+| `t` | the host of the token endpoint the client's provider definition names |
+| 1 | rotation: `1` never, `2` always |
+
+An OAuth account record's details tell the owner whose account each route that names it reaches, and through which
+client record. None of it is secret; the display name and issuer are provider text, which the CLI escapes:
+
+| Size | Part |
+|---|---|
+| 1 | client name length `c`, 0 to 64: `0` when the manifest lists no record with the ID the account names |
+| `c` | the client record's credential name |
+| 2 | `u16` display name length `d`, 1 to 512 |
+| `d` | the verified account's display name, UTF-8 without control characters |
+| 2 | `u16` issuer length `i`, 1 to 512 |
+| `i` | the verified account's issuer, UTF-8 without control characters |
+| 2 | `u16` scopes length `s`, `0` when no scope was granted |
+| `s` | the granted scopes, in ascending order, joined by single spaces (the form of [RFC 6749 §3.3](https://www.rfc-editor.org/rfc/rfc6749#section-3.3)) |
+
+The subject is left out: the display name and issuer are what the owner recognizes, and the approval summary shows the
+subject before any route reaches the account ([config-approval.md](config-approval.md#approval-summary)). A decoder
+refuses details that break these bounds, a scope that is not a valid scope, and scopes out of order or repeated.
 
 The encoded entries must fit the 64 KiB frame bound. If they would not, the service answers `list-too-large`, naming
-the count, and never sends a truncated list.
+the count, and never sends a truncated list. An account entry's details take at most 1,095 bytes beside its scopes, so
+the bound still holds dozens of account records; a vault whose scopes would not fit gets `list-too-large`, never a
+shortened scope list.
 
 ### Admin response: error (kind 5)
 
@@ -1274,8 +1306,13 @@ byte-identical. It exits `0` when the service is Ready and `4` for any other sta
 `iron-vault list` prints one line per credential to stdout, in credential-name order: `<name>  <kind>  <host:port,...>
 <standing>`, the fields separated by two spaces. The standing is `healthy`, `damaged (<damage>)`, `needs login
 (<cause>)` or `unusable (<cause>)`; a needs-login cause is `refused` or `uncertain`, an unusable cause `client missing`,
-`client damaged`, `not a client record` or `origin outside resource hosts`. A damaged record prints `unknown` for its kind and hosts. An OAuth client
-record's kind names its token endpoint's host: `oauth_client (token <host>)`. With no open vault it prints `credentials:
+`client damaged`, `not a client record` or `origin outside resource hosts`. A damaged record prints `unknown` for its
+kind and hosts. An OAuth client record's kind names its token endpoint's host and rotation: `oauth_client (token
+<host>, rotation <never|always>)`. An OAuth account record's kind names its client record, verified account and granted
+scopes: `oauth_refresh (client <name>, account "<display name>", issuer "<issuer>", scopes <scope> ...)`, with `client
+unknown` when the manifest lists no such record and `scopes none` when none was granted. The display name and issuer
+are provider text, so they are quoted, with quotes, backslashes, control and non-ASCII characters escaped as Rust's
+`escape_default` does: a crafted name cannot pass for another field or line. With no open vault it prints `credentials:
 unknown while the vault is locked` and exits `4`; an open vault with no credentials prints nothing and exits `0`. The
 output is a function of the service's list, so two runs on the same state are byte-identical.
 

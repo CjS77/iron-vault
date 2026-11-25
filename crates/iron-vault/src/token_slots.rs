@@ -31,7 +31,7 @@
 //! withdrawal epoch (a lock, a failed config check, Unavailable) it closes the set: every slot is dropped, and a request
 //! still running on a withdrawn snapshot cannot put one back, nor use a token a refresh brings after the close.
 //!
-//! The needs-login cause a slot learns is in memory only; `status` and `list` do not show it yet (K-416).
+//! The needs-login cause a slot learns is in memory only; `status` and `list` read it from the slots on each report.
 
 mod refresh;
 mod rotation;

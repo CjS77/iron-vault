@@ -145,7 +145,8 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
             Some(identity) if inner.state.admin_allows(AdminOperation::VaultChange) => Arc::clone(identity),
             _ => return Err(VaultChangeRefusal::WrongState(inner.state)),
         };
-        let summary = RecordSummary::of(&material, &origins);
+        // `add` refuses an account record, the one kind that names another record.
+        let summary = RecordSummary::of(&material, &origins, |_| None);
         let written = self.write_on_blocking_pool(identity, name.clone(), material, origins).await;
         match written {
             Written::Added(record_id) => {
@@ -194,7 +195,7 @@ fn log_committed(summary: &VaultChangeSummary, changed: &CredentialChanged) {
 /// Logs a committed `add`: an OAuth client record as its enrollment, naming its token endpoint's host, and any other
 /// record with its kind and origins.
 fn log_added(name: &CredentialName, record_id: RecordId, summary: &RecordSummary) {
-    match &summary.token_host {
+    match summary.token_host() {
         Some(token_host) => OAuthClientAdded {
             credential: name,
             token_host,

@@ -5,7 +5,8 @@ use super::super::{Decoded, Frame, FrameKind, put_frame};
 use super::*;
 use iron_vault_store::RecordDamage;
 
-use crate::standing::{NeedsLoginCause, Standing, UnusableCause};
+use crate::standing::{AccountSummary, ClientSummary, NeedsLoginCause, OAuthSummary, Standing, UnusableCause};
+use iron_vault_policy::Rotation;
 
 fn response_frame(entries: &[u8], open: u8) -> Vec<u8> {
     let mut body = Vec::new();
@@ -54,8 +55,42 @@ fn healthy_entry(name: &str, kind: CredentialKind, origins: &[(&str, u16)]) -> C
         .iter()
         .map(|(host, port)| (host.parse().unwrap(), Port::try_from(*port).unwrap()))
         .collect();
-    let token_host = (kind == CredentialKind::OAuthClient).then(|| "oauth2.googleapis.com".parse().unwrap());
-    entry(name, Standing::Healthy, Some(RecordSummary { kind, origins, token_host }))
+    let oauth = match kind {
+        CredentialKind::OAuthClient => Some(OAuthSummary::Client(ClientSummary {
+            token_host: "oauth2.googleapis.com".parse().unwrap(),
+            rotation: Rotation::Never,
+        })),
+        CredentialKind::OAuthRefresh => Some(OAuthSummary::Account(account_summary(Some("google"), &["email", "openid"]))),
+        _ => None,
+    };
+    entry(name, Standing::Healthy, Some(RecordSummary { kind, origins, oauth }))
+}
+
+fn account_summary(client: Option<&str>, scopes: &[&str]) -> AccountSummary {
+    AccountSummary {
+        client: client.map(|name| name.parse().unwrap()),
+        display_name: "alice@example.com".to_owned(),
+        issuer: "https://accounts.google.com".to_owned(),
+        scopes: scopes.iter().map(|scope| (*scope).to_owned().try_into().unwrap()).collect(),
+    }
+}
+
+/// The bytes an account entry `a` with one origin `h:443` carries, `details` after its origins.
+fn account_entry_bytes(standing: u8, details: &[u8]) -> Vec<u8> {
+    let mut entries = vec![1, b'a', standing, 4, 1, 1, b'h', 0x01, 0xbb];
+    entries.extend(details);
+    entries
+}
+
+/// An account's details on the wire: client name, display name, issuer and scopes.
+fn account_details(client: &str, display: &str, issuer: &str, scopes: &str) -> Vec<u8> {
+    let mut out = vec![u8::try_from(client.len()).unwrap()];
+    out.extend(client.as_bytes());
+    [display, issuer, scopes].iter().for_each(|text| {
+        out.extend(u16::try_from(text.len()).unwrap().to_be_bytes());
+        out.extend(text.as_bytes());
+    });
+    out
 }
 
 fn arbitrary_entry() -> impl Strategy<Value = CredentialStanding> {
@@ -63,7 +98,8 @@ fn arbitrary_entry() -> impl Strategy<Value = CredentialStanding> {
     let kind = prop_oneof![
         Just(CredentialKind::Static),
         Just(CredentialKind::Basic),
-        Just(CredentialKind::OAuthClient)
+        Just(CredentialKind::OAuthClient),
+        Just(CredentialKind::OAuthRefresh)
     ];
     let host = prop_oneof![
         "[a-z][a-z0-9]{0,20}\\.example",
@@ -82,7 +118,42 @@ fn arbitrary_entry() -> impl Strategy<Value = CredentialStanding> {
             healthy_entry(&name, kind, &origins)
         }),
         (name, damage).prop_map(|(name, damage)| entry(&name, Standing::Damaged(damage), None)),
+        (name, arbitrary_account(), arbitrary_loaded_standing()).prop_map(|(name, account, standing)| {
+            let mut entry = healthy_entry(&name, CredentialKind::OAuthRefresh, &[("h.example", 443)]);
+            entry.summary.as_mut().unwrap().oauth = Some(OAuthSummary::Account(account));
+            entry.standing = standing;
+            entry
+        }),
+        (name, arbitrary_loaded_standing()).prop_map(|(name, standing)| {
+            let mut entry = healthy_entry(&name, CredentialKind::OAuthClient, &[("h.example", 443)]);
+            entry.standing = standing;
+            entry
+        }),
     ]
+}
+
+/// A standing of a record that loaded but does not serve: needing login or unusable, with each cause.
+fn arbitrary_loaded_standing() -> impl Strategy<Value = Standing> {
+    prop_oneof![
+        Just(Standing::NeedsLogin(NeedsLoginCause::Refused)),
+        Just(Standing::NeedsLogin(NeedsLoginCause::Uncertain)),
+        Just(Standing::Unusable(UnusableCause::ClientMissing)),
+        Just(Standing::Unusable(UnusableCause::ClientDamaged)),
+        Just(Standing::Unusable(UnusableCause::NotAClient)),
+        Just(Standing::Unusable(UnusableCause::OriginOutsideResourceHosts)),
+    ]
+}
+
+fn arbitrary_account() -> impl Strategy<Value = AccountSummary> {
+    let client = prop::option::of("[a-z][a-z0-9_-]{0,63}");
+    let text = "[ -~\u{a0}-\u{ff}]{1,40}";
+    let scopes = prop::collection::btree_set("[!#-\\[\\]-~]{1,20}", 0..4);
+    (client, text, text, scopes).prop_map(|(client, display_name, issuer, scopes)| AccountSummary {
+        client: client.map(|name| name.parse().unwrap()),
+        display_name,
+        issuer,
+        scopes: scopes.into_iter().map(|scope| scope.try_into().unwrap()).collect(),
+    })
 }
 
 proptest! {
@@ -157,27 +228,98 @@ fn an_oauth_client_entry_carries_its_token_host_after_its_origins() {
     entries.extend(b"google");
     entries.extend([0, 3, 1, 1, b'h', 0x01, 0xbb, 21]);
     entries.extend(b"oauth2.googleapis.com");
+    entries.push(1);
     assert_eq!(bytes, response_frame(&entries, 1));
     assert_eq!(listed(decoded(&bytes).unwrap()), Some(vec![entry]));
-    assert_eq!(
-        decoded(&response_frame(&entries[..entries.len() - 22], 1)).err(),
-        Some(INVALID_ENTRIES)
-    );
+    [1, 23].into_iter().for_each(|cut| {
+        let truncated = response_frame(&entries[..entries.len() - cut], 1);
+        assert_eq!(decoded(&truncated).err(), Some(INVALID_ENTRIES), "cut {cut}");
+    });
+    *entries.last_mut().unwrap() = 3;
+    assert_eq!(decoded(&response_frame(&entries, 1)).err(), Some(INVALID_ENTRIES));
 }
 
 #[test]
-fn a_token_host_on_the_wrong_kind_or_missing_from_a_client_is_not_encoded() {
-    let mut client = healthy_entry("a", CredentialKind::OAuthClient, &[("h", 443)]);
-    client.summary.as_mut().unwrap().token_host = None;
-    let mut static_entry = healthy_entry("a", CredentialKind::Static, &[("h", 443)]);
-    static_entry.summary.as_mut().unwrap().token_host = Some("h".parse().unwrap());
-    [client, static_entry]
-        .into_iter()
-        .for_each(|entry| assert_eq!(encoded(Some(vec![entry])), Err(INVALID_ENTRIES)));
+fn oauth_details_that_do_not_match_the_kind_are_not_encoded() {
+    let client_details = healthy_entry("a", CredentialKind::OAuthClient, &[("h", 443)])
+        .summary
+        .unwrap()
+        .oauth;
+    let account_details = healthy_entry("a", CredentialKind::OAuthRefresh, &[("h", 443)])
+        .summary
+        .unwrap()
+        .oauth;
+    let mismatches = [
+        (CredentialKind::OAuthClient, None),
+        (CredentialKind::OAuthClient, account_details.clone()),
+        (CredentialKind::OAuthRefresh, None),
+        (CredentialKind::OAuthRefresh, client_details.clone()),
+        (CredentialKind::Static, client_details),
+        (CredentialKind::Basic, account_details),
+    ];
+    mismatches.into_iter().for_each(|(kind, oauth)| {
+        let mut entry = healthy_entry("a", kind, &[("h", 443)]);
+        entry.summary.as_mut().unwrap().oauth = oauth;
+        assert_eq!(encoded(Some(vec![entry])), Err(INVALID_ENTRIES), "{kind:?}");
+    });
 }
 
 #[test]
-fn an_oauth_account_entry_is_not_encoded_until_the_wire_names_its_kind() {
-    let entry = healthy_entry("a", CredentialKind::OAuthRefresh, &[("api.github.com", 443)]);
-    assert_eq!(encoded(Some(vec![entry])), Err(INVALID_ENTRIES));
+fn an_oauth_account_entry_carries_its_client_verified_account_and_scopes_after_its_origins() {
+    let mut entry = healthy_entry("a", CredentialKind::OAuthRefresh, &[("h", 443)]);
+    entry.standing = Standing::NeedsLogin(NeedsLoginCause::Refused);
+    let details = account_details("google", "alice@example.com", "https://accounts.google.com", "email openid");
+    let bytes = encoded(Some(vec![entry.clone()])).unwrap();
+    assert_eq!(bytes, response_frame(&account_entry_bytes(4, &details), 1));
+    assert_eq!(listed(decoded(&bytes).unwrap()), Some(vec![entry]));
+}
+
+#[test]
+fn an_unusable_oauth_account_entry_carries_its_cause_then_its_account_details() {
+    let causes = [
+        (UnusableCause::ClientMissing, 6),
+        (UnusableCause::ClientDamaged, 7),
+        (UnusableCause::NotAClient, 8),
+        (UnusableCause::OriginOutsideResourceHosts, 9),
+    ];
+    let details = account_details("google", "alice@example.com", "https://accounts.google.com", "email openid");
+    causes.into_iter().for_each(|(cause, code)| {
+        let mut entry = healthy_entry("a", CredentialKind::OAuthRefresh, &[("h", 443)]);
+        entry.standing = Standing::Unusable(cause);
+        let bytes = encoded(Some(vec![entry.clone()])).unwrap();
+        assert_eq!(bytes, response_frame(&account_entry_bytes(code, &details), 1), "{cause:?}");
+        assert_eq!(listed(decoded(&bytes).unwrap()), Some(vec![entry]));
+    });
+}
+
+#[test]
+fn an_account_without_a_client_in_the_manifest_or_scopes_round_trips() {
+    let mut entry = healthy_entry("a", CredentialKind::OAuthRefresh, &[("h", 443)]);
+    entry.summary.as_mut().unwrap().oauth = Some(OAuthSummary::Account(account_summary(None, &[])));
+    let bytes = encoded(Some(vec![entry.clone()])).unwrap();
+    let details = account_details("", "alice@example.com", "https://accounts.google.com", "");
+    assert_eq!(bytes, response_frame(&account_entry_bytes(0, &details), 1));
+    assert_eq!(listed(decoded(&bytes).unwrap()), Some(vec![entry]));
+}
+
+#[test]
+fn malformed_account_details_are_refused() {
+    let issuer = "https://accounts.google.com";
+    let malformed = [
+        account_details("google", "", issuer, "openid"),
+        account_details("google", "a\nb", issuer, "openid"),
+        account_details("google", &"x".repeat(513), issuer, "openid"),
+        account_details("google", "alice", issuer, "openid email"),
+        account_details("google", "alice", issuer, "email email"),
+        account_details("google", "alice", issuer, "email  openid"),
+        account_details("google", "alice", issuer, " email"),
+        account_details("Google", "alice", issuer, "email"),
+    ];
+    malformed.iter().for_each(|details| {
+        let frame = response_frame(&account_entry_bytes(0, details), 1);
+        assert_eq!(decoded(&frame).err(), Some(INVALID_ENTRIES), "{details:?}");
+    });
+    let valid = account_details("google", "alice", issuer, "email");
+    let truncated = account_entry_bytes(0, &valid[..valid.len() - 1]);
+    assert_eq!(decoded(&response_frame(&truncated, 1)).err(), Some(INVALID_ENTRIES));
 }

@@ -38,6 +38,8 @@
 //! is dropped meanwhile. A caller dropped before `commit` takes the context mutex releases it with the review, and the
 //! task never starts.
 
+mod accounts;
+
 use std::sync::Arc;
 
 use iron_vault_policy::{ActivePolicy, ApprovalSummary, ValidatedConfig, summarize};
@@ -131,6 +133,8 @@ pub struct ApprovalReview<'a, F> {
     pending: PendingConfig,
     approval: ApprovalState,
     summary: ApprovalSummary,
+    /// The accounts section, which follows the summary's body: not a diff, so the headline does not count it.
+    accounts: String,
     /// The pinned approvers in approver order: step 2 asks the first and lets the owner switch through the rest.
     approvers: Vec<PinnedApprover>,
 }
@@ -169,6 +173,7 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
             service_wide,
             started,
             summary: summary_of(active.as_ref(), policy.config(), &approval, pending.digest()),
+            accounts: accounts::accounts_section(policy.config(), &vault),
             pending,
             approval,
             approvers,
@@ -225,18 +230,20 @@ fn summary_of(
 }
 
 impl<F: StoreFs + Send + Sync + 'static> ApprovalReview<'_, F> {
-    /// Returns what the owner reviews before confirming: the header, then the summary's sections.
+    /// Returns what the owner reviews before confirming: the header, the summary's sections, then the verified account
+    /// of each route that names an OAuth account record.
     pub fn summary(&self) -> String {
         let committed = self
             .approval
             .committed()
             .map_or_else(|| "none".to_owned(), |(version, _)| version.to_string());
         format!(
-            "Approval summary\nvault: {}\nversion to commit: {}\nconfig digest: {}\ncommitted version: {committed}\n{}",
+            "Approval summary\nvault: {}\nversion to commit: {}\nconfig digest: {}\ncommitted version: {committed}\n{}{}",
             self.approval.vault_id(),
             self.version(),
             self.pending.digest(),
             self.summary.render(),
+            self.accounts,
         )
     }
 
@@ -331,6 +338,7 @@ impl<F: StoreFs + Send + Sync + 'static> ApprovalReview<'_, F> {
             pending,
             approval,
             summary,
+            accounts,
             approvers: _,
         } = self;
         let inner = Arc::clone(&service.inner).lock_owned().await;
@@ -347,6 +355,7 @@ impl<F: StoreFs + Send + Sync + 'static> ApprovalReview<'_, F> {
             pending,
             approval,
             summary,
+            accounts,
             approver,
             signer,
         };
@@ -372,6 +381,7 @@ struct Transaction<S> {
     pending: PendingConfig,
     approval: ApprovalState,
     summary: ApprovalSummary,
+    accounts: String,
     approver: PinnedApprover,
     signer: S,
 }
@@ -389,6 +399,7 @@ impl<F: StoreFs + Send + Sync + 'static> Settler<F> {
             pending,
             mut approval,
             summary,
+            accounts,
             approver,
             signer,
         } = transaction;
@@ -425,7 +436,7 @@ impl<F: StoreFs + Send + Sync + 'static> Settler<F> {
         ApprovalCompleted {
             version: approved,
             digest,
-            summary: &summary.render(),
+            summary: &format!("{}{accounts}", summary.render()),
             approver: named,
         }
         .emit();

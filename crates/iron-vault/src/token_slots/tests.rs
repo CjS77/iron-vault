@@ -15,6 +15,7 @@ use crate::service_catalog::tests::account;
 use crate::service_state::UnavailableReason;
 use crate::serving_snapshot::tests::{Scratch, parts, policy};
 use crate::serving_snapshot::{Admission, ServingSnapshot, SnapshotHolder};
+use crate::standing::{CredentialStanding, Standing, UnusableCause};
 use crate::upstream::provider::{ProviderError, ProviderResponse};
 
 /// The client record ID the account material from [`account`] names.
@@ -342,23 +343,34 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
+        Self::with_mail("gmail.googleapis.com", mail_origins())
+    }
+
+    /// The fixture with the account record `mail` permitted to reach `origins`, naming the client record `client`
+    /// whose definition lets an account reach only `resource_host`.
+    fn with_mail(resource_host: &str, origins: PermittedOrigins) -> Self {
         let scratch = Scratch::new();
         let lock = StateDirLock::acquire(&scratch.0).unwrap();
         let mut vault = Vault::create(&lock, &OsFs, VaultIdentity::from_secret(IDENTITY)).unwrap();
         let fx = PermittedOrigins::new([("api.fx.example".parse().unwrap(), Port::HTTPS)].into()).unwrap();
         let material = CredentialMaterial::Static { key: "k".into() };
         vault.add(&lock, &OsFs, "key".parse().unwrap(), material, fx).unwrap();
-        let (client, endpoints) = crate::service_catalog::tests::client("gmail.googleapis.com");
+        let (client, endpoints) = crate::service_catalog::tests::client(resource_host);
         let (client, _) = vault.add(&lock, &OsFs, "client".parse().unwrap(), client, endpoints).unwrap();
         let account = crate::service_catalog::tests::account_naming(client, RefreshMarker::Clear);
-        vault.add(&lock, &OsFs, "mail".parse().unwrap(), account, mail_origins()).unwrap();
+        vault.add(&lock, &OsFs, "mail".parse().unwrap(), account, origins).unwrap();
         Self { _scratch: scratch, lock }
     }
 
     /// A snapshot of the vault as a config check opens it.
     fn snapshot(&self) -> ServingSnapshot {
+        self.snapshot_routing("fx", "key")
+    }
+
+    /// A snapshot whose one route `route` names `credential`.
+    fn snapshot_routing(&self, route: &str, credential: &str) -> ServingSnapshot {
         let (vault, _) = Vault::open(&self.lock, &OsFs, VaultIdentity::from_secret(IDENTITY)).unwrap();
-        let policy = policy("fx", "key", &vault);
+        let policy = policy(route, credential, &vault);
         let (clients, limiter) = parts(&policy);
         ServingSnapshot::new(policy, vault, clients, limiter).unwrap()
     }
@@ -448,4 +460,78 @@ async fn a_lock_during_a_refresh_leaves_no_token_usable() {
     let record = snapshot.record(&"mail".parse().unwrap()).unwrap().id();
     assert!(snapshot.token_slots().existing(record).is_none());
     assert!(snapshot.token_slots().is_closed());
+}
+
+/// The fixture with a route `gmail` that its account record `mail` may reach, through a client whose resource host is
+/// `client_host`.
+fn gmail_snapshot_through(client_host: &str) -> (Fixture, ServingSnapshot) {
+    let origins = PermittedOrigins::new([("api.gmail.example".parse().unwrap(), Port::HTTPS)].into()).unwrap();
+    let fixture = Fixture::with_mail(client_host, origins);
+    let snapshot = fixture.snapshot_routing("gmail", "mail");
+    (fixture, snapshot)
+}
+
+/// The fixture with a route `gmail` that its healthy account record `mail` may reach.
+fn gmail_snapshot() -> (Fixture, ServingSnapshot) {
+    gmail_snapshot_through("api.gmail.example")
+}
+
+/// Makes the token slot of the loaded record `mail` learn that it needs login, as a refresh refused by the provider does.
+async fn learn_needs_login(snapshot: &ServingSnapshot) {
+    let provider = Provider::answering([invalid_grant()]);
+    let account = snapshot.loaded_record(&"mail".parse().unwrap()).unwrap();
+    let refused = snapshot.token_slots().acquire(account, &client_record("google"), &provider).await;
+    assert_eq!(refused.unwrap_err(), AcquireRefusal::NeedsLogin(NeedsLoginCause::Refused));
+}
+
+/// A standing as a config check found it: healthy, making no route unavailable.
+fn healthy(name: &str) -> CredentialStanding {
+    CredentialStanding {
+        name: name.parse().unwrap(),
+        standing: Standing::Healthy,
+        unavailable_routes: Vec::new(),
+        summary: None,
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_needs_login_the_slot_learnt_shows_in_the_standings_with_the_routes_naming_the_record() {
+    let (_fixture, snapshot) = gmail_snapshot();
+    let checked = [healthy("key"), healthy("mail")];
+    assert_eq!(snapshot.with_slot_causes(&checked), checked);
+
+    learn_needs_login(&snapshot).await;
+
+    let mail = CredentialStanding {
+        standing: Standing::NeedsLogin(NeedsLoginCause::Refused),
+        unavailable_routes: vec!["gmail".parse().unwrap()],
+        ..healthy("mail")
+    };
+    assert_eq!(snapshot.with_slot_causes(&checked), [healthy("key"), mail]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_damaged_needing_login_or_unusable_standing_is_left_as_the_check_found_it_though_its_slot_needs_login() {
+    let (_fixture, snapshot) = gmail_snapshot();
+    learn_needs_login(&snapshot).await;
+    let checked = [
+        CredentialStanding {
+            standing: Standing::Damaged(iron_vault_store::RecordDamage::Missing),
+            ..healthy("key")
+        },
+        CredentialStanding {
+            standing: Standing::NeedsLogin(NeedsLoginCause::Uncertain),
+            ..healthy("mail")
+        },
+    ];
+    assert_eq!(snapshot.with_slot_causes(&checked), checked);
+
+    let (_unusable_fixture, unusable) = gmail_snapshot_through("gmail.googleapis.com");
+    assert!(unusable.record(&"mail".parse().unwrap()).is_none(), "mail reaches an origin outside its client's resource hosts");
+    learn_needs_login(&unusable).await;
+    let checked = [CredentialStanding {
+        standing: Standing::Unusable(UnusableCause::OriginOutsideResourceHosts),
+        ..healthy("mail")
+    }];
+    assert_eq!(unusable.with_slot_causes(&checked), checked);
 }

@@ -5,10 +5,11 @@
 //! wire format.
 //!
 //! No type here can hold a secret value, a record digest or a CA's path, so a report built from them cannot leak one.
-//! Permitted origins are held only for a healthy record, and only `list` sends them.
+//! Permitted origins, and an OAuth record's account and client details, are held only for a record that loaded, and only
+//! `list` sends them.
 
-use iron_vault_kinds::CredentialMaterial;
-use iron_vault_policy::{CredentialKind, CredentialName, Host, Port, RouteName};
+use iron_vault_kinds::{CredentialMaterial, RecordId, Scope};
+use iron_vault_policy::{CredentialKind, CredentialName, Host, Port, Rotation, RouteName};
 use iron_vault_store::{PermittedOrigins, RecordDamage};
 
 /// One credential's standing and the routes it makes unavailable ([glossary: *Credential standing*](../../../design/glossary.md#terms)).
@@ -25,30 +26,84 @@ pub struct CredentialStanding {
     pub summary: Option<RecordSummary>,
 }
 
-/// What `list` shows of a healthy record beyond its name: the kind, the permitted origins and, for an OAuth client
-/// record, its token endpoint's host; never material.
+/// What `list` shows of a record that loaded, beyond its name: the kind, the permitted origins and, for an OAuth record,
+/// what tells the owner whose app or account it is; never material.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecordSummary {
     /// The record's kind.
     pub kind: CredentialKind,
     /// The permitted origins in ascending order, at least one.
     pub origins: Vec<(Host, Port)>,
-    /// The host of the token endpoint an OAuth client record's provider definition names, which tells the owner whose
-    /// app it is; `None` for every other kind.
-    pub token_host: Option<Host>,
+    /// What an OAuth client or account record adds; `None` for every other kind.
+    pub oauth: Option<OAuthSummary>,
+}
+
+/// What `list` shows of an OAuth record beyond its kind and origins.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OAuthSummary {
+    /// An OAuth client record.
+    Client(ClientSummary),
+    /// An OAuth account record.
+    Account(AccountSummary),
+}
+
+/// What tells the owner whose app an OAuth client record is, and how its refresh behaves.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClientSummary {
+    /// The host of the token endpoint the record's provider definition names.
+    pub token_host: Host,
+    /// Whether the provider rotates refresh tokens.
+    pub rotation: Rotation,
+}
+
+/// Whose account an OAuth account record reaches, through which client, with which grant
+/// ([oauth.md § Threats](../../../design/oauth.md#threats), under account substitution). The display name and issuer
+/// are provider text: every renderer escapes them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AccountSummary {
+    /// The name of the client record the account names by record ID; `None` when the manifest lists no record with it.
+    pub client: Option<CredentialName>,
+    /// The verified account's display name.
+    pub display_name: String,
+    /// The verified account's issuer.
+    pub issuer: String,
+    /// The granted scopes, in ascending order; GitHub App user tokens grant none.
+    pub scopes: Vec<Scope>,
 }
 
 impl RecordSummary {
-    /// Summarizes a record that holds `material` and may reach `origins`.
-    pub fn of(material: &CredentialMaterial, origins: &PermittedOrigins) -> Self {
-        let token_host = match material {
-            CredentialMaterial::OAuthClient(client) => Some(client.provider().token().origin().0),
+    /// Summarizes a record that holds `material` and may reach `origins`. `client_name` names the record with a record
+    /// ID, for an account record's client.
+    pub fn of(
+        material: &CredentialMaterial,
+        origins: &PermittedOrigins,
+        client_name: impl FnOnce(RecordId) -> Option<CredentialName>,
+    ) -> Self {
+        let oauth = match material {
+            CredentialMaterial::OAuthClient(client) => Some(OAuthSummary::Client(ClientSummary {
+                token_host: client.provider().token().origin().0,
+                rotation: client.provider().rotation(),
+            })),
+            CredentialMaterial::OAuthAccount(account) => Some(OAuthSummary::Account(AccountSummary {
+                client: client_name(account.client()),
+                display_name: account.account().display_name().to_owned(),
+                issuer: account.account().issuer().to_owned(),
+                scopes: account.scopes().iter().cloned().collect(),
+            })),
             _ => None,
         };
         Self {
             kind: material.kind(),
             origins: origins.iter().cloned().collect(),
-            token_host,
+            oauth,
+        }
+    }
+
+    /// Returns the token endpoint's host of an OAuth client record, and `None` for every other kind.
+    pub fn token_host(&self) -> Option<&Host> {
+        match &self.oauth {
+            Some(OAuthSummary::Client(client)) => Some(&client.token_host),
+            _ => None,
         }
     }
 }

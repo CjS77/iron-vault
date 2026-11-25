@@ -2,7 +2,8 @@
 //! `login` over an OAuth account record (design/oauth.md § Login steps 6 and 8): the same account replaces the record
 //! with no owner presence; another account or client, or an added scope or origin, shows the change and needs owner
 //! presence, and leaves the record as it was without it. A name holding another kind of record is refused, and `rm` and
-//! `replace` refuse a client record an account record names, even one that needs login.
+//! `replace` refuse a client record an account record names, even one that needs login. An approval summary shows the
+//! verified account a route reaches through an account record.
 
 #![cfg(target_os = "linux")]
 
@@ -13,7 +14,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use common::approval_harness::{
-    APPROVAL_PASSPHRASE, Fixture, WRONG_PASSPHRASE, captured_logs, converse, error_code, identity, send, serve_admin,
+    APPROVAL_PASSPHRASE, Fixture, WRONG_PASSPHRASE, approve, captured_logs, converse, error_code, identity, send, serve_admin,
 };
 use iron_vault::admin::protocol::{AdminRequest, AdminResponse, ErrorCode, Frame, LoginOutcome, RequestedOrigin};
 use iron_vault::service_context::ServiceContext;
@@ -386,4 +387,28 @@ async fn a_ready_service_dropped_with_an_account_record_releases_its_state_lock(
 
     assert_eq!(restarted.state().await, ServiceState::Ready);
     assert!(record_named(&fixture, "gmail_dropped").is_some());
+}
+
+#[tokio::test]
+async fn an_approval_summary_shows_the_verified_account_a_route_reaches() {
+    const CREDENTIAL: &str = "gmail_approved";
+    let fixture = Fixture::new().await;
+    let (service, _) = signed_in(&fixture, CREDENTIAL, &[]).await;
+    let config = fixture
+        .config_with("gmail", CREDENTIAL)
+        .lines()
+        .map(|line| match line.starts_with("upstream = ") {
+            true => "upstream = \"https://gmail.googleapis.com\"\n".to_owned(),
+            false => format!("{line}\n"),
+        })
+        .collect::<String>();
+
+    let exchanged = approve(&service, &config, &["no"]).await;
+
+    assert_eq!(error_code(&exchanged.response), ErrorCode::Declined);
+    let line = format!(
+        "accounts:\n  route gmail: credential {CREDENTIAL} reaches \"{NAOMI}\" (issuer \"https://accounts.google.com\", subject \
+         \"108204268033311374519\") through client google_client\n"
+    );
+    assert!(exchanged.notices.contains(&line), "{}", exchanged.notices);
 }

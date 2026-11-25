@@ -104,7 +104,7 @@ fn healthy() -> CredentialStanding {
         summary: Some(RecordSummary {
             kind: CredentialKind::Static,
             origins: vec![origin("api.fx.example", 443)],
-            token_host: None,
+            oauth: None,
         }),
     }
 }

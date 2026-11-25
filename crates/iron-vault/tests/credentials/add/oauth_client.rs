@@ -154,7 +154,7 @@ async fn an_owner_written_definition_is_sealed_and_listed_with_its_token_host() 
     let entry = listed.iter().find(|credential| credential.name.as_str() == "acme_client").unwrap();
     let summary = entry.summary.as_ref().unwrap();
     assert_eq!(summary.kind, CredentialKind::OAuthClient);
-    assert_eq!(summary.token_host.as_ref().map(ToString::to_string).as_deref(), Some("localhost"));
+    assert_eq!(summary.token_host().map(ToString::to_string).as_deref(), Some("localhost"));
 }
 
 #[tokio::test]

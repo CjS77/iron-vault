@@ -83,9 +83,11 @@ pub enum SnapshotError {
     },
 }
 
-/// The kind and permitted origins of a healthy record, without its material.
-fn summary_of(record: &CredentialRecord) -> RecordSummary {
-    RecordSummary::of(record.material(), record.origins())
+/// The kind and permitted origins of a record that loaded, and an OAuth record's details, without its material. An
+/// account record's client is named from `vault`'s manifest.
+fn summary_of(vault: &Vault, record: &CredentialRecord) -> RecordSummary {
+    let client_name = |id| vault.manifest().entries().get(&id).map(|entry| entry.name().clone());
+    RecordSummary::of(record.material(), record.origins(), client_name)
 }
 
 impl ServingSnapshot {
@@ -249,8 +251,43 @@ impl ServingSnapshot {
                 name: name.clone(),
                 standing: self.standing_of(name, opened),
                 unavailable_routes: self.unavailable_routes_of(name),
-                summary: self.vault.record(name).map(summary_of),
+                summary: self.vault.record(name).map(|record| summary_of(&self.vault, record)),
             })
+            .collect()
+    }
+
+    /// Returns `standings` with what the token slots learnt since they were built: a credential the check found healthy
+    /// whose slot has since learnt that it needs login shows that cause, and every route naming it as unavailable
+    /// ([oauth.md § Needs login](../../../design/oauth.md#needs-login)). The cause is in memory only, so `status` and
+    /// `list` read it here, on each report.
+    pub fn with_slot_causes(&self, standings: &[CredentialStanding]) -> Vec<CredentialStanding> {
+        standings.iter().map(|standing| self.with_slot_cause(standing)).collect()
+    }
+
+    fn with_slot_cause(&self, credential: &CredentialStanding) -> CredentialStanding {
+        let learnt = match credential.standing {
+            Standing::Healthy => self
+                .vault
+                .record(&credential.name)
+                .and_then(|record| self.slots.needs_login(record.id())),
+            Standing::Damaged(_) | Standing::NeedsLogin(_) | Standing::Unusable(_) => None,
+        };
+        match learnt {
+            Some(cause) => CredentialStanding {
+                standing: Standing::NeedsLogin(cause),
+                unavailable_routes: self.routes_naming(&credential.name),
+                ..credential.clone()
+            },
+            None => credential.clone(),
+        }
+    }
+
+    /// Lists the routes that name `credential`, in name order.
+    fn routes_naming(&self, credential: &CredentialName) -> Vec<RouteName> {
+        let routes = self.policy.config().routes().iter();
+        routes
+            .filter(|(_, config)| config.credential() == credential)
+            .map(|(route, _)| route.clone())
             .collect()
     }
 

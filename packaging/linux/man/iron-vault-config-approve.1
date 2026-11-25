@@ -2,11 +2,11 @@
 .el .ds Aq '
 .TH iron-vault-config-approve 1  "Iron Vault" "Iron Vault Manual"
 .SH NAME
-iron\-vault\-config\-approve \- Propose FILE as the new config: the service shows its summary, asks for confirmation and the approval passphrase, then commits, publishes and activates it. Stdin is not read for the config, because it carries the answers to the prompts when it is not a terminal
+iron\-vault\-config\-approve \- Propose FILE as the new config: the service shows its summary, asks for confirmation and the approval passphrase, then commits, publishes and activates it. The summary ends with the verified account (display name, issuer and subject) each route reaches through an OAuth account, so you see whose account it is before you sign. Stdin is not read for the config, because it carries the answers to the prompts when it is not a terminal
 .SH SYNOPSIS
 \fBiron\-vault config approve\fR [\fB\-\-admin\-socket\fR] [\fB\-h\fR|\fB\-\-help\fR] <\fIFILE\fR> 
 .SH DESCRIPTION
-Propose FILE as the new config: the service shows its summary, asks for confirmation and the approval passphrase, then commits, publishes and activates it. Stdin is not read for the config, because it carries the answers to the prompts when it is not a terminal
+Propose FILE as the new config: the service shows its summary, asks for confirmation and the approval passphrase, then commits, publishes and activates it. The summary ends with the verified account (display name, issuer and subject) each route reaches through an OAuth account, so you see whose account it is before you sign. Stdin is not read for the config, because it carries the answers to the prompts when it is not a terminal
 .SH OPTIONS
 .TP
 \fB\-\-admin\-socket\fR \fI<PATH>\fR
