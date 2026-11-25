@@ -322,6 +322,36 @@ async fn an_undelivered_rotation_clears_the_marker_and_answers_unavailable() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn an_undelivered_rotation_after_two_rotations_clears_the_marker_with_the_second_rotations_refresh_token() {
+    let disk = Disk::new();
+    let (slots, vault) = (disk.slots(), disk.open());
+    let answers = [
+        rotated("ghu_first", "ghr_v2"),
+        rotated("ghu_second", "ghr_v3"),
+        Err(ProviderError::Connect),
+    ];
+    let provider = Provider::answering(answers);
+    acquire(&slots, &vault, "github-app", &provider).await.unwrap();
+    tokio::time::advance(Duration::from_secs(1801)).await;
+    acquire(&slots, &vault, "github-app", &provider).await.unwrap();
+    tokio::time::advance(Duration::from_secs(3601)).await;
+
+    assert_eq!(
+        acquire(&slots, &vault, "github-app", &provider).await.unwrap_err(),
+        AcquireRefusal::TokenUnavailable
+    );
+
+    // The vault this acquire read still holds the login's refresh token; clearing the marker with it would hand the
+    // next refresh a token the provider already rotated away.
+    assert_eq!(
+        disk.writes()[4..],
+        [held("ghr_v3", RefreshMarker::Set), held("ghr_v3", RefreshMarker::Clear)]
+    );
+    assert_eq!(disk.held(), held("ghr_v3", RefreshMarker::Clear));
+    assert_eq!(provider.calls(), 3);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_failed_marker_write_sends_nothing() {
     let disk = Disk::new();
     disk.fail_write(0);
