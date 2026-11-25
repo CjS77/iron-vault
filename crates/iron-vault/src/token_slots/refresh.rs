@@ -47,6 +47,8 @@ pub enum RefreshFailure {
     /// The request failed the provider request check, so nothing was sent: the client record's definition or origins
     /// do not allow it.
     RequestCheck,
+    /// A rotating refresh could not write its refresh marker, so nothing was sent.
+    MarkerWrite,
     /// The request certainly never reached the provider.
     NotDelivered,
     /// The request may have reached the provider, but no answer arrived.
@@ -68,6 +70,7 @@ impl RefreshFailure {
         match self {
             Self::Refused => "refused",
             Self::RequestCheck => "request_check",
+            Self::MarkerWrite => "marker_write",
             Self::NotDelivered => "not_delivered",
             Self::MaybeDelivered => "maybe_delivered",
             Self::ServerError(_) => "server_error",
@@ -81,7 +84,7 @@ impl RefreshFailure {
         match self {
             Self::ServerError(status) | Self::ProviderError(status) => Some(status),
             Self::Unparseable(status) => status,
-            Self::Refused | Self::RequestCheck | Self::NotDelivered | Self::MaybeDelivered => None,
+            Self::Refused | Self::RequestCheck | Self::MarkerWrite | Self::NotDelivered | Self::MaybeDelivered => None,
         }
     }
 
@@ -114,7 +117,21 @@ pub(super) async fn send(
     refresh_token: &SecretString,
     provider: &impl ProviderSender,
 ) -> Result<NewTokens, RefreshFailure> {
-    let request = checked_request(pair, refresh_token).map_err(|_: ProviderRequestError| RefreshFailure::RequestCheck)?;
+    exchange(pair, request(pair, refresh_token)?, provider).await
+}
+
+/// Builds the refresh request of `refresh_token`, checked, without sending it. A rotating refresh builds it before it
+/// writes the refresh marker, so a request the check refuses never leaves a marker behind.
+pub(super) fn request(pair: &OAuthPair<'_>, refresh_token: &SecretString) -> Result<CheckedProviderRequest, RefreshFailure> {
+    checked_request(pair, refresh_token).map_err(|_: ProviderRequestError| RefreshFailure::RequestCheck)
+}
+
+/// Sends `request`, once, and reads the answer.
+pub(super) async fn exchange(
+    pair: &OAuthPair<'_>,
+    request: CheckedProviderRequest,
+    provider: &impl ProviderSender,
+) -> Result<NewTokens, RefreshFailure> {
     let response = provider.send_provider(request).await.map_err(RefreshFailure::of_exchange)?;
     read(pair, &response)
 }

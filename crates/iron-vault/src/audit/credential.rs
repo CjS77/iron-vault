@@ -223,7 +223,8 @@ impl AuditEvent for ShortSecretWritten<'_> {
 }
 
 /// `credential.refreshed`: a refresh put a new access token in an account record's token slot. WARN when the provider
-/// also sent a refresh token: it is held in the slot only, so a restart loses it and refreshes with the record's.
+/// also sent a refresh token that no write stored: it is held in the slot only, so a restart loses it and refreshes with
+/// the record's.
 #[derive(Debug, Clone, Copy)]
 pub struct Refreshed<'a> {
     /// The account record's credential name.
@@ -232,20 +233,22 @@ pub struct Refreshed<'a> {
     pub client: &'a CredentialName,
     /// Whether the provider sent a refresh token.
     pub rotated: bool,
+    /// Whether a refresh token newer than the record's is held in the slot only, because no write stored it.
+    pub in_memory_only: bool,
 }
 
 impl AuditEvent for Refreshed<'_> {
     const NAME: EventName = EventName("credential.refreshed");
 
     fn emit(&self) {
-        let (credential, client) = (self.credential.as_str(), self.client.as_str());
-        match self.rotated {
+        let (credential, client, rotated) = (self.credential.as_str(), self.client.as_str(), self.rotated);
+        match self.in_memory_only {
             false => tracing::info!(
                 target: AUDIT_TARGET,
                 event = Self::NAME.as_str(),
                 credential,
                 client,
-                rotated = false,
+                rotated,
                 "an access token was refreshed",
             ),
             true => tracing::warn!(
@@ -253,10 +256,37 @@ impl AuditEvent for Refreshed<'_> {
                 event = Self::NAME.as_str(),
                 credential,
                 client,
-                rotated = true,
+                rotated,
                 "an access token was refreshed; the provider sent a new refresh token, which is held in memory only",
             ),
         }
+    }
+}
+
+/// `credential.refresh-write-failed`: a rotating refresh succeeded at the provider, but the write that stores its refresh
+/// token failed. The slot holds the access token back, so the record's routes answer `503` until a retried write lands.
+#[derive(Debug, Clone, Copy)]
+pub struct RefreshWriteFailed<'a> {
+    /// The account record's credential name.
+    pub credential: &'a CredentialName,
+    /// The credential name of the client record it names.
+    pub client: &'a CredentialName,
+    /// Why the write failed.
+    pub error_kind: &'a ErrorKindLabel,
+}
+
+impl AuditEvent for RefreshWriteFailed<'_> {
+    const NAME: EventName = EventName("credential.refresh-write-failed");
+
+    fn emit(&self) {
+        tracing::error!(
+            target: AUDIT_TARGET,
+            event = Self::NAME.as_str(),
+            credential = self.credential.as_str(),
+            client = self.client.as_str(),
+            error_kind = self.error_kind.as_str(),
+            "a rotated refresh token could not be written; its access token is held back until a retried write stores it",
+        );
     }
 }
 

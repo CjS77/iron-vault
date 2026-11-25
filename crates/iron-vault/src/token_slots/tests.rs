@@ -20,18 +20,18 @@ use crate::upstream::provider::{ProviderError, ProviderResponse};
 /// The client record ID the account material from [`account`] names.
 const CLIENT: &str = "16fd2706-8baf-433b-82eb-8c7fada847da";
 const ACCOUNT: &str = "6ecd8c99-4036-403d-bf84-cf8400f67836";
-const IDENTITY: &str = "AGE-SECRET-KEY-1QYPQXPQ9QCRSSZG2PVXQ6RS0ZQG3YYC5Z5TPWXQERGD3C8G7RUSQGPQYEE";
-const HOUR: Duration = Duration::from_secs(3600);
+pub(super) const IDENTITY: &str = "AGE-SECRET-KEY-1QYPQXPQ9QCRSSZG2PVXQ6RS0ZQG3YYC5Z5TPWXQERGD3C8G7RUSQGPQYEE";
+pub(super) const HOUR: Duration = Duration::from_secs(3600);
 
 /// A provider that answers from a script, after `delay`, and counts the requests it was sent.
-struct Provider {
+pub(super) struct Provider {
     answers: StdMutex<VecDeque<Result<ProviderResponse, ProviderError>>>,
     calls: AtomicUsize,
-    delay: Duration,
+    pub(super) delay: Duration,
 }
 
 impl Provider {
-    fn answering(answers: impl IntoIterator<Item = Result<ProviderResponse, ProviderError>>) -> Self {
+    pub(super) fn answering(answers: impl IntoIterator<Item = Result<ProviderResponse, ProviderError>>) -> Self {
         Self {
             answers: StdMutex::new(answers.into_iter().collect()),
             calls: AtomicUsize::new(0),
@@ -39,7 +39,7 @@ impl Provider {
         }
     }
 
-    fn calls(&self) -> usize {
+    pub(super) fn calls(&self) -> usize {
         self.calls.load(AtomicOrdering::SeqCst)
     }
 }
@@ -56,16 +56,16 @@ impl ProviderSender for Provider {
     }
 }
 
-fn token(value: &str) -> Result<ProviderResponse, ProviderError> {
+pub(super) fn token(value: &str) -> Result<ProviderResponse, ProviderError> {
     let body = format!(r#"{{"access_token":"{value}","expires_in":3600,"token_type":"Bearer"}}"#);
     Ok(ProviderResponse::of(StatusCode::OK, body.as_bytes()))
 }
 
-fn invalid_grant() -> Result<ProviderResponse, ProviderError> {
+pub(super) fn invalid_grant() -> Result<ProviderResponse, ProviderError> {
     Ok(ProviderResponse::of(StatusCode::BAD_REQUEST, br#"{"error":"invalid_grant"}"#))
 }
 
-fn client_record(provider: &str) -> CredentialRecord {
+pub(super) fn client_record(provider: &str) -> CredentialRecord {
     client_record_as(CLIENT, provider)
 }
 
@@ -85,7 +85,7 @@ fn client_record_as(id: &str, provider: &str) -> CredentialRecord {
     .unwrap()
 }
 
-fn mail_origins() -> PermittedOrigins {
+pub(super) fn mail_origins() -> PermittedOrigins {
     PermittedOrigins::new([("gmail.googleapis.com".parse().unwrap(), Port::HTTPS)].into()).unwrap()
 }
 
@@ -102,7 +102,7 @@ fn account_record() -> CredentialRecord {
 }
 
 /// The access token's text.
-fn text(acquired: &Result<AcquiredToken, AcquireRefusal>) -> &str {
+pub(super) fn text(acquired: &Result<AcquiredToken, AcquireRefusal>) -> &str {
     acquired.as_ref().unwrap().token().expose_secret()
 }
 
@@ -276,7 +276,7 @@ async fn a_record_with_its_refresh_marker_set_needs_login_without_a_refresh() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_rotating_provider_is_unavailable_until_the_rotation_transaction() {
+async fn a_rotating_provider_is_not_refreshed_by_a_set_that_cannot_write() {
     let (slots, account, client) = (TokenSlots::new(), account_record(), client_record("github-app"));
     let provider = Provider::answering([]);
 

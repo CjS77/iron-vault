@@ -371,7 +371,7 @@ fn a_wrong_state_unlock_refusal_is_recorded() {
 }
 
 /// Every event of this module, for the test that no event records a constant field.
-pub(super) const NAMES: [EventName; 29] = [
+pub(super) const NAMES: [EventName; 30] = [
     AdminCommandRead::NAME,
     AdminRefused::NAME,
     VaultInitialized::NAME,
@@ -389,6 +389,7 @@ pub(super) const NAMES: [EventName; 29] = [
     CredentialRemoved::NAME,
     Refreshed::NAME,
     RefreshFailed::NAME,
+    RefreshWriteFailed::NAME,
     CredentialNeedsLogin::NAME,
     ShortSecretWritten::NAME,
     CommitUncertain::NAME,
@@ -727,14 +728,23 @@ fn recipient_added_escapes_the_owner_label_and_a_failure_carries_its_write_detai
 
 /// Emits the token slot events, each optional field both set and left out.
 fn emit_refresh_events(name: &CredentialName) {
-    [false, true].into_iter().for_each(|rotated| {
-        Refreshed {
-            credential: name,
-            client: name,
-            rotated,
-        }
-        .emit();
-    });
+    [(false, false), (true, false), (true, true)]
+        .into_iter()
+        .for_each(|(rotated, in_memory_only)| {
+            Refreshed {
+                credential: name,
+                client: name,
+                rotated,
+                in_memory_only,
+            }
+            .emit();
+        });
+    RefreshWriteFailed {
+        credential: name,
+        client: name,
+        error_kind: &ErrorKindLabel::fixed("permission_denied"),
+    }
+    .emit();
     [RefreshFailure::NotDelivered, RefreshFailure::ServerError(503)]
         .into_iter()
         .for_each(|failure| {
@@ -760,6 +770,7 @@ fn token_slot_events_name_the_records_and_fixed_labels_only() {
         credential: &account,
         client: &client,
         rotated: false,
+        in_memory_only: false,
     };
     let quiet = record_of(quiet, "INFO", &["credential", "client", "rotated"]);
     assert_eq!(
@@ -767,12 +778,30 @@ fn token_slot_events_name_the_records_and_fixed_labels_only() {
         (Some("mail"), Some("google-client"))
     );
     assert_eq!(quiet["rotated"], false);
-    let rotated = Refreshed {
+    let rotated = |in_memory_only| Refreshed {
         credential: &account,
         client: &client,
         rotated: true,
+        in_memory_only,
     };
-    assert_eq!(record_of(rotated, "WARN", &["credential", "client", "rotated"])["rotated"], true);
+    assert_eq!(
+        record_of(rotated(false), "INFO", &["credential", "client", "rotated"])["rotated"],
+        true
+    );
+    assert_eq!(
+        record_of(rotated(true), "WARN", &["credential", "client", "rotated"])["rotated"],
+        true
+    );
+    let kind = ErrorKindLabel::fixed("permission_denied");
+    let write_failed = RefreshWriteFailed {
+        credential: &account,
+        client: &client,
+        error_kind: &kind,
+    };
+    assert_eq!(
+        record_of(write_failed, "ERROR", &["credential", "client", "error_kind"])["error_kind"],
+        "permission_denied"
+    );
     let failed = |failure| RefreshFailed {
         credential: &account,
         client: &client,
