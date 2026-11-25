@@ -397,6 +397,10 @@ sequenceDiagram
    new refresh token in the slot. Only then do waiting requests get the token.
 5. On failure, see [Failures](#failures).
 
+Each write opens a fresh vault with the identity the service was unlocked with, as `add` does, so the serving
+snapshot's vault never changes under the requests reading it. The write runs on the blocking pool and keeps the lock
+until it ends, even if the request that started it goes away.
+
 **A failed completion write.** Once the provider has answered, it may have retired the old refresh token, so the new
 one lives only in the slot until a write stores it. The slot keeps the new refresh token and the new access token, but
 holds the access token back: routes naming the record answer `503` with `token_unavailable`, because the access token
@@ -447,6 +451,7 @@ interval stops a caller that keeps getting `401` from causing a refresh per requ
 | Provider refuses the refresh token (`invalid_grant`, GitHub `bad_refresh_token`) | Needs login, cause *refused*. Rotating: the marker stays set, so it is durable |
 | Refresh request timed out or failed after it may have been delivered | Rotating: needs login, cause *uncertain*. Non-rotating: the request uses the current access token while it is still valid, else gets `503`; retry after the minimum interval |
 | Refresh request certainly not delivered (connect or TLS failure) | Rotating: clear the marker (one more write, carrying the refresh token step 3 sent). If that write fails, the marker stays set: the slot serves on, the next refresh writes the marker again, and a config check or restart before then finds needs login, cause *uncertain*. Both: the request uses the current access token while it is still valid, else gets `503`; retry after the minimum interval |
+| Rotating: the request that sent the refresh ends before its answer is read (its caller went away) | Needs login, cause *uncertain*, as for a request that may have been delivered: the old refresh token is never sent again |
 | Provider answers 5xx, or a response that doesn't parse | As *certainly not delivered* for `rotation = "never"`; as *uncertain* for `always` |
 | Record loaded with the marker set | Needs login, cause *uncertain*, unless its token slot holds its access token back ([Rotating refresh](#rotating-refresh)) |
 | Rotating: the completion write fails after the provider answered | The slot keeps the new refresh token and holds the new access token back; routes naming the record answer `503`, `token_unavailable`. The next acquire retries the write and then publishes the token ([A failed completion write](#rotating-refresh)). The marker stays set on disk, so a restart finds needs login, cause *uncertain*. Audited as `credential.refresh-write-failed` |
