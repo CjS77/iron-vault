@@ -93,6 +93,7 @@ struct Claims {
     exp: u64,
     sub: String,
     email: Option<String>,
+    // A JSON boolean only: the string "true" of older Google tokens is refused as malformed, deliberately, so it fails closed.
     email_verified: Option<bool>,
 }
 

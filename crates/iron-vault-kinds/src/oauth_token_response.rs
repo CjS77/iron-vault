@@ -44,7 +44,8 @@ pub struct TokenResponse {
 }
 
 /// The error code a provider answered with, in a token response or a pasted address
-/// ([RFC 6749 §5.2](https://www.rfc-editor.org/rfc/rfc6749#section-5.2), [§4.1.2.1](https://www.rfc-editor.org/rfc/rfc6749#section-4.1.2.1)).
+/// ([RFC 6749 §5.2](https://www.rfc-editor.org/rfc/rfc6749#section-5.2),
+/// [§4.1.2.1](https://www.rfc-editor.org/rfc/rfc6749#section-4.1.2.1)).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProviderError {
     /// `invalid_grant`: the code or refresh token is invalid, expired or revoked.
