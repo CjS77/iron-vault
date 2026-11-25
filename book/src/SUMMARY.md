@@ -37,8 +37,8 @@
 - [Run Iron Vault in Docker Compose](cookbook/compose.md)
 - [Unlock at boot with a TPM](cookbook/tpm-unlock.md)
 - [Move a vault to a new machine](cookbook/move-vault.md)
+- [Log in to an OAuth provider](cookbook/oauth.md)
 - [Not yet available](cookbook/roadmap/index.md)
-    - [Log in to an OAuth provider](cookbook/roadmap/oauth.md)
     - [Restrict what a request may contain](cookbook/roadmap/request-content.md)
     - [Use a YubiKey](cookbook/roadmap/yubikey.md)
     - [Other credential kinds](cookbook/roadmap/credential-kinds.md)
@@ -49,6 +49,7 @@
 
 - [CLI](reference/cli.md)
 - [Configuration](reference/configuration.md)
+- [Provider definitions](reference/provider-definition.md)
 - [Errors](reference/errors.md)
 - [Service states](reference/states.md)
 - [Audit log](reference/audit-log.md)

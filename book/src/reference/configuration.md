@@ -476,12 +476,15 @@ placeholder key in the application is replaced, never forwarded. There are three
 | `{ header = "Authorization", format = "Bearer {}" }` | static       | `Authorization: Bearer <key>`              |
 | `{ query = "app_id" }`                           | static          | `?app_id=<key>`, added to the query        |
 | `"basic"`                                         | basic           | `Authorization: Basic <base64 of user:password>` |
+| `{ header = "Authorization", format = "Bearer {}" }` | OAuth account | `Authorization: Bearer <access token>` |
 
 - **`header`** is an HTTP header name that is not a [reserved header](#reserved-headers). `Authorization` is allowed.
 - **`format`** applies only to a header slot, and defaults to `{}`. It is printable ASCII with exactly one `{}`, where
   the key goes, and no other braces.
 - **`query`** is a parameter name made only of `A-Z a-z 0-9 - . _ ~`.
 - **`"basic"`** is for a credential added with a username and password.
+- An OAuth account record, which [`login`](../cookbook/oauth.md) makes, fills a header slot only, with the access
+  token the service refreshes. An OAuth client record fills no slot, so no route may name it.
 
 | Fault                          | Parser message                                                                                                  |
 |--------------------------------|-----------------------------------------------------------------------------------------------------------------|

@@ -81,7 +81,19 @@ Still to come in v0:
 
 - the v0 release acceptance suite.
 
-Later phases add OAuth login and refresh, more credential kinds (JWT, GitHub App, HMAC, AWS Signature Version 4),
+Done for v1:
+
+- **OAuth login and refresh:** `login` signs a provider account in by paste-back: you open the consent URL in any
+  browser and paste back the address it lands on, and the service redeems the code with a PKCE verifier only it holds.
+  The refresh token stays in an encrypted record; the service refreshes the access token itself and puts it in each
+  request on a route that names the account, so the application holds neither. A provider is a sealed
+  [provider definition](book/src/reference/provider-definition.md), shipped for Google and GitHub Apps; GitHub's
+  rotating refresh tokens are stored crash-safely before use. Neither has had a check against the real provider yet.
+  See the [recipe](book/src/cookbook/oauth.md).
+
+Still to come for v1: request-content restrictions (allow-lists on query parameters and JSON body fields).
+
+Later phases add more credential kinds (JWT, GitHub App, HMAC, AWS Signature Version 4),
 YubiKey recipients with PIN/touch policies, and macOS and Windows services.
 
 ## Use cases
@@ -89,7 +101,7 @@ YubiKey recipients with PIN/touch policies, and macOS and Windows services.
 | Use case                        | What Iron Vault provides                                                                                                                                                                                     |
 |---------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | AI agents and MCP servers       | Use FX, Brave, Venice, and other configured APIs without real keys in agent-readable configuration or environment variables ([recipe](book/src/cookbook/agent-api-key.md))                                   |
-| Naomi back-office applications  | Share installation credentials through isolated routes ([recipe](book/src/cookbook/two-callers.md)); add Google consent and token refresh in the OAuth phase ([planned](book/src/cookbook/roadmap/oauth.md)) |
+| Naomi back-office applications  | Share installation credentials through isolated routes ([recipe](book/src/cookbook/two-callers.md)); sign a Google account in once for Gmail and Calendar ([recipe](book/src/cookbook/oauth.md))             |
 | Shared Linux workstations       | Give each OS account only its own routes, recognised from the connecting account, with no keys in any home directory ([guide](book/src/installation/multiuser-linux.md))                                     |
 | Server and Compose applications | Keep credentials in one protected service while application containers receive only the proxy access they need ([guide](book/src/installation/compose-install.md))                                           |
 | Developer CLI tools             | Avoid provider credentials in application files where a tested base-URL integration supports the complete workflow ([recipe](book/src/cookbook/real-application.md))                                         |
@@ -209,4 +221,5 @@ The user manual is an mdBook in [`book/`](book/src/SUMMARY.md):
 
 Design documents and the [product specification](design/iron-vault-specification.md) are in `design/`. The
 [visual design](design/visual-design.md) covers the logo, typefaces and CSS, and [design reviews](design/reviews/README.md)
-are indexed in `design/reviews/`. The [v0 acceptance index](design/v0-acceptance.md) maps each release check to the tests that show it.
+are indexed in `design/reviews/`. The [v0](design/v0-acceptance.md) and [v1](design/v1-acceptance.md) acceptance indexes map each release check to
+the tests that show it.
