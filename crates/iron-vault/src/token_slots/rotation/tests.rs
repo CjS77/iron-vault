@@ -10,20 +10,24 @@ use http::StatusCode;
 use iron_vault_kinds::{CredentialMaterial, RefreshMarker};
 use iron_vault_policy::{CheckedProviderRequest, CredentialName};
 use iron_vault_store::fault_fs::FaultFs;
-use iron_vault_store::{CredentialRecord, ErrorKindLabel, StateDirLock, Vault, VaultIdentity};
+use iron_vault_store::{CredentialRecord, ErrorKindLabel, INITIAL_CONFIG, RecordId, StateDirLock, Vault, VaultIdentity};
 use secrecy::ExposeSecret;
 use tokio::sync::{Mutex as TokioMutex, OwnedMutexGuard};
 
-use super::super::tests::{IDENTITY, Provider, client_record, invalid_grant, mail_origins, text, token};
+use super::super::tests::{IDENTITY, Provider, client_record_as, invalid_grant, mail_origins, served, text, token};
 use super::{AccountWriter, WriteFailed, WriteFuture};
+use crate::config_check::activate_config;
 use crate::logging::tests::{capture_here, parse};
-use crate::service_catalog::tests::account;
-use crate::serving_snapshot::tests::Scratch;
+use crate::service_catalog::ServiceCatalog;
+use crate::service_catalog::tests::{account_naming, client};
+use crate::service_state::UnavailableReason;
+use crate::serving_snapshot::tests::{NoAccounts, Scratch, parts};
+use crate::serving_snapshot::{ServingSnapshot, SnapshotHolder};
 use crate::standing::NeedsLoginCause;
 use crate::token_slots::{AcquireRefusal, AcquiredToken, ProviderSender, TokenSlots};
 use crate::upstream::provider::{ProviderError, ProviderResponse};
 
-/// A vault on a fault filesystem holding the account record `mail`, written through the [`AccountWriter`] a service
+/// A vault on a fault filesystem holding the account record `mail` and the client record it names, written through the [`AccountWriter`] a service
 /// would give its token slots.
 struct Disk {
     _scratch: Scratch,
@@ -42,8 +46,10 @@ impl Disk {
         let lock = StateDirLock::acquire(&scratch.0).unwrap();
         let fs = FaultFs::new();
         let mut vault = Vault::create(&lock, &fs, identity()).unwrap();
+        let (client, endpoints) = client("gmail.googleapis.com");
+        let client = vault.add(&lock, &fs, "client".parse().unwrap(), client, endpoints).unwrap().0;
         vault
-            .add(&lock, &fs, mail(), account(RefreshMarker::Clear), mail_origins())
+            .add(&lock, &fs, mail(), account_naming(client, RefreshMarker::Clear), mail_origins())
             .unwrap();
         Arc::new(Self {
             _scratch: scratch,
@@ -121,6 +127,12 @@ fn mail() -> CredentialName {
     "mail".parse().unwrap()
 }
 
+/// A client record with the shipped definition `provider` and the record ID that `account` names. The vault's own client
+/// record only lets the account's origins pass the catalog's resource-host check; the refresh runs on `provider`'s definition.
+fn client_named_by(account: &CredentialRecord, provider: &str) -> CredentialRecord {
+    client_record_as(&oauth_account(account).client().to_string(), provider)
+}
+
 fn oauth_account(record: &CredentialRecord) -> &iron_vault_kinds::OAuthAccount {
     match record.material() {
         CredentialMaterial::OAuthAccount(account) => account,
@@ -136,7 +148,11 @@ fn rotated(access_token: &str, refresh_token: &str) -> Result<ProviderResponse, 
 
 async fn acquire(slots: &TokenSlots, vault: &Vault, provider: &str, sender: &impl ProviderSender) -> Result<AcquiredToken, AcquireRefusal> {
     slots
-        .acquire(vault.record(&mail()).unwrap(), &client_record(provider), sender)
+        .acquire(
+            vault.record(&mail()).unwrap(),
+            &client_named_by(vault.record(&mail()).unwrap(), provider),
+            sender,
+        )
         .await
 }
 
@@ -150,6 +166,40 @@ fn event(out: &str, event: &str) -> serde_json::Value {
 
 fn held(refresh_token: &str, marker: RefreshMarker) -> (String, RefreshMarker) {
     (refresh_token.to_owned(), marker)
+}
+
+/// The snapshot a config check builds from `vault` while the slots of `held_back` hold their access tokens back, as
+/// `config_check::run` does, for the store's initial config: it names no route, so only the records matter.
+fn checked(vault: Vault, held_back: BTreeSet<RecordId>) -> ServingSnapshot {
+    let policy = activate_config(INITIAL_CONFIG, &ServiceCatalog::holding_back(&vault, &held_back), &NoAccounts).unwrap();
+    let (clients, limiter) = parts(&policy);
+    ServingSnapshot::holding_back(policy, vault, clients, limiter, held_back).unwrap()
+}
+
+/// A holder serving the vault on disk, whose token slots write through `disk`.
+fn serving(disk: &Arc<Disk>) -> SnapshotHolder {
+    let holder = SnapshotHolder::refusing(UnavailableReason::Checking);
+    holder.serve_writing_through(checked(disk.open(), BTreeSet::new()), Arc::clone(disk) as Arc<dyn AccountWriter>);
+    holder
+}
+
+/// Runs a config check as the service does: it holds the service-wide lock from asking the slots what they hold back
+/// until it serves the snapshot it built from the vault on disk.
+async fn recheck(disk: &Disk, holder: &SnapshotHolder) {
+    let _service_wide = Arc::clone(&disk.service_wide).lock_owned().await;
+    let pause = holder.pause();
+    let held_back = holder.held_back().await;
+    pause.resume(checked(disk.open(), held_back));
+}
+
+/// Acquires `mail`'s token through the snapshot `holder` serves, as a request on a route naming it would.
+async fn acquire_served(holder: &SnapshotHolder, sender: &impl ProviderSender) -> Result<AcquiredToken, AcquireRefusal> {
+    let snapshot = served(holder);
+    let account = snapshot.record(&mail()).expect("the snapshot lends the account record");
+    snapshot
+        .token_slots()
+        .acquire(account, &client_named_by(account, "github-app"), sender)
+        .await
 }
 
 #[tokio::test(start_paused = true)]
@@ -312,12 +362,65 @@ async fn a_failed_completion_write_holds_the_token_back_until_a_retried_write_st
     drop(busy);
 
     // Acquiring against a freshly opened vault, which reads the marked record, while the slot is still in the set: the
-    // slot holding the token back retries the write and serves it. Whether a config check keeps the slot is K-422.
+    // slot holding the token back retries the write and serves it.
     let marked = disk.open();
     assert_eq!(text(&acquire(&slots, &marked, "github-app", &provider).await), "ghu_first");
     assert_eq!(provider.calls(), 1);
     assert_eq!(disk.held(), held("ghr_v2", RefreshMarker::Clear));
     assert!(!read().contains("ghr_v2"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_config_check_after_a_failed_completion_write_keeps_the_slot_and_the_next_acquire_retries_the_write() {
+    let disk = Disk::new();
+    disk.fail_write(1);
+    let holder = serving(&disk);
+    let provider = Provider::answering([rotated("ghu_first", "ghr_v2")]);
+    assert_eq!(
+        acquire_served(&holder, &provider).await.unwrap_err(),
+        AcquireRefusal::TokenUnavailable
+    );
+    assert_eq!(disk.held(), held("1//rt-v1", RefreshMarker::Set));
+
+    recheck(&disk, &holder).await;
+
+    let snapshot = served(&holder);
+    let record = snapshot.record(&mail()).expect("the marked record stays usable").id();
+    assert!(snapshot.token_slots().existing(record).is_some());
+    assert_eq!(snapshot.needs_login(&mail()), None);
+    assert_eq!(text(&acquire_served(&holder, &provider).await), "ghu_first");
+    assert_eq!(disk.held(), held("ghr_v2", RefreshMarker::Clear));
+    // The snapshot's copy is still marked, but the slot's stored refresh token is the one it sends from now on.
+    assert_eq!(text(&acquire_served(&holder, &provider).await), "ghu_first");
+    assert_eq!(provider.calls(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_config_check_finds_a_marked_record_with_no_held_back_slot_needs_login() {
+    let disk = Disk::new();
+    // The provider never saw the request, but the write that clears the marker fails, so the marker stays set.
+    disk.fail_write(1);
+    let holder = serving(&disk);
+    let provider = Provider::answering([Err(ProviderError::Connect)]);
+    let record = served(&holder).record(&mail()).unwrap().id();
+    assert_eq!(
+        acquire_served(&holder, &provider).await.unwrap_err(),
+        AcquireRefusal::TokenUnavailable
+    );
+    assert_eq!(disk.held(), held("1//rt-v1", RefreshMarker::Set));
+
+    recheck(&disk, &holder).await;
+
+    let snapshot = served(&holder);
+    assert!(snapshot.record(&mail()).is_none());
+    assert_eq!(snapshot.needs_login(&mail()), Some(NeedsLoginCause::Uncertain));
+    assert!(snapshot.token_slots().existing(record).is_none());
+    let marked = disk.open();
+    assert_eq!(
+        acquire(snapshot.token_slots(), &marked, "github-app", &provider).await.unwrap_err(),
+        AcquireRefusal::NeedsLogin(NeedsLoginCause::Uncertain)
+    );
+    assert_eq!(provider.calls(), 1);
 }
 
 #[tokio::test(start_paused = true)]

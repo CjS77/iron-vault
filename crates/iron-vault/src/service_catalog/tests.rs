@@ -180,6 +180,19 @@ fn a_record_that_needs_login_or_is_unusable_is_unusable_and_never_lent() {
 }
 
 #[test]
+fn a_marked_record_whose_slot_holds_its_token_back_may_serve() {
+    let vault = Fixture::new().open();
+    let marked = vault.record(&name("marked")).unwrap();
+    let held_back = [marked.id()].into();
+    let catalog = ServiceCatalog::holding_back(&vault, &held_back);
+    assert_eq!(catalog.needs_login_of(marked), None);
+    assert_eq!(catalog.standing(marked), Standing::Healthy);
+    assert_eq!(catalog.entry(&name("marked")), vault.entry(&name("marked")));
+    assert!(catalog.usable(&name("marked")).is_some());
+    assert_eq!(catalog.usable_by_id(marked.id()).map(CredentialRecord::name), Some(&name("marked")));
+}
+
+#[test]
 fn a_record_is_found_by_id_only_while_it_may_serve() {
     let vault = Fixture::new().open();
     let catalog = ServiceCatalog::new(&vault);

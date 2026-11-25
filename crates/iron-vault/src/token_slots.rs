@@ -17,8 +17,10 @@
 //!   ▼ one refresh, under the slot's mutex: acquires that arrive meanwhile wait, then use its token
 //! ```
 //!
-//! A marked record needs login unless its slot holds its access token back: only a failed completion write leaves the
-//! marker set while the slot holds the refresh token that replaced the record's.
+//! A marked record needs login unless its slot holds a refresh token of its own. A serving snapshot lends a marked record
+//! only when a failed completion write left its slot holding the access token back as the config check ran
+//! ([`held_back`](TokenSlots::held_back)); once the retried write stores the slot's refresh token, the snapshot's marked
+//! copy is stale, and the slot's token is the one every refresh and write sends.
 //!
 //! Record writes go through the set's [`AccountWriter`]. The service gives each epoch's set one that writes into its
 //! vault. A set without one, as in tests, never writes, so it never refreshes a rotating record and keeps a refresh
@@ -89,6 +91,9 @@ struct Slots {
 pub struct TokenSlot {
     state: Mutex<SlotState>,
     needs_login: OnceLock<NeedsLoginCause>,
+    /// The rotation of the provider the record's client names, set at the first acquire. A record ID names one client
+    /// record for its life, so it never changes; [`TokenSlots::held_back`] reads it without the mutex.
+    rotation: OnceLock<Rotation>,
 }
 
 /// What a refresh changes.
@@ -172,9 +177,9 @@ impl TokenSlots {
     /// Returns an access token for the account record `account`, whose client record is `client`, refreshing it
     /// through `provider` when the slot holds none worth using.
     ///
-    /// Refused with [`AcquireRefusal::NeedsLogin`] when the record's refresh marker is set and its slot holds no access
-    /// token back, or its slot learnt that the provider refused its refresh token or left a rotation uncertain. Refused
-    /// with [`AcquireRefusal::TokenUnavailable`] when `account` is not an account record of `client`, the set is
+    /// Refused with [`AcquireRefusal::NeedsLogin`] when the record's refresh marker is set and its slot holds no refresh
+    /// token of its own, or its slot learnt that the provider refused its refresh token or left a rotation uncertain.
+    /// Refused with [`AcquireRefusal::TokenUnavailable`] when `account` is not an account record of `client`, the set is
     /// closed, or the record is not one the last [`retain`](Self::retain) kept.
     pub async fn acquire(
         &self,
@@ -190,6 +195,8 @@ impl TokenSlots {
             return Err(AcquireRefusal::NeedsLogin(cause));
         }
         let slot = self.slot(account.id())?;
+        // A later acquire finds it set already, to the same value.
+        let _ = slot.rotation.set(pair.client.provider().rotation());
         let mut state = slot.state.lock().await;
         // The set may have closed while this acquire waited for the slot, behind a refresh or not.
         if self.is_closed() {
@@ -199,7 +206,7 @@ impl TokenSlots {
             return Err(AcquireRefusal::NeedsLogin(*cause));
         }
         if let Some(cause) = needs_login(account)
-            && !state.holds_back(pair.client.provider())
+            && !state.has_own_refresh_token()
         {
             return Err(AcquireRefusal::NeedsLogin(cause));
         }
@@ -231,6 +238,29 @@ impl TokenSlots {
     /// Returns why the record `record` needs login, as its slot learnt it, or `None`.
     pub fn needs_login(&self, record: RecordId) -> Option<NeedsLoginCause> {
         self.existing(record).and_then(|slot| slot.needs_login.get().copied())
+    }
+
+    /// Returns the records whose slot holds a rotating refresh's access token back, waiting for each rotating slot's mutex.
+    ///
+    /// Only a rotating slot can hold back, and it holds its mutex for long only during a transaction, which holds the
+    /// service-wide lock; a config check calls this holding that lock, so the wait is short. A slot whose first acquire
+    /// has not yet run holds nothing.
+    pub async fn held_back(&self) -> BTreeSet<RecordId> {
+        let rotating = self
+            .lock()
+            .by_record
+            .iter()
+            .filter(|(_, slot)| slot.rotation.get() == Some(&Rotation::Always))
+            .map(|(record, slot)| (*record, Arc::clone(slot)))
+            .collect::<Vec<_>>();
+        let mut held_back = BTreeSet::new();
+        // Sequential awaits: an iterator adapter cannot await, and the set is small.
+        for (record, slot) in rotating {
+            if slot.state.lock().await.holds_back(Rotation::Always) {
+                held_back.insert(record);
+            }
+        }
+        held_back
     }
 
     /// Keeps only the slots of the records in `records`: a new snapshot's healthy account records.
@@ -287,7 +317,7 @@ impl TokenSlots {
     ) -> Result<AcquiredToken, AcquireRefusal> {
         let now = Instant::now();
         let definition = pair.client.provider();
-        if let Some(fresh) = state.fresh(now, definition).filter(|_| !state.holds_back(definition)) {
+        if let Some(fresh) = state.fresh(now, definition).filter(|_| !state.holds_back(definition.rotation())) {
             return Ok(fresh);
         }
         if definition.rotation() == Rotation::Always {
@@ -402,6 +432,7 @@ impl TokenSlot {
         Self {
             state: Mutex::new(SlotState::default()),
             needs_login: OnceLock::new(),
+            rotation: OnceLock::new(),
         }
     }
 }
@@ -416,8 +447,15 @@ impl fmt::Debug for TokenSlot {
 
 impl SlotState {
     /// Whether the slot holds a rotating refresh's access token back until a write stores its refresh token.
-    fn holds_back(&self, definition: &ProviderDefinition) -> bool {
-        self.unstored && definition.rotation() == Rotation::Always
+    fn holds_back(&self, rotation: Rotation) -> bool {
+        self.unstored && rotation == Rotation::Always
+    }
+
+    /// Whether the slot holds a refresh token of its own, which supersedes the serving snapshot's copy of the record. Every
+    /// refresh and write sends the slot's token, never the copy's, so a marked copy's token, which may be retired, is
+    /// never sent.
+    fn has_own_refresh_token(&self) -> bool {
+        self.refresh_token.is_some()
     }
 
     /// The held token if it has more than the refresh margin left.

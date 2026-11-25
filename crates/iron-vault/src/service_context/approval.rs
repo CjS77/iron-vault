@@ -57,6 +57,7 @@ use crate::audit::config::{VersionReserved, record_commit_uncertain, record_unce
 use crate::audit::corruption::open_vault;
 use crate::audit::{ActivationCause, ActivationFailed, ApprovalCompleted, ApprovalFailed, ApprovalRefused, AuditEvent, NamedApprover};
 use crate::config_check::{InvalidConfig, activate_config};
+use crate::service_catalog::ServiceCatalog;
 use crate::service_state::{AdminOperation, FailureReason, ServiceEvent, ServiceState};
 use crate::serving_snapshot::Admission;
 
@@ -196,7 +197,7 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
     /// Activates the pending config against `vault`, and returns the policy once its upstream clients build and the log
     /// destination it chooses passes its pre-check.
     fn servable(&self, bytes: &[u8], vault: &Vault) -> Result<ActivePolicy, InvalidConfig> {
-        let policy = activate_config(bytes, vault, &self.setup.accounts)?;
+        let policy = activate_config(bytes, &ServiceCatalog::new(vault), &self.setup.accounts)?;
         self.setup.upstream.clients(&policy).map_err(InvalidConfig::Clients)?;
         log_destination::precheck(policy.config(), &self.setup.log, &self.setup.paths)?;
         Ok(policy)

@@ -31,7 +31,7 @@
 #[cfg(test)]
 mod tests;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -316,6 +316,10 @@ pub struct Checked {
 /// snapshot, and the approval state and each credential's standing (which only the open report knows) are returned
 /// beside it. On failure all are dropped with the vault's decrypted records; the caller's reference to `identity`
 /// stays, so the next check needs no new unlock.
+///
+/// `held_back` names the account records whose token slot holds its access token back
+/// ([`SnapshotHolder::held_back`](crate::serving_snapshot::SnapshotHolder::held_back)): each stays usable with its
+/// refresh marker set, so the slot's retried completion write can still store the refresh token only the slot holds.
 pub fn open_and_check(
     state_dir: &StateDirLock,
     config_dir: &ConfigDirLock,
@@ -323,8 +327,9 @@ pub fn open_and_check(
     identity: Arc<VaultIdentity>,
     accounts: &impl AccountDirectory,
     upstream: &UpstreamSettings,
+    held_back: BTreeSet<RecordId>,
 ) -> Result<Checked, CheckFailure> {
-    open_and_run(state_dir, config_dir, fs, identity, accounts, upstream).inspect_err(log_failure)
+    open_and_run(state_dir, config_dir, fs, identity, accounts, upstream, held_back).inspect_err(log_failure)
 }
 
 fn open_and_run(
@@ -334,10 +339,11 @@ fn open_and_run(
     identity: Arc<VaultIdentity>,
     accounts: &impl AccountDirectory,
     upstream: &UpstreamSettings,
+    held_back: BTreeSet<RecordId>,
 ) -> Result<Checked, CheckFailure> {
     let (vault, opened) = open_vault(state_dir, fs, identity).map_err(CheckFailure::Vault)?;
     let approval = vault.load_approval_state(state_dir, fs).map_err(CheckFailure::ApprovalState)?;
-    let snapshot = run(config_dir, fs, vault, &approval, accounts, upstream)?;
+    let snapshot = run(config_dir, fs, vault, &approval, accounts, upstream, held_back)?;
     Ok(Checked {
         credentials: snapshot.credential_standings(&opened),
         record_ids: snapshot.record_ids(),
@@ -355,7 +361,8 @@ fn open_and_run(
 /// pinned CA that fails to load: the routes that pin it are marked unavailable the same way, and logged. The vault moves
 /// into the snapshot on success and is dropped on failure, so the next check opens it again. A failure is logged here at
 /// WARN as `config.check-failed`, with its [`detail`](CheckFailure::detail). Opening the vault and the approval state
-/// comes before this function; [`open_and_check`] logs a failure there the same way.
+/// comes before this function; [`open_and_check`] logs a failure there the same way. No token slot holds an access token
+/// back, so every marked record needs login.
 pub fn check_config(
     config_dir: &ConfigDirLock,
     fs: &impl StoreFs,
@@ -364,7 +371,7 @@ pub fn check_config(
     accounts: &impl AccountDirectory,
     upstream: &UpstreamSettings,
 ) -> Result<ServingSnapshot, CheckFailure> {
-    run(config_dir, fs, vault, state, accounts, upstream).inspect_err(log_failure)
+    run(config_dir, fs, vault, state, accounts, upstream, BTreeSet::new()).inspect_err(log_failure)
 }
 
 fn log_failure(failure: &CheckFailure) {
@@ -378,18 +385,20 @@ fn run(
     state: &ApprovalState,
     accounts: &impl AccountDirectory,
     upstream: &UpstreamSettings,
+    held_back: BTreeSet<RecordId>,
 ) -> Result<ServingSnapshot, CheckFailure> {
     let recovered = recover_approval(config_dir, fs, state)
         .inspect_err(record_unverified_publish)
         .map_err(CheckFailure::Recovery)?;
     record_recovery(&recovered);
-    let policy = activate_config(recovered.published().config(), &vault, accounts).map_err(CheckFailure::Config)?;
+    let catalog = ServiceCatalog::holding_back(&vault, &held_back);
+    let policy = activate_config(recovered.published().config(), &catalog, accounts).map_err(CheckFailure::Config)?;
     let clients = upstream
         .clients(&policy)
         .map_err(|error| CheckFailure::Config(InvalidConfig::Clients(error)))?;
     let policy = clients.mark_unusable_routes(policy);
     let limiter = RateLimiter::new(&policy, Instant::now());
-    ServingSnapshot::new(policy, vault, clients, limiter)
+    ServingSnapshot::holding_back(policy, vault, clients, limiter, held_back)
         .map(|snapshot| snapshot.signed_by(recovered.published().approval().approver()))
         .map_err(|error| CheckFailure::Config(InvalidConfig::Snapshot(error)))
 }
@@ -402,8 +411,12 @@ pub fn validate_config(bytes: &[u8]) -> Result<ValidatedConfig, InvalidConfig> {
     ValidatedConfig::try_from(parsed).map_err(InvalidConfig::Validation)
 }
 
-/// Parses, validates and activates `bytes` against `vault`'s credential catalog, as the service serves it: a record that
-/// needs login is unusable.
-pub(crate) fn activate_config(bytes: &[u8], vault: &Vault, accounts: &impl AccountDirectory) -> Result<ActivePolicy, InvalidConfig> {
-    activate(&validate_config(bytes)?, &ServiceCatalog::new(vault), accounts).map_err(InvalidConfig::Activation)
+/// Parses, validates and activates `bytes` against `catalog`, the vault as the service serves it: a record that needs
+/// login is unusable.
+pub(crate) fn activate_config(
+    bytes: &[u8],
+    catalog: &ServiceCatalog<'_>,
+    accounts: &impl AccountDirectory,
+) -> Result<ActivePolicy, InvalidConfig> {
+    activate(&validate_config(bytes)?, catalog, accounts).map_err(InvalidConfig::Activation)
 }

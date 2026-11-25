@@ -53,6 +53,9 @@ pub struct ServingSnapshot {
     signed_by: Option<ApproverId>,
     /// The token slots of the holder's epoch, kept across reloads; a snapshot no holder serves has its own, empty set.
     slots: Arc<TokenSlots>,
+    /// The account records whose token slot held its access token back when the config check ran, which may serve with
+    /// their refresh marker set ([`ServiceCatalog::holding_back`]).
+    held_back: BTreeSet<RecordId>,
     /// Fired when the holder that serves the snapshot ends its epoch. A snapshot no holder serves is never withdrawn.
     withdrawn: CancellationToken,
     /// Dropped with the snapshot, and declared last so that every other field, the vault among them, is already dropped
@@ -96,7 +99,21 @@ impl ServingSnapshot {
     /// It cannot tell apart two vaults with the same healthy names, and it does not compare permitted origins or kinds.
     /// The clients and the limiter carry no identity to check.
     pub fn new(policy: ActivePolicy, vault: Vault, clients: UpstreamClients, limiter: RateLimiter) -> Result<Self, SnapshotError> {
-        let catalog = ServiceCatalog::new(&vault);
+        Self::holding_back(policy, vault, clients, limiter, BTreeSet::new())
+    }
+
+    /// Joins the four parts as [`new`](Self::new) does, while the token slots of the records in `held_back` hold their
+    /// access tokens back: `policy` must have been activated against
+    /// [`ServiceCatalog::holding_back`]`(vault, held_back)`. A config check passes the set
+    /// [`SnapshotHolder::held_back`] gave it, so a failed completion write's marked record stays usable.
+    pub fn holding_back(
+        policy: ActivePolicy,
+        vault: Vault,
+        clients: UpstreamClients,
+        limiter: RateLimiter,
+        held_back: BTreeSet<RecordId>,
+    ) -> Result<Self, SnapshotError> {
+        let catalog = ServiceCatalog::holding_back(&vault, &held_back);
         let mismatch = policy
             .config()
             .routes()
@@ -116,6 +133,7 @@ impl ServingSnapshot {
                 limiter,
                 signed_by: None,
                 slots: Arc::new(TokenSlots::new()),
+                held_back,
                 withdrawn: CancellationToken::new(),
                 released: None,
             }),
@@ -156,7 +174,7 @@ impl ServingSnapshot {
     /// Returns the healthy record named `credential`, or `None` when it is missing, damaged, unusable or needs login. A
     /// request resolves the slot value and its permitted origins from this one record.
     pub fn record(&self, credential: &CredentialName) -> Option<&CredentialRecord> {
-        ServiceCatalog::new(&self.vault).usable(credential)
+        self.catalog().usable(credential)
     }
 
     /// Returns the record named `credential` as the vault loaded it, one that needs login or is unusable included; `None`
@@ -173,7 +191,7 @@ impl ServingSnapshot {
         let CredentialMaterial::OAuthAccount(oauth_account) = account.material() else {
             return None;
         };
-        ServiceCatalog::new(&self.vault).usable_by_id(oauth_account.client())
+        self.catalog().usable_by_id(oauth_account.client())
     }
 
     /// Returns why the record named `credential` needs login, or `None` when it does not, did not load, or is unusable,
@@ -187,8 +205,13 @@ impl ServingSnapshot {
 
     /// Returns the standing of the record named `credential` if it loaded: healthy, unusable or needs login.
     fn loaded_standing(&self, credential: &CredentialName) -> Option<Standing> {
-        let catalog = ServiceCatalog::new(&self.vault);
+        let catalog = self.catalog();
         self.vault.record(credential).map(|record| catalog.standing(record))
+    }
+
+    /// The vault as this snapshot serves it.
+    fn catalog(&self) -> ServiceCatalog<'_> {
+        ServiceCatalog::holding_back(&self.vault, &self.held_back)
     }
 
     /// Returns the token slots that requests on this snapshot acquire access tokens from.
@@ -196,9 +219,10 @@ impl ServingSnapshot {
         &self.slots
     }
 
-    /// The record IDs of the healthy OAuth account records, whose token slots a reload to this snapshot keeps.
+    /// The record IDs of the healthy OAuth account records, whose token slots a reload to this snapshot keeps: a marked
+    /// one among them when its slot holds its access token back.
     fn account_record_ids(&self) -> BTreeSet<RecordId> {
-        let catalog = ServiceCatalog::new(&self.vault);
+        let catalog = self.catalog();
         let names = self.vault.manifest().entries().values().map(|entry| entry.name());
         names
             .filter_map(|name| catalog.usable(name))
@@ -299,7 +323,7 @@ impl ServingSnapshot {
 /// change on this catalog, and activates the approved config against the result.
 impl CredentialCatalog for ServingSnapshot {
     fn entry(&self, name: &CredentialName) -> CatalogEntry {
-        ServiceCatalog::new(&self.vault).entry(name)
+        self.catalog().entry(name)
     }
 }
 
@@ -385,6 +409,19 @@ impl SnapshotHolder {
     /// ends the epoch can follow a change of identity.
     pub fn serve_writing_through(&self, snapshot: ServingSnapshot, writer: Arc<dyn AccountWriter>) {
         self.serve_in_epoch(snapshot, Some(writer));
+    }
+
+    /// Returns the account records whose token slot in this epoch holds its access token back, for a config check to
+    /// build its snapshot with ([`ServingSnapshot::holding_back`]). Empty when no epoch has slots, as after a lock.
+    ///
+    /// The caller holds the service-wide lock until the snapshot it builds is served: only a write under that lock
+    /// starts or ends a hold-back, so the set is still true when the new snapshot's [`retain`](TokenSlots::retain) runs.
+    pub async fn held_back(&self) -> BTreeSet<RecordId> {
+        let slots = self.current.read().unwrap_or_else(PoisonError::into_inner).slots.clone();
+        match slots {
+            Some(slots) => slots.held_back().await,
+            None => BTreeSet::new(),
+        }
     }
 
     fn serve_in_epoch(&self, snapshot: ServingSnapshot, writer: Option<Arc<dyn AccountWriter>>) {

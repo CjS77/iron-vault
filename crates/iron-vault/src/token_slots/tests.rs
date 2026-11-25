@@ -70,7 +70,7 @@ pub(super) fn client_record(provider: &str) -> CredentialRecord {
 }
 
 /// A client record with the record ID `id` and the shipped definition `provider`.
-fn client_record_as(id: &str, provider: &str) -> CredentialRecord {
+pub(super) fn client_record_as(id: &str, provider: &str) -> CredentialRecord {
     let definition = ProviderDefinition::from_toml(ProviderDefinition::shipped(provider).unwrap()).unwrap();
     let origins = PermittedOrigins::new(definition.endpoint_origins()).unwrap();
     let client = OAuthClient::new("client-id".to_owned(), "client-secret".into(), definition).unwrap();
@@ -364,7 +364,7 @@ impl Fixture {
     }
 }
 
-fn served(holder: &SnapshotHolder) -> Arc<ServingSnapshot> {
+pub(super) fn served(holder: &SnapshotHolder) -> Arc<ServingSnapshot> {
     match holder.load() {
         Admission::Serve(snapshot) => snapshot,
         Admission::Refuse(reason) => panic!("expected a snapshot, got a refusal: {reason:?}"),

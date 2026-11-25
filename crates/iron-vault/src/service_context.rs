@@ -926,14 +926,17 @@ struct Settler<F> {
 }
 
 impl<F: StoreFs + Send + Sync + 'static> Settler<F> {
-    /// Runs [`open_and_check`] with `identity` on the blocking pool, since it reads and decrypts every vault file.
+    /// Runs [`open_and_check`] with `identity` on the blocking pool, since it reads and decrypts every vault file. A
+    /// marked record whose token slot holds its access token back stays usable, so the slot outlives the check.
     ///
     /// If this future is dropped first, the task still runs to its end and drops what it built, the vault and its
     /// decrypted records included. A task that ends without a result fails the check.
     async fn run_check(&self, identity: Arc<VaultIdentity>) -> Result<(Checked, Option<OpenedLog>), CheckFailure> {
         let (locks, setup) = (Arc::clone(&self.locks), Arc::clone(&self.setup));
+        let held_back = self.holder.held_back().await;
         tokio::task::spawn_blocking(move || {
-            let checked = open_and_check(&locks.state, &locks.config, &setup.fs, identity, &setup.accounts, &setup.upstream)?;
+            let (accounts, upstream) = (&setup.accounts, &setup.upstream);
+            let checked = open_and_check(&locks.state, &locks.config, &setup.fs, identity, accounts, upstream, held_back)?;
             let log = open_chosen_log(&checked, &setup)?;
             Ok((checked, log))
         })

@@ -36,7 +36,7 @@ rate_limit = {{ requests = 60, per_seconds = 60, burst = 10 }}
     )
 }
 
-struct NoAccounts;
+pub(crate) struct NoAccounts;
 
 impl AccountDirectory for NoAccounts {
     fn uid(&self, _: &AccountName) -> Option<u32> {

@@ -253,7 +253,7 @@ fn failure(result: Result<ServingSnapshot, CheckFailure>) -> CheckFailure {
 fn the_initial_config_activates_against_an_empty_catalog_and_serves_nothing() {
     let fixture = Fixture::new(&[]);
     let (vault, _) = Vault::open(&fixture.state_lock, &OsFs, identity()).unwrap();
-    let policy = activate_config(iron_vault_store::INITIAL_CONFIG, &vault, &NoAccounts).unwrap();
+    let policy = activate_config(iron_vault_store::INITIAL_CONFIG, &ServiceCatalog::new(&vault), &NoAccounts).unwrap();
     let config = policy.config();
     assert!(config.listeners().is_empty() && config.callers().is_empty() && config.routes().is_empty());
 }
@@ -486,6 +486,11 @@ fn damaged_shared_state_needs_recovery() {
 impl Fixture {
     /// Opens the vault with the identity and runs the check, as an unlock does.
     fn open_and_check(&self) -> Result<Checked, CheckFailure> {
+        self.open_and_check_holding_back(BTreeSet::new())
+    }
+
+    /// Runs the check as a reload does while the token slots of the records in `held_back` hold their access tokens back.
+    fn open_and_check_holding_back(&self, held_back: BTreeSet<RecordId>) -> Result<Checked, CheckFailure> {
         let upstream = development();
         open_and_check(
             &self.state_lock,
@@ -494,6 +499,7 @@ impl Fixture {
             Arc::new(identity()),
             &NoAccounts,
             &upstream,
+            held_back,
         )
     }
 }
@@ -928,4 +934,20 @@ fn an_account_record_with_a_vouching_client_serves() {
     let gmail = credentials.iter().find(|c| c.name.as_str() == "gmail").unwrap();
     assert_eq!(gmail.standing, Standing::Healthy);
     assert!(snapshot.policy().is_available(&route("gmail")));
+}
+
+#[test]
+fn a_marked_account_record_whose_slot_holds_its_token_back_stays_usable() {
+    let fixture = marked_fixture();
+    let gmail: CredentialName = "gmail".parse().unwrap();
+    let Checked { record_ids, .. } = fixture.open_and_check().unwrap();
+
+    let Checked { snapshot, credentials, .. } = fixture.open_and_check_holding_back([record_ids[&gmail]].into()).unwrap();
+
+    let standing = credentials.iter().find(|c| c.name == gmail).unwrap();
+    assert_eq!(standing.standing, Standing::Healthy);
+    assert!(standing.unavailable_routes.is_empty());
+    assert!(snapshot.policy().is_available(&route("gmail")));
+    assert!(snapshot.record(&gmail).is_some());
+    assert_eq!(snapshot.needs_login(&gmail), None);
 }

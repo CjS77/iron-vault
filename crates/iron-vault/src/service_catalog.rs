@@ -6,10 +6,13 @@
 //! - it is unusable when the client record it names is missing, damaged or not an OAuth client record, or when one of its
 //!   permitted origins is outside that client's `resource_hosts` ([oauth.md § Failures](../../../design/oauth.md#failures));
 //! - otherwise, one found with its refresh marker set needs login, because a rotating refresh may have retired the
-//!   refresh token on disk ([oauth.md § Rotating refresh](../../../design/oauth.md#rotating-refresh)).
+//!   refresh token on disk ([oauth.md § Rotating refresh](../../../design/oauth.md#rotating-refresh)), unless the record's
+//!   token slot held its access token back when the config check ran.
 //!
 //! Activation and the serving snapshot both read this catalog, so a route is unavailable through its credential exactly
 //! when the snapshot will not resolve it.
+
+use std::collections::BTreeSet;
 
 use iron_vault_kinds::{CredentialMaterial, OAuthAccount, OAuthClient, RecordId, RefreshMarker};
 use iron_vault_policy::{CatalogEntry, CredentialCatalog, CredentialName};
@@ -19,8 +22,9 @@ use crate::standing::{NeedsLoginCause, Standing, UnusableCause};
 
 /// Returns why `record` needs login, or `None` when it may serve.
 ///
-/// Only an OAuth account record can need login. With token slots, a slot that holds its access token back keeps a marked
-/// record usable; until then, the marker alone decides ([oauth.md § Needs login](../../../design/oauth.md#needs-login)).
+/// Only an OAuth account record can need login, and the marker alone decides here. A token slot that holds the record's
+/// access token back keeps a marked record usable, which [`ServiceCatalog::holding_back`] adds
+/// ([oauth.md § Needs login](../../../design/oauth.md#needs-login)).
 pub fn needs_login(record: &CredentialRecord) -> Option<NeedsLoginCause> {
     match record.material() {
         CredentialMaterial::OAuthAccount(account) if account.marker() == RefreshMarker::Set => Some(NeedsLoginCause::Uncertain),
@@ -28,14 +32,30 @@ pub fn needs_login(record: &CredentialRecord) -> Option<NeedsLoginCause> {
     }
 }
 
-/// The vault seen through [`ServiceCatalog::standing`]: what activation is given, and what a request resolves from.
+/// The record IDs of no token slot, for a catalog built with no slots to ask.
+static NONE_HELD_BACK: BTreeSet<RecordId> = BTreeSet::new();
+
+/// The vault seen through [`ServiceCatalog::standing`]: what activation is given, and what a request resolves from. The
+/// second field is the record IDs whose token slot held its access token back when the catalog was built.
 #[derive(Debug, Clone, Copy)]
-pub struct ServiceCatalog<'v>(&'v Vault);
+pub struct ServiceCatalog<'v>(&'v Vault, &'v BTreeSet<RecordId>);
 
 impl<'v> ServiceCatalog<'v> {
-    /// Views `vault` as the service serves it.
+    /// Views `vault` as the service serves it with no token slots, as at unlock: every marked record needs login.
     pub fn new(vault: &'v Vault) -> Self {
-        Self(vault)
+        Self(vault, &NONE_HELD_BACK)
+    }
+
+    /// Views `vault` as the service serves it while the token slots of the records in `held_back` hold their access
+    /// tokens back. Such a slot holds a refresh token that only it has, and the retried completion write stores it, so its
+    /// marked record stays usable ([oauth.md § Rotating refresh](../../../design/oauth.md#rotating-refresh)).
+    pub fn holding_back(vault: &'v Vault, held_back: &'v BTreeSet<RecordId>) -> Self {
+        Self(vault, held_back)
+    }
+
+    /// Returns why `record` needs login in this catalog: as [`needs_login`], unless its slot holds its access token back.
+    pub fn needs_login_of(&self, record: &CredentialRecord) -> Option<NeedsLoginCause> {
+        needs_login(record).filter(|_| !self.1.contains(&record.id()))
     }
 
     /// Returns the standing of `record`, a record of this vault that loaded: unusable, needs login or healthy.
@@ -45,7 +65,7 @@ impl<'v> ServiceCatalog<'v> {
     pub fn standing(&self, record: &CredentialRecord) -> Standing {
         match self.unusable(record) {
             Some(cause) => Standing::Unusable(cause),
-            None => needs_login(record).map_or(Standing::Healthy, Standing::NeedsLogin),
+            None => self.needs_login_of(record).map_or(Standing::Healthy, Standing::NeedsLogin),
         }
     }
 
