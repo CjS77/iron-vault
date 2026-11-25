@@ -62,8 +62,9 @@ pub trait AccountWriter: Send + Sync {
     fn try_lock(&self) -> Option<OwnedMutexGuard<()>>;
 
     /// Writes `record` over the vault's record with the same record ID while the caller holds the service-wide lock,
-    /// `locked`. Succeeds only once the write is durable.
-    fn update_in_place(&self, locked: &OwnedMutexGuard<()>, record: CredentialRecord) -> WriteFuture<'_>;
+    /// `locked`. Succeeds only once the write is durable. A writer that runs the write in a task of its own keeps a
+    /// clone of `locked` there, so the lock stays held until the write ends even if this future is dropped.
+    fn update_in_place(&self, locked: &Arc<OwnedMutexGuard<()>>, record: CredentialRecord) -> WriteFuture<'_>;
 }
 
 /// Why an account record write failed, as the label its audit event carries; never the error's text.
@@ -74,14 +75,14 @@ pub struct WriteFailed(pub ErrorKindLabel);
 /// The writer, and the service-wide lock it holds for one transaction.
 pub(super) struct Locked {
     writer: Arc<dyn AccountWriter>,
-    guard: OwnedMutexGuard<()>,
+    guard: Arc<OwnedMutexGuard<()>>,
 }
 
 impl TokenSlots {
     /// Takes the service-wide lock through the set's writer, or `None` when the set has no writer or the lock is busy.
     pub(super) fn try_lock_writer(&self) -> Option<Locked> {
         let writer = self.lock().writer.clone()?;
-        let guard = writer.try_lock()?;
+        let guard = Arc::new(writer.try_lock()?);
         Some(Locked { writer, guard })
     }
 
@@ -95,6 +96,10 @@ impl TokenSlots {
         provider: &impl ProviderSender,
         now: Instant,
     ) -> Result<AcquiredToken, AcquireRefusal> {
+        if state.in_flight {
+            // An acquire dropped while its request was out (a caller that went away) may have had the token retired.
+            return Err(learn_needs_login(slot, state, pair, NeedsLoginCause::Uncertain));
+        }
         let Some(locked) = self.try_lock_writer() else {
             // A held-back access token is published only after the write that stores its refresh token.
             return state.valid(now).filter(|_| !state.unstored).ok_or(AcquireRefusal::TokenUnavailable);
@@ -131,7 +136,11 @@ impl TokenSlots {
         if write(locked, pair, &sent, RefreshMarker::Set).await.is_err() {
             return super::failed(state, pair, RefreshFailure::MarkerWrite);
         }
-        match refresh::exchange(pair, request, provider).await {
+        // Cleared only once the exchange ends, so a future dropped during it leaves the slot knowing the token may be spent.
+        state.in_flight = true;
+        let exchanged = refresh::exchange(pair, request, provider).await;
+        state.in_flight = false;
+        match exchanged {
             Ok(tokens) => self.complete_rotation(state, pair, locked, tokens, sent, started).await,
             Err(RefreshFailure::Refused) => Err(learn_needs_login(slot, state, pair, NeedsLoginCause::Refused)),
             Err(failure @ (RefreshFailure::NotDelivered | RefreshFailure::RequestCheck)) => {

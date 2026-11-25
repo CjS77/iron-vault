@@ -99,6 +99,8 @@ struct SlotState {
     refresh_token: Option<SecretString>,
     /// Whether no write has stored `refresh_token` yet. For `rotation = "always"` this holds the access token back.
     unstored: bool,
+    /// Whether a rotating refresh request was sent and its acquire dropped before the answer was read.
+    in_flight: bool,
     /// When the last refresh attempt started, whatever its outcome.
     last_attempt: Option<Instant>,
 }

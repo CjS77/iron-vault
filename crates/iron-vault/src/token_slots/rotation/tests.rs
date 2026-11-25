@@ -95,7 +95,7 @@ impl AccountWriter for Disk {
         Arc::clone(&self.service_wide).try_lock_owned().ok()
     }
 
-    fn update_in_place(&self, _: &OwnedMutexGuard<()>, record: CredentialRecord) -> WriteFuture<'_> {
+    fn update_in_place(&self, _: &Arc<OwnedMutexGuard<()>>, record: CredentialRecord) -> WriteFuture<'_> {
         let account = oauth_account(&record);
         let mut writes = self.writes.lock().unwrap();
         let number = writes.len();
@@ -487,6 +487,24 @@ async fn a_crash_before_the_request_or_after_the_response_opens_to_needs_login()
             AcquireRefusal::NeedsLogin(NeedsLoginCause::Uncertain)
         );
         assert_eq!(provider.replays(), 0);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_acquire_dropped_while_its_request_was_out_leaves_the_slot_needing_login() {
+    for stall in [Stall::BeforeDelivery, Stall::AfterDelivery] {
+        let disk = Disk::new();
+        let (slots, vault) = (disk.slots(), disk.open());
+        let provider = Rotating::new(Some(stall));
+        let stalled = tokio::time::timeout(Duration::from_secs(60), acquire(&slots, &vault, "github-app", &provider));
+        assert!(stalled.await.is_err(), "the stalled refresh answered");
+
+        assert_eq!(
+            acquire(&slots, &vault, "github-app", &provider).await.unwrap_err(),
+            AcquireRefusal::NeedsLogin(NeedsLoginCause::Uncertain)
+        );
+        assert_eq!(provider.replays(), 0);
+        assert_eq!(disk.held(), held("1//rt-v1", RefreshMarker::Set));
     }
 }
 
