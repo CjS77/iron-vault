@@ -53,6 +53,10 @@ pub enum KindError {
     /// slot, through [`resolve_token`].
     #[error("an oauth_refresh credential resolves only with an access token")]
     NeedsAccessToken,
+    /// An access token was resolved for a record that is not an OAuth account record, or with a client record other
+    /// than the one the account record names.
+    #[error("the record is not an oauth_refresh credential of this oauth_client record")]
+    NotAccountOfClient,
     /// An OAuth client record's permitted origins are not exactly its provider definition's endpoint origins.
     #[error("an oauth_client record's permitted origins must be its provider definition's endpoint origins")]
     ClientOrigins,

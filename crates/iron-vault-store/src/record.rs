@@ -7,7 +7,7 @@ mod resolved;
 
 use std::fmt;
 
-use iron_vault_kinds::{CredentialMaterial, KindError, RecordId};
+use iron_vault_kinds::{AccessToken, CredentialMaterial, KindError, RecordId};
 use iron_vault_policy::{AuthorizedRequest, CredentialKind, CredentialName, Slot};
 
 use crate::permitted_origins::PermittedOrigins;
@@ -94,6 +94,22 @@ impl CredentialRecord {
     pub fn resolve(&self, slot: &Slot, request: &AuthorizedRequest) -> Result<ResolvedCredential<'_>, KindError> {
         iron_vault_kinds::resolve(&self.material, slot, request).map(|resolution| ResolvedCredential::new(resolution, &self.origins))
     }
+
+    /// Resolves `token`, from this OAuth account record's token slot, for `slot`, and keeps it with this record's origins:
+    /// the resource hosts the token may reach ([oauth.md § Request path](../../../design/oauth.md#request-path)).
+    ///
+    /// `client` is the OAuth client record this account names; its secret joins the scrub set. Fails with
+    /// [`KindError::NotAccountOfClient`] unless this is an account record that names `client`, and otherwise as
+    /// [`iron_vault_kinds::resolve_token`] does.
+    pub fn resolve_token(&self, client: &CredentialRecord, token: &AccessToken, slot: &Slot) -> Result<ResolvedCredential<'_>, KindError> {
+        match (&self.material, &client.material) {
+            (CredentialMaterial::OAuthAccount(account), CredentialMaterial::OAuthClient(oauth_client)) if account.client() == client.id => {
+                iron_vault_kinds::resolve_token(account, self.id, oauth_client, token, slot)
+                    .map(|resolution| ResolvedCredential::new(resolution, &self.origins))
+            }
+            _ => Err(KindError::NotAccountOfClient),
+        }
+    }
 }
 
 /// Shows the kind in place of the material, so no secret field can reach a log through `{:?}`.
@@ -114,8 +130,8 @@ impl fmt::Debug for CredentialRecord {
 mod tests {
     use std::collections::BTreeSet;
 
-    use iron_vault_kinds::BasicCredentialError;
-    use iron_vault_policy::Port;
+    use iron_vault_kinds::{BasicCredentialError, OAuthAccount, OAuthClient, RefreshMarker, VerifiedAccount};
+    use iron_vault_policy::{Port, ProviderDefinition};
     use secrecy::ExposeSecret;
 
     use super::*;
@@ -189,6 +205,77 @@ mod tests {
             record.resolve(&Slot::Basic, &request),
             Err(KindError::SlotMismatch { .. })
         ));
+    }
+
+    const CLIENT: &str = "16fd2706-8baf-433b-82eb-8c7fada847da";
+
+    fn client_record(id: &str) -> CredentialRecord {
+        let definition = ProviderDefinition::from_toml(ProviderDefinition::shipped("google").unwrap()).unwrap();
+        let origins = PermittedOrigins::new(definition.endpoint_origins()).unwrap();
+        let client = OAuthClient::new("client-id".to_owned(), "client-QZJW".into(), definition).unwrap();
+        let material = CredentialMaterial::OAuthClient(Box::new(client));
+        CredentialRecord::new(
+            id.parse().unwrap(),
+            "google".parse().unwrap(),
+            material,
+            origins,
+            Source::DirectEntry,
+        )
+        .unwrap()
+    }
+
+    fn account_record() -> CredentialRecord {
+        let verified = VerifiedAccount::new(
+            "https://accounts.google.com".to_owned(),
+            "1084".to_owned(),
+            "a@example.com".to_owned(),
+        )
+        .unwrap();
+        let scopes = ["openid".parse().unwrap()].into();
+        let account = OAuthAccount::new("1//rt-QZJW".into(), CLIENT.parse().unwrap(), scopes, verified, RefreshMarker::Clear).unwrap();
+        let origins = PermittedOrigins::new([(HOST.parse().unwrap(), Port::HTTPS)].into()).unwrap();
+        let material = CredentialMaterial::OAuthAccount(account);
+        CredentialRecord::new(
+            RecordId::new_random(),
+            "mail".parse().unwrap(),
+            material,
+            origins,
+            Source::DirectEntry,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn resolve_token_binds_the_token_to_the_account_records_origins() {
+        let (account, client) = (account_record(), client_record(CLIENT));
+        let token = AccessToken::new(account.id(), "ya29.QZJW".into()).unwrap();
+        let (slot, _) = header_request();
+
+        let resolved = account.resolve_token(&client, &token, &slot).unwrap();
+
+        let bound = resolved.bound();
+        assert_eq!(bound.permitted(), &BTreeSet::from([(HOST.parse().unwrap(), Port::HTTPS)]));
+        assert_eq!(bound.value().expose_secret(), "ya29.QZJW");
+        let patterns = resolved.into_patterns();
+        ["ya29.QZJW", "1//rt-QZJW", "client-QZJW"]
+            .iter()
+            .for_each(|secret| assert!(patterns.iter().any(|pattern| pattern == secret.as_bytes()), "{secret}"));
+    }
+
+    #[test]
+    fn resolve_token_refuses_a_client_the_account_does_not_name_or_a_record_that_is_no_account() {
+        let (account, client) = (account_record(), client_record("6ecd8c99-4036-403d-bf84-cf8400f67836"));
+        let token = AccessToken::new(account.id(), "ya29.QZJW".into()).unwrap();
+        let (slot, _) = header_request();
+
+        assert_eq!(
+            account.resolve_token(&client, &token, &slot).err(),
+            Some(KindError::NotAccountOfClient)
+        );
+        assert_eq!(
+            client.resolve_token(&client, &token, &slot).err(),
+            Some(KindError::NotAccountOfClient)
+        );
     }
 
     #[test]
