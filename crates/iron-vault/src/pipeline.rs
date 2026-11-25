@@ -20,7 +20,7 @@
 //!   2. build the upstream target and assemble the outgoing request, filling the slot once (step 7);
 //!   3. run the final outgoing-request check (step 8).
 //!
-//! A request admission refuses never acquires, so it never causes a refresh.
+//! A request that admission refuses never acquires a token, so it never causes a refresh.
 //!
 //! For example, with a route `fx` whose prefix is `/fx`, upstream `https://api.fx.example` and a query slot
 //! `access_key`:
@@ -411,7 +411,7 @@ fn admit_from<'s>(
         .inspect_err(|refusal| identified.route = refused_route(policy, refusal))
         .map_err(|refusal| needs_login(sources, refusal))?;
     // Looked up before sanitizing, so every later refusal can name the route and credential, and before the charge, so
-    // nothing that can fail runs after it except resolution onward.
+    // nothing that can fail runs after it except the record lookup and the steps after it.
     let route = selected_route(policy, &authorized)?;
     identified.route = Some(selected(authorized.route(), route));
     let mut headers = sanitize(headers, &token_header(policy, tags.listener())?)?;

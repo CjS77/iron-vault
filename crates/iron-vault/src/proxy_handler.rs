@@ -187,7 +187,8 @@ async fn proxy(
 }
 
 /// Runs the request pipeline: admits the request, acquires an access token when its route names an OAuth account
-/// record, and builds the checked request. Only the acquire may wait, and a request admission refuses never reaches it.
+/// record, and builds the checked request. Only the acquire may wait. A request that admission refuses never acquires a
+/// token, so it never causes a refresh.
 async fn prepare(
     snapshot: &ServingSnapshot,
     tags: &ConnectionTags,
