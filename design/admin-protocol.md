@@ -966,13 +966,16 @@ The credential list is one entry per credential in the vault manifest, in creden
 |---|---|
 | 1 | name length `n`, 1 to 64 |
 | `n` | credential name |
-| 1 | standing: `0` healthy, `1` damaged: record missing, `2` damaged: record substituted, `3` damaged: record unreadable, `4` needs login: refused, `5` needs login: uncertain |
+| 1 | standing: `0` healthy, `1` damaged: record missing, `2` damaged: record substituted, `3` damaged: record unreadable, `4` needs login: refused, `5` needs login: uncertain, `6` unusable: client missing, `7` unusable: client damaged, `8` unusable: not a client record, `9` unusable: origin outside resource hosts |
 | 2 | `u16` count `r` of routes this credential makes unavailable |
 | `r` times | route name length (1 byte) then the route name, in route-name order |
 
 A healthy credential makes no route unavailable. A credential that [needs login](oauth.md#needs-login) carries its
 cause: *refused* when the provider refused its refresh token, *uncertain* when its record was found with the refresh
-marker set.
+marker set. An [unusable](glossary.md#terms) OAuth account record carries why it cannot serve although it loaded: its
+client record is missing, damaged or not an OAuth client record, or one of its permitted origins is outside the client
+definition's `resource_hosts` ([oauth.md](oauth.md#failures)). An account record that is both unusable and marked shows
+as unusable, since a login through the same client and origins would be refused.
 
 The credential list shares the [64 KiB frame bound](#frame) with the rest of the report. A report that would not fit
 is never truncated; `status` has no error to give for it yet, so the service closes the connection, which the CLI
@@ -1029,7 +1032,7 @@ entries. One entry per credential in the vault manifest, in credential-name orde
 | kind `3` only | token host length (1 byte), then the host of the token endpoint the client's provider definition names |
 
 A damaged record's origins cannot be trusted, so a damaged entry has kind `0` and no origins; a healthy entry, and one
-that needs login (its record loaded), has a kind and at least one origin. A decoder refuses any other combination,
+that needs login or is unusable (its record loaded), has a kind and at least one origin. A decoder refuses any other combination,
 including an origin count above `0` with kind `0`. The token host tells the owner whose app a client record is; an OAuth
 account record has no kind code yet, so `list` refuses to encode one rather than misreport it.
 
@@ -1269,8 +1272,9 @@ byte-identical. It exits `0` when the service is Ready and `4` for any other sta
 ### list
 
 `iron-vault list` prints one line per credential to stdout, in credential-name order: `<name>  <kind>  <host:port,...>
-<standing>`, the fields separated by two spaces. The standing is `healthy`, `damaged (<damage>)` or `needs login
-(<cause>)`, the cause `refused` or `uncertain`. A damaged record prints `unknown` for its kind and hosts. An OAuth client
+<standing>`, the fields separated by two spaces. The standing is `healthy`, `damaged (<damage>)`, `needs login
+(<cause>)` or `unusable (<cause>)`; a needs-login cause is `refused` or `uncertain`, an unusable cause `client missing`,
+`client damaged`, `not a client record` or `origin outside resource hosts`. A damaged record prints `unknown` for its kind and hosts. An OAuth client
 record's kind names its token endpoint's host: `oauth_client (token <host>)`. With no open vault it prints `credentials:
 unknown while the vault is locked` and exits `4`; an open vault with no credentials prints nothing and exits `0`. The
 output is a function of the service's list, so two runs on the same state are byte-identical.
