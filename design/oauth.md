@@ -495,9 +495,11 @@ Revocation, here and in [Login](#login) step 7, runs once the change has settled
 released, so a slow provider never holds the lock. The service reads the client record again, by the record ID the
 grant names, for the request. Success is a `2xx` answer with no `error` field. Anything else (not serving, the client
 record unreadable, the request undelivered, an `error` field, another status) is a notice telling the owner to revoke at
-the provider and a `credential.revoke-failed` event; the command still succeeds. A change that did not settle in Ready
-(`committed-not-active`, or a write whose commit is uncertain) revokes nothing, and nor does a login whose serving
-snapshot is withdrawn while it runs: the grant's tokens are dropped unrevoked.
+the provider and a `credential.revoke-failed` event; the command still succeeds. A change that committed but did not
+settle in Ready (`committed-not-active`) sends nothing, whatever the client's definition: the grant is let go of all the
+same, so a notice tells the owner to revoke at the provider and `credential.revoke-failed` logs `not_serving`. A write whose commit is uncertain, or a
+login whose serving snapshot is withdrawn while it runs, revokes nothing and tells the owner nothing: the grant's tokens
+are dropped unrevoked.
 
 ## Migration
 
@@ -519,7 +521,7 @@ emit them:
 | `credential.refresh-failed` | A refresh failed without needs-login | `credential`, client, failure category, provider HTTP status |
 | `credential.refresh-write-failed` | A rotating refresh succeeded at the provider but its completion write failed, so the access token is held back; level `ERROR` | `credential`, client, `error_kind` |
 | `credential.needs-login` | A credential became needs-login | `credential`, client, cause |
-| `credential.revoked`, `credential.revoke-failed` | A revocation was accepted; a revocation was not sent or not accepted, level `WARN` | `credential`, client; and failure category, provider HTTP status |
+| `credential.revoked`, `credential.revoke-failed` | A revocation was accepted; a revocation was not sent or not accepted, level `WARN`. A `none` definition gets the notice only, with no event | `credential`, client; and failure category (`not_serving`, `client_unreadable`, `request_check`, `not_delivered`, `maybe_delivered`, `server_error`, `unparseable`, `refused`), provider HTTP status |
 
 New request reason codes: `credential_needs_login` and `token_unavailable`, both `503`. No event carries a token, code,
 state, verifier, client secret or provider response body.

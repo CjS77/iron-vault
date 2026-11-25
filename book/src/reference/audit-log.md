@@ -144,7 +144,7 @@ A reserved version is never a completed approval: look for `config.approval-comp
 | `credential.refresh-write-failed` | ERROR | A refresh of an account whose provider rotates refresh tokens, such as a GitHub App, succeeded, but the new refresh token could not be written to the vault. The account's routes answer `token_unavailable` until the next request's retried write stores it; a restart before then finds the account needs login | `credential`, `client`, `error_kind` |
 | `credential.needs-login` | WARN | An OAuth account needs a new login | `credential`, `client`, `cause` |
 | `credential.revoked` | INFO | The provider revoked the grant of an OAuth account that `rm` removed, or that a login moved to another account or client or ended without writing | `credential`; `client` when the vault still holds the client record |
-| `credential.revoke-failed` | WARN | That revocation was not sent, or the provider refused it, so the service told you to revoke the app's access at the provider. The command still succeeded | `credential`, `failure`; `client` when the vault still holds the client record; `provider_status` when the provider answered |
+| `credential.revoke-failed` | WARN | That revocation was not sent, or the provider refused it, so the service told you to revoke the app's access at the provider. The command still succeeded. A client whose provider has no revocation endpoint gets that notice only, with no event | `credential`, `failure`; `client` when the vault still holds the client record; `provider_status` when the provider answered |
 | `vault.unindexed-removed` | WARN | A vault write first removed a record file the manifest does not list | `file` |
 | `vault.superseded-left` | WARN | A write committed but could not remove the file it replaced; the next write removes it | `file`, `error_kind` |
 | `vault.commit-uncertain` | ERROR | A state file was replaced but the directory fsync failed, so the change may not survive power loss | `file`, `error_kind` |
@@ -154,10 +154,11 @@ A reserved version is never a completed approval: look for `config.approval-comp
 For the OAuth events, `credential` is the account and `client` is the OAuth client record it names. `failure` is
 `request_check` (the request broke the provider definition, so nothing was sent), `not_delivered`, `maybe_delivered`,
 `server_error`, `unparseable` or `provider_error` (the provider refused with another error code, such as
-`invalid_client`). For `credential.revoke-failed`, `failure` is `not_serving`, `client_unreadable`, `request_check`,
-`not_delivered`, `maybe_delivered`, `server_error`, `unparseable` or `refused` (an `error` answer, or a status other
-than 2xx). `cause` is `refused` (the provider refused the refresh token) or `uncertain` (a rotating refresh may
-have reached the provider). No event carries a token, the client secret or the provider's answer.
+`invalid_client`). For `credential.revoke-failed`, `failure` is `not_serving` (the service was not serving, so
+nothing was sent; this includes a change that was written but whose config check then failed), `client_unreadable`,
+`request_check`, `not_delivered`, `maybe_delivered`, `server_error`, `unparseable` or `refused` (an `error` answer, or
+a status other than 2xx). `cause` is `refused` (the provider refused the refresh token) or `uncertain` (a rotating
+refresh may have reached the provider). No event carries a token, the client secret or the provider's answer.
 
 ### Corruption
 
