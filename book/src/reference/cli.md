@@ -193,21 +193,22 @@ Issue a fresh caller token: it goes to stdout once, and its token_hash line to s
 ## `iron-vault add`
 
 ```text
-iron-vault add [OPTIONS] --origin <ORIGIN> <NAME>
+iron-vault add [OPTIONS] <NAME>
 ```
 
-Enrol a new credential under NAME; the service prompts for the secret, read with echo off or from stdin, so `pass show fx | iron-vault add fx --origin openexchangerates.org` works. It never overwrites an existing name.
+Enrol a new credential under NAME; the service prompts for the secret, read with echo off or from stdin, so `pass show fx | iron-vault add fx --origin openexchangerates.org` works. It never overwrites an existing name. With `--kind oauth-client`, the service first shows the provider definition the record will seal, then prompts for the client ID (echo on) and the client secret (echo off); the record's origins are the definition's endpoints.
 
 - `<NAME>`: The credential name, which routes reference.
   - required
-- `--kind <KIND>`: The credential's kind: a static key, or a Basic username and password.
+- `--kind <KIND>`: The credential's kind: a static key, a Basic username and password, or an OAuth client that login signs accounts in with.
   - default: `static`
   - possible values:
     - `static`: A provider key, sent as is.
     - `basic`: A username and password, sent as `Authorization: Basic`.
-- `--origin <ORIGIN>`: A permitted origin: `host`, `host:port`, `[v6]` or `[v6]:port`, without a scheme (HTTPS is implied); the port defaults to 443. Repeat for each origin, up to 32.
-  - required
+    - `oauth-client`: An OAuth client: its ID, its secret and its provider definition.
+- `--origin <ORIGIN>`: A permitted origin: `host`, `host:port`, `[v6]` or `[v6]:port`, without a scheme (HTTPS is implied); the port defaults to 443. Repeat for each origin, up to 32. Not taken with `--kind oauth-client`.
   - repeatable
+- `--provider <PROVIDER>`: The OAuth client's provider definition: a shipped name (`google` or `github-app`), or the path of a TOML file of at most 16 KiB; a value with a `/` or ending in `.toml` is a path. Only with `--kind oauth-client`.
 
 ## `iron-vault replace`
 

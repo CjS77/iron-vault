@@ -852,3 +852,5 @@ async fn a_credential_added_to_a_running_service_is_listed_with_its_kind_and_ori
         ["fx", "fx_key"]
     );
 }
+
+mod oauth_client;

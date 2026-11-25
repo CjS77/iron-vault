@@ -52,6 +52,10 @@ mod list;
 // Generates the Linux package's man pages; test-only, so the release binary carries none of it.
 #[cfg(test)]
 mod man_page;
+// Parsed on every platform, since clap builds `add`'s arguments everywhere.
+mod provider;
+pub use provider::ProviderArg;
+use provider::ProviderParser;
 #[cfg(target_os = "linux")]
 mod recipient_add_recovery;
 #[cfg(target_os = "linux")]
@@ -215,16 +219,23 @@ pub enum Command {
     CallerToken,
     /// Enrol a new credential under NAME; the service prompts for the secret, read with echo off or from stdin, so
     /// `pass show fx | iron-vault add fx --origin openexchangerates.org` works. It never overwrites an existing name.
+    /// With `--kind oauth-client`, the service first shows the provider definition the record will seal, then prompts for
+    /// the client ID (echo on) and the client secret (echo off); the record's origins are the definition's endpoints.
     Add {
         /// The credential name, which routes reference.
         name: String,
-        /// The credential's kind: a static key, or a Basic username and password.
-        #[arg(long, value_enum, default_value_t = KindArg::Static)]
-        kind: KindArg,
+        /// The credential's kind: a static key, a Basic username and password, or an OAuth client that login signs
+        /// accounts in with.
+        #[arg(long, value_enum, default_value_t = AddKindArg::Static)]
+        kind: AddKindArg,
         /// A permitted origin: `host`, `host:port`, `[v6]` or `[v6]:port`, without a scheme (HTTPS is implied); the port
-        /// defaults to 443. Repeat for each origin, up to 32.
-        #[arg(long = "origin", value_name = "ORIGIN", required = true, value_parser = OriginParser)]
+        /// defaults to 443. Repeat for each origin, up to 32. Not taken with `--kind oauth-client`.
+        #[arg(long = "origin", value_name = "ORIGIN", required_unless_present = "provider", value_parser = OriginParser)]
         origins: Vec<(Host, Port)>,
+        /// The OAuth client's provider definition: a shipped name (`google` or `github-app`), or the path of a TOML file
+        /// of at most 16 KiB; a value with a `/` or ending in `.toml` is a path. Only with `--kind oauth-client`.
+        #[arg(long, value_name = "PROVIDER", required_if_eq("kind", "oauth-client"), value_parser = ProviderParser)]
+        provider: Option<ProviderArg>,
     },
     /// Replace NAME's record with a new one, and with it the kind and the origins; the old record need not be readable,
     /// so this also repairs a damaged one. The service shows what changes, asks for the approval passphrase as owner
@@ -304,7 +315,29 @@ pub enum CompletionShell {
     Bash,
 }
 
-/// The credential kinds `add --kind` and `replace --kind` name.
+/// The credential kinds `add --kind` names: `replace`'s, and an OAuth client, which is enrolled again under a new name
+/// rather than replaced.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum AddKindArg {
+    /// A provider key, sent as is.
+    Static,
+    /// A username and password, sent as `Authorization: Basic`.
+    Basic,
+    /// An OAuth client: its ID, its secret and its provider definition.
+    OauthClient,
+}
+
+impl From<AddKindArg> for CredentialKind {
+    fn from(kind: AddKindArg) -> Self {
+        match kind {
+            AddKindArg::Static => CredentialKind::Static,
+            AddKindArg::Basic => CredentialKind::Basic,
+            AddKindArg::OauthClient => CredentialKind::OAuthClient,
+        }
+    }
+}
+
+/// The credential kinds `replace --kind` names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum KindArg {
     /// A provider key, sent as is.
@@ -509,7 +542,12 @@ impl Cli {
                 ErrorKind::ArgumentConflict,
                 "`--admin-socket` is for client commands; `serve` always binds this installation's admin socket",
             )),
-            (Command::Add { origins, .. }, _) if origins.len() > MAX_ORIGINS => Err(too_many_origins("add")),
+            (
+                Command::Add {
+                    kind, origins, provider, ..
+                },
+                _,
+            ) => checked_add(*kind, origins, provider.as_ref()).map(|()| cli),
             (Command::Replace { origins, .. }, _) if origins.len() > MAX_ORIGINS => Err(too_many_origins("replace")),
             (Command::Login { origins, .. }, _) if origins.len() > MAX_ORIGINS => Err(too_many_origins("login")),
             (Command::Login { scopes, .. }, _) if scopes.len() > MAX_SCOPES => Err(Self::command().error(
@@ -518,6 +556,20 @@ impl Cli {
             )),
             _ => Ok(cli),
         }
+    }
+}
+
+/// Checks `add`'s arguments against its kind: an OAuth client takes `--provider` and no `--origin`, and the other kinds
+/// the reverse.
+fn checked_add(kind: AddKindArg, origins: &[(Host, Port)], provider: Option<&ProviderArg>) -> Result<(), clap::Error> {
+    let conflict = |message: &str| Err(Cli::command().error(ErrorKind::ArgumentConflict, message));
+    match (kind, origins.is_empty(), provider.is_some()) {
+        (AddKindArg::OauthClient, false, _) => {
+            conflict("`add --kind oauth-client` takes no --origin: the client record's origins are its provider definition's endpoints")
+        }
+        (AddKindArg::Static | AddKindArg::Basic, _, true) => conflict("--provider is only for `add --kind oauth-client`"),
+        _ if origins.len() > MAX_ORIGINS => Err(too_many_origins("add")),
+        _ => Ok(()),
     }
 }
 
@@ -633,6 +685,19 @@ pub fn caller_token(_socket: Option<&Path>) -> ExitCode {
 #[cfg(target_os = "linux")]
 pub fn add(socket: Option<&Path>, name: String, kind: CredentialKind, origins: &[(Host, Port)]) -> ExitCode {
     client::add(socket, name, kind, origins).into()
+}
+
+/// `iron-vault add --kind oauth-client`: finds the provider definition, sends it with the name, answers the client ID
+/// and client secret prompts from the owner console, and prints the new record's ID.
+#[cfg(target_os = "linux")]
+pub fn add_oauth_client(socket: Option<&Path>, name: String, provider: &ProviderArg) -> ExitCode {
+    client::add_oauth_client(socket, name, provider).into()
+}
+
+/// The client is Linux-only for now, like the service.
+#[cfg(not(target_os = "linux"))]
+pub fn add_oauth_client(_socket: Option<&Path>, _name: String, _provider: &ProviderArg) -> ExitCode {
+    unsupported_platform()
 }
 
 /// `iron-vault replace`: sends `replace` with the name, kind and origins, answers the service's prompts from the owner

@@ -11,7 +11,7 @@ use std::process::ExitCode;
 
 #[cfg(target_os = "linux")]
 use anyhow::Context;
-use cli::{ApproverCommand, Cli, Command, ConfigCommand, RecipientCommand, RecoveryCommand};
+use cli::{AddKindArg, ApproverCommand, Cli, Command, ConfigCommand, RecipientCommand, RecoveryCommand};
 #[cfg(target_os = "linux")]
 use iron_vault::audit::{AuditEvent, HardeningIncomplete, ServiceStarted};
 #[cfg(target_os = "linux")]
@@ -48,7 +48,13 @@ fn run() -> anyhow::Result<ExitCode> {
         Command::Import { bundle, host_unlock } => Ok(run_client(|| cli::import(cli.admin_socket.as_deref(), &bundle, host_unlock))),
         Command::Init { host_unlock } => Ok(run_client(|| cli::init(cli.admin_socket.as_deref(), host_unlock))),
         Command::CallerToken => Ok(run_client(|| cli::caller_token(cli.admin_socket.as_deref()))),
-        Command::Add { name, kind, origins } => Ok(run_client(|| cli::add(cli.admin_socket.as_deref(), name, kind.into(), &origins))),
+        Command::Add {
+            name,
+            kind: AddKindArg::OauthClient,
+            provider: Some(provider),
+            ..
+        } => Ok(run_client(|| cli::add_oauth_client(cli.admin_socket.as_deref(), name, &provider))),
+        Command::Add { name, kind, origins, .. } => Ok(run_client(|| cli::add(cli.admin_socket.as_deref(), name, kind.into(), &origins))),
         Command::Replace { name, kind, origins } => Ok(run_client(|| {
             cli::replace(cli.admin_socket.as_deref(), name, kind.into(), &origins)
         })),

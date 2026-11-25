@@ -43,9 +43,9 @@ use iron_vault_policy::{CredentialKind, Host, Port};
 use iron_vault_store::UtcSecond;
 use zeroize::Zeroizing;
 
-use super::Exit;
 use super::config_check::read_config;
 use super::console::{InputError, OwnerConsole, ProcessConsole};
+use super::{Exit, ProviderArg};
 
 /// How long one read or write on the admin socket may wait, so a wedged service or a stalled forwarded socket ends the
 /// command instead of hanging it. It bounds only socket calls, so it restarts with every frame: while the owner types,
@@ -252,6 +252,27 @@ pub fn add(socket: Option<&Path>, name: String, kind: CredentialKind, origins: &
     run(socket, request, |response| match response {
         AdminResponse::Add { record_id } => {
             println!("added {name} ({}) as record {record_id}", kind.as_str());
+            Exit::Success
+        }
+        _ => unexpected(),
+    })
+}
+
+/// Runs `add --kind oauth-client`. The definition goes with the request; the service shows what the record will seal,
+/// then prompts for the client ID and the client secret, each answered from the owner console. On success the new
+/// record's ID goes to stdout.
+pub fn add_oauth_client(socket: Option<&Path>, name: String, provider: &ProviderArg) -> Exit {
+    let definition = match provider.definition() {
+        Ok(definition) => definition,
+        Err(message) => return fail(Exit::Usage, &message),
+    };
+    let request = AdminRequest::AddOAuthClient {
+        name: name.clone(),
+        definition,
+    };
+    run(socket, request, |response| match response {
+        AdminResponse::Add { record_id } => {
+            println!("added {name} (oauth_client) as record {record_id}");
             Exit::Success
         }
         _ => unexpected(),

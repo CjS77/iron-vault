@@ -228,12 +228,12 @@ fn help_lists_the_exit_codes() {
 }
 
 /// `add`'s parsed arguments: the name, the kind, and each origin's host text and port.
-type AddArgs = (String, KindArg, Vec<(String, u16)>);
+type AddArgs = (String, AddKindArg, Vec<(String, u16)>);
 
 /// The `add` command's arguments, or the usage error.
 fn add(args: &[&str]) -> Result<AddArgs, clap::Error> {
     match parse(&[&["add"], args].concat())?.command {
-        Command::Add { name, kind, origins } => Ok((
+        Command::Add { name, kind, origins, .. } => Ok((
             name,
             kind,
             origins.iter().map(|(host, port)| (host.to_string(), port.get())).collect(),
@@ -257,7 +257,7 @@ fn rm_takes_one_name_and_nothing_else() {
 #[test]
 fn add_takes_a_name_and_origins_and_defaults_to_a_static_kind() {
     let (name, kind, origins) = add(&["fx", "--origin", "api.fx.example"]).unwrap();
-    assert_eq!((name.as_str(), kind), ("fx", KindArg::Static));
+    assert_eq!((name.as_str(), kind), ("fx", AddKindArg::Static));
     assert_eq!(origins, [("api.fx.example".to_owned(), 443)]);
     assert_eq!(CredentialKind::from(kind), CredentialKind::Static);
 }
@@ -304,6 +304,53 @@ fn add_needs_an_origin_and_at_most_32() {
     assert_eq!(add(&too_many).unwrap_err().kind(), ErrorKind::TooManyValues);
     let enough: Vec<&str> = std::iter::once("fx").chain(["--origin", "x"].repeat(32)).collect();
     assert_eq!(add(&enough).unwrap().2.len(), 32);
+}
+
+/// The provider an `add` command names, or the usage error.
+fn add_provider(args: &[&str]) -> Result<Option<ProviderArg>, clap::Error> {
+    match parse(&[&["add"], args].concat())?.command {
+        Command::Add { provider, .. } => Ok(provider),
+        other => panic!("parsed as {other:?}"),
+    }
+}
+
+#[test]
+fn an_oauth_client_takes_a_shipped_name_or_a_file_path_and_no_origin() {
+    let client = |provider| add_provider(&["google_client", "--kind", "oauth-client", "--provider", provider]);
+    assert_eq!(client("google").unwrap(), Some(ProviderArg::Shipped("google")));
+    assert_eq!(client("github-app").unwrap(), Some(ProviderArg::Shipped("github-app")));
+    assert_eq!(client("./acme.toml").unwrap(), Some(ProviderArg::File("./acme.toml".into())));
+    assert_eq!(client("acme.toml").unwrap(), Some(ProviderArg::File("acme.toml".into())));
+    assert_eq!(client("/etc/acme").unwrap(), Some(ProviderArg::File("/etc/acme".into())));
+    let (_, kind, origins) = add(&["c", "--kind", "oauth-client", "--provider", "google"]).unwrap();
+    assert_eq!((CredentialKind::from(kind), origins.len()), (CredentialKind::OAuthClient, 0));
+}
+
+#[test]
+fn an_unknown_shipped_provider_is_a_usage_error_that_lists_the_shipped_names_without_echoing_it() {
+    let error = add_provider(&["c", "--kind", "oauth-client", "--provider", "acme-secret"]).unwrap_err();
+    assert_eq!((error.kind(), error.exit_code()), (ErrorKind::ValueValidation, 2));
+    let text = error.to_string();
+    assert!(text.contains("google, github-app") && !text.contains("acme-secret"), "{text}");
+}
+
+#[test]
+fn an_oauth_client_needs_a_provider_and_refuses_an_origin() {
+    let missing = add(&["c", "--kind", "oauth-client"]).unwrap_err();
+    assert_eq!((missing.kind(), missing.exit_code()), (ErrorKind::MissingRequiredArgument, 2));
+    let with_origin = add(&["c", "--kind", "oauth-client", "--provider", "google", "--origin", "x"]).unwrap_err();
+    assert_eq!((with_origin.kind(), with_origin.exit_code()), (ErrorKind::ArgumentConflict, 2));
+    assert!(with_origin.to_string().contains("provider definition's endpoints"), "{with_origin}");
+}
+
+#[test]
+fn a_provider_is_refused_with_the_other_kinds() {
+    ["static", "basic"].into_iter().for_each(|kind| {
+        let error = add(&["c", "--kind", kind, "--provider", "google", "--origin", "x"]).unwrap_err();
+        assert_eq!((error.kind(), error.exit_code()), (ErrorKind::ArgumentConflict, 2), "{kind}");
+    });
+    let without_origin = add(&["c", "--provider", "google"]).unwrap_err();
+    assert_eq!(without_origin.kind(), ErrorKind::ArgumentConflict);
 }
 
 /// What `login` parsed: the name, the client, the scopes, the origins as text and port, and the account.
