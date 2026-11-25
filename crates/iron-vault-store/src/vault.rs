@@ -159,16 +159,18 @@ pub enum VaultError {
         /// The record ID the update names.
         id: RecordId,
     },
-    /// An update in place named an OAuth client record. Its client secret and provider definition are sealed at
-    /// enrollment, so that no later edit can send the secret, or an account's access token, anywhere the owner never
-    /// enrolled: a definition with wider `resource_hosts` but the same endpoints would pass every other check. Nothing
-    /// writes a client record after enrollment, so every update in place of one is refused, even an identical one; a
-    /// new secret or definition is a new client record, which each account signs in to again
-    /// ([oauth.md § Records](../../../design/oauth.md#records)).
-    #[error("OAuth client record {id} cannot be updated in place; enroll a new client record instead")]
-    ClientRecordInPlace {
+    /// An update in place named a record that is not an OAuth account record. An update in place runs unattended, so the
+    /// vault allows it only for the one write a refresh needs: a new refresh token or refresh marker in an account record
+    /// ([oauth.md § Records](../../../design/oauth.md#records)). A static key or Basic credential changes only through
+    /// `replace`, which needs the approval passphrase. A client record's secret and provider definition are sealed at
+    /// enrollment: a definition with wider `resource_hosts` but the same endpoints would pass every other check, so even
+    /// an identical one is refused. The allow-list also refuses a kind added later until it has a rule of its own.
+    #[error("credential record {id} of kind {kind} cannot be updated in place; only an OAuth account record can")]
+    KindNotInPlace {
         /// The record ID the update names.
         id: RecordId,
+        /// The kind of the record held under it.
+        kind: CredentialKind,
     },
     /// The material breaks its kind's rules, so no record was built.
     #[error("the credential material is invalid: {0}")]

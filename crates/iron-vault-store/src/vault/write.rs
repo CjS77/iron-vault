@@ -120,10 +120,11 @@ impl Vault {
     /// An update in place changes only the record's material. It runs unattended, so it refuses a change of ID, name,
     /// kind or permitted origins: widening origins needs owner presence
     /// ([oauth.md, owner decision 2](../../../../design/oauth.md#owner-decisions-2026-11-24)), and a change of kind goes through
-    /// `replace` or `login`. It refuses every OAuth client record, whose provider definition is sealed at enrollment
-    /// ([`VaultError::ClientRecordInPlace`]). It also refuses a record ID the manifest does not list and a damaged record
-    /// (only `replace` repairs one). Every refusal comes before any file is touched. The new file takes a new digest-named name, so the
-    /// live file stays untouched until the commit. The report names any short secret in the new record.
+    /// `replace` or `login`. It writes only an OAuth account record, and refuses every other kind
+    /// ([`VaultError::KindNotInPlace`]): a static key or Basic credential changes only through `replace`, which needs the
+    /// approval passphrase, and a client record is sealed at enrollment. It also refuses a record ID the manifest does not
+    /// list and a damaged record (only `replace` repairs one). Every refusal comes before any file is touched. The new
+    /// file takes a new digest-named name, so the live file stays untouched until the commit.
     pub fn update_in_place(
         &mut self,
         lock: &StateDirLock,
@@ -133,10 +134,8 @@ impl Vault {
     ) -> Result<WriteReport, VaultError> {
         self.ensure_same_dir(lock)?;
         self.check_in_place(id, &record)?;
-        let short = record.material().short_secrets();
         let name = record.name().clone();
-        let report = self.write(lock, fs, self.prepare(lock, fs, Some(name), Some(record), Some(id))?)?;
-        Ok(report.with_short_secrets(short))
+        self.write(lock, fs, self.prepare(lock, fs, Some(name), Some(record), Some(id))?)
     }
 
     /// Removes the record named `name`, healthy or damaged: commits a manifest without it, then removes its file.
@@ -225,8 +224,10 @@ impl Vault {
         Ok(approval.map(|(state, _)| state))
     }
 
-    /// Checks that `record` may update the record under `id` in place: the manifest lists `id`, its record is healthy and
-    /// not an OAuth client record, and `record` differs from it in material only.
+    /// Checks that `record` may update the record under `id` in place: the manifest lists `id`, its record is a healthy
+    /// OAuth account record, and `record` differs from it in material only.
+    ///
+    /// The kind check is an allow-list, so a kind added later is refused until it has a rule of its own.
     fn check_in_place(&self, id: RecordId, record: &CredentialRecord) -> Result<(), VaultError> {
         let name = self.manifest.entries().get(&id).ok_or(VaultError::UnknownRecord(id))?.name();
         let held = self
@@ -234,8 +235,8 @@ impl Vault {
             .get(name)
             .filter(|held| held.id() == id)
             .ok_or_else(|| VaultError::RecordDamaged(name.clone()))?;
-        if held.kind() == CredentialKind::OAuthClient {
-            return Err(VaultError::ClientRecordInPlace { id });
+        if held.kind() != CredentialKind::OAuthRefresh {
+            return Err(VaultError::KindNotInPlace { id, kind: held.kind() });
         }
         check_material_only(held, record)
     }

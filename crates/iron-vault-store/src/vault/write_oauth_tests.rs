@@ -3,7 +3,7 @@
 //! else, and nothing may update a client record in place.
 
 use iron_vault_kinds::{OAuthAccount, OAuthClient, RefreshMarker, VerifiedAccount};
-use iron_vault_policy::{Port, ProviderDefinition};
+use iron_vault_policy::{CredentialKind, Port, ProviderDefinition};
 use secrecy::ExposeSecret;
 
 use super::tests::{identity, n};
@@ -189,7 +189,8 @@ fn assert_client_update_refused(label: &str, definition: ProviderDefinition) {
         .unwrap();
     let calls = fs.trace().len();
     let refused = vault.update_in_place(&lock, &fs, id, client_record(id, definition)).unwrap_err();
-    assert_eq!(refused, VaultError::ClientRecordInPlace { id });
+    let kind = CredentialKind::OAuthClient;
+    assert_eq!(refused, VaultError::KindNotInPlace { id, kind });
     assert_eq!(fs.trace().len(), calls);
     assert_eq!(held_provider(&vault), Some(&enrolled));
 }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Vault writes end to end, and under an injected failure or a power cut at every filesystem step.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::PathBuf;
 
@@ -18,10 +18,13 @@ use crate::{
     ApprovalState, ApprovalStateError, DigestPrefix, OsFs, PermittedOrigins, PinnedApprover, RecordId, Source, StateGeneration, WriteStep,
     durable_remove, durable_replace, record_digest, seal_approval_state, seal_manifest,
 };
-use iron_vault_kinds::{SecretField, ShortSecret};
+use iron_vault_kinds::{OAuthAccount, RefreshMarker, SecretField, ShortSecret, VerifiedAccount};
 
 /// The credentials every vault under test starts with.
 const SEEDED: [&str; 2] = ["keep", "target"];
+
+/// The client record ID every account record under test names; a vault write needs no client record to exist.
+const CLIENT: &str = "16fd2706-8baf-433b-82eb-8c7fada847da";
 
 /// Credential name to stored key: what a reopened vault holds, compared across crash points independent of the record IDs.
 type State = BTreeMap<String, String>;
@@ -34,10 +37,32 @@ fn key(name: &str, version: u32) -> String {
     format!("{}-v{version}", secret(name))
 }
 
+/// The material `name` holds at `version`, whose secret is [`key`]. `target` is an OAuth account record, the only kind
+/// an update in place may write; every other name holds a static key.
 pub(super) fn material(name: &str, version: u32) -> CredentialMaterial {
-    CredentialMaterial::Static {
-        key: key(name, version).into(),
+    match name {
+        "target" => account(&key(name, version)),
+        _ => CredentialMaterial::Static {
+            key: key(name, version).into(),
+        },
     }
+}
+
+/// An OAuth account record's material holding `refresh_token`, with every other field fixed.
+fn account(refresh_token: &str) -> CredentialMaterial {
+    let verified = VerifiedAccount::new(
+        "https://accounts.example.com".to_owned(),
+        "1084".to_owned(),
+        "a@example.com".to_owned(),
+    );
+    let account = OAuthAccount::new(
+        refresh_token.into(),
+        n(CLIENT),
+        BTreeSet::new(),
+        verified.unwrap(),
+        RefreshMarker::Clear,
+    );
+    CredentialMaterial::OAuthAccount(account.unwrap())
 }
 
 pub(super) fn origins(name: &str) -> PermittedOrigins {
@@ -48,7 +73,9 @@ pub(super) fn origins(name: &str) -> PermittedOrigins {
 fn state(vault: &Vault) -> State {
     let key_of = |record: &CredentialRecord| match record.material() {
         CredentialMaterial::Static { key } => key.expose_secret().to_owned(),
-        _ => unreachable!("tests store static keys only"),
+        CredentialMaterial::Basic { password, .. } => password.expose_secret().to_owned(),
+        CredentialMaterial::OAuthAccount(account) => account.refresh_token().expose_secret().to_owned(),
+        CredentialMaterial::OAuthClient(_) => unreachable!("these tests store no client record"),
     };
     vault
         .healthy
@@ -439,6 +466,30 @@ fn an_update_in_place_refuses_a_record_under_another_name_and_touches_no_file() 
     });
 }
 
+/// Checks that an update in place of `name`, held with the material `held` builds, is refused for `kind` before any file
+/// is touched, even when it writes the same material again.
+fn assert_kind_refused(label: &str, name: &str, held: impl Fn() -> CredentialMaterial, kind: CredentialKind) {
+    let setup = Setup::new(label);
+    let (fs, mut vault) = setup.seeded(&SEEDED);
+    let (id, _) = vault.add(&setup.lock, &fs, n(name), held(), origins(name)).unwrap();
+    let refused = VaultError::KindNotInPlace { id, kind };
+    assert_update_refused(&setup, &fs, &mut vault, id, record_under(id, name, held()), refused);
+}
+
+#[test]
+fn an_update_in_place_refuses_a_static_record_and_touches_no_file() {
+    assert_kind_refused("write-update-static", "fx_key", || material("fx_key", 1), CredentialKind::Static);
+}
+
+#[test]
+fn an_update_in_place_refuses_a_basic_record_and_touches_no_file() {
+    let basic = || CredentialMaterial::Basic {
+        username: "long-username".into(),
+        password: "long-password".into(),
+    };
+    assert_kind_refused("write-update-basic", "smtp", basic, CredentialKind::Basic);
+}
+
 #[test]
 fn an_update_in_place_refuses_a_change_of_kind_and_touches_no_file() {
     let setup = Setup::new("write-update-kind");
@@ -450,7 +501,7 @@ fn an_update_in_place_refuses_a_change_of_kind_and_touches_no_file() {
     };
     let refused = VaultError::RecordKindChanged {
         id,
-        expected: CredentialKind::Static,
+        expected: CredentialKind::OAuthRefresh,
         found: CredentialKind::Basic,
     };
     assert_update_refused(&setup, &fs, &mut vault, id, record_under(id, "target", basic), refused);
@@ -499,22 +550,6 @@ fn a_crash_at_each_point_of_an_update_in_place_opens_the_old_or_the_new_record_u
             assert_eq!(&state, wanted, "{context}");
             assert!(result.is_err() || state == new, "{context}: an update that returned Ok was lost");
         });
-}
-
-#[test]
-fn an_update_in_place_reports_a_short_secret_in_the_new_record() {
-    let setup = Setup::new("write-update-short");
-    let (fs, mut vault) = setup.seeded(&SEEDED);
-    let id = vault.record_id_of(&n("target")).unwrap();
-    let record = record_under(id, "target", CredentialMaterial::Static { key: "q7z".into() });
-    let report = vault.update_in_place(&setup.lock, &fs, id, record).unwrap();
-    assert_eq!(
-        report.short_secrets(),
-        [ShortSecret {
-            field: SecretField::Key,
-            len: 3
-        }]
-    );
 }
 
 #[test]
