@@ -96,7 +96,7 @@ use crate::standing::{CredentialStanding, RouteFault};
 use crate::trusted_path::ExpectedOwner;
 use crate::trusted_path_report::ServicePaths;
 use crate::unlock_handoff::HANDOFF_PATH;
-use account_writer::VaultWriter;
+pub(crate) use account_writer::VaultWriter;
 use host_unlock::tries_host_unlock;
 use reminder::{ReminderSchedule, SharedSchedule, with_schedule};
 use serving::Serving;

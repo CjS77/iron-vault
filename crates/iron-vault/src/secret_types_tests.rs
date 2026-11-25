@@ -36,6 +36,10 @@ assert_not_impl_any!(crate::token_slots::TokenSlots: Clone, Copy, Display, Seria
 assert_not_impl_any!(crate::token_slots::TokenSlot: Clone, Copy, Display, Serialize, Deserialize<'static>);
 assert_not_impl_any!(crate::token_slots::AcquiredToken: Clone, Copy, Display, Serialize, Deserialize<'static>);
 #[cfg(target_os = "linux")]
+assert_not_impl_any!(
+    crate::service_context::VaultWriter<iron_vault_store::OsFs>: Clone, Copy, Debug, Display, Serialize, Deserialize<'static>
+);
+#[cfg(target_os = "linux")]
 assert_not_impl_any!(crate::service_context::LoginClient: Clone, Copy, Display, Serialize, Deserialize<'static>);
 #[cfg(target_os = "linux")]
 assert_not_impl_any!(crate::service_context::NewAccount: Clone, Copy, Debug, Display, Serialize, Deserialize<'static>);

@@ -14,7 +14,7 @@ use iron_vault_store::{CredentialRecord, ErrorKindLabel, StateDirLock, Vault, Va
 use secrecy::ExposeSecret;
 use tokio::sync::{Mutex as TokioMutex, OwnedMutexGuard};
 
-use super::super::tests::{IDENTITY, Provider, client_record, invalid_grant, mail_origins, text};
+use super::super::tests::{IDENTITY, Provider, client_record, invalid_grant, mail_origins, text, token};
 use super::{AccountWriter, WriteFailed, WriteFuture};
 use crate::logging::tests::{capture_here, parse};
 use crate::service_catalog::tests::account;
@@ -311,12 +311,28 @@ async fn a_failed_completion_write_holds_the_token_back_until_a_retried_write_st
     assert_eq!(acquire(&slots, &vault, "github-app", &provider).await.unwrap_err(), unavailable);
     drop(busy);
 
-    // A config check after the failure reads the marked record; the slot holding its token back still serves it.
+    // Acquiring against a freshly opened vault, which reads the marked record, while the slot is still in the set: the
+    // slot holding the token back retries the write and serves it. Whether a config check keeps the slot is K-422.
     let marked = disk.open();
     assert_eq!(text(&acquire(&slots, &marked, "github-app", &provider).await), "ghu_first");
     assert_eq!(provider.calls(), 1);
     assert_eq!(disk.held(), held("ghr_v2", RefreshMarker::Clear));
     assert!(!read().contains("ghr_v2"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_retried_completion_write_reports_whether_the_answer_rotated() {
+    let disk = Disk::new();
+    disk.fail_write(1);
+    let (slots, vault) = (disk.slots(), disk.open());
+    let provider = Provider::answering([token("ghu_kept")]);
+    let (_guard, read) = capture_here();
+    acquire(&slots, &vault, "github-app", &provider).await.unwrap_err();
+
+    assert_eq!(text(&acquire(&slots, &vault, "github-app", &provider).await), "ghu_kept");
+
+    assert_eq!(event(&read(), "credential.refreshed")["rotated"], false);
+    assert_eq!(disk.held(), held("1//rt-v1", RefreshMarker::Clear));
 }
 
 #[tokio::test(start_paused = true)]

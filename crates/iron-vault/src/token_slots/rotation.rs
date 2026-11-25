@@ -106,7 +106,7 @@ impl TokenSlots {
         };
         if state.unstored {
             complete(&locked, state, pair).await?;
-            Refreshed::of(pair, true, false).emit();
+            Refreshed::of(pair, state.rotated, false).emit();
             if let Some(valid) = state.valid(now) {
                 return Ok(valid);
             }
@@ -143,7 +143,7 @@ impl TokenSlots {
         match exchanged {
             Ok(tokens) => self.complete_rotation(state, pair, locked, tokens, sent, started).await,
             Err(RefreshFailure::Refused) => Err(learn_needs_login(slot, state, pair, NeedsLoginCause::Refused)),
-            Err(failure @ (RefreshFailure::NotDelivered | RefreshFailure::RequestCheck)) => {
+            Err(failure @ RefreshFailure::NotDelivered) => {
                 // The provider never saw the token, so it is still current. If this write fails the marker stays: a
                 // restart before the next refresh finds needs-login, which is safe.
                 let _ = write(locked, pair, &sent, RefreshMarker::Clear).await;
@@ -168,7 +168,7 @@ impl TokenSlots {
         let refresh_token = tokens.refresh_token.unwrap_or(sent);
         let acquired = self.hold(state, tokens.access_token, tokens.lifetime, started);
         state.refresh_token = Some(refresh_token);
-        state.unstored = true;
+        (state.unstored, state.rotated) = (true, rotated);
         complete(locked, state, pair).await?;
         Refreshed::of(pair, rotated, false).emit();
         Ok(acquired)
