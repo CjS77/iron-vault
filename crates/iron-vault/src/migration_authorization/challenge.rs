@@ -116,7 +116,7 @@ impl MigrationChallenge {
         now >= self.expires_at
     }
 
-    /// Builds the encoding the digest covers, in the conventions of record payload v1: the vault ID's 16 bytes, the
+    /// Builds the encoding the digest covers, in the conventions of the record payload: the vault ID's 16 bytes, the
     /// operation tag, the destination as a `u64` big-endian length and its `age1…` text (zero length for `export`), the
     /// nonce, then the issue time and the expiry as `u64` big-endian milliseconds from the clock origin.
     pub(super) fn canonical_encoding(&self) -> Vec<u8> {

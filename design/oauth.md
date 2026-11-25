@@ -209,7 +209,7 @@ refuse kind `oauth_refresh`.
 
 **Payload version 2.** Both kinds need fields version 1 doesn't have, so the record payload moves to version 2 for
 every kind, and the version 1 reader goes: nothing is in production, so there is no vault to carry forward. The
-byte layout is settled in [storage-formats.md](storage-formats.md) by the ticket that implements it, under the same
+byte layout is in [storage-formats.md § Record payload v2](storage-formats.md#record-payload-v2), under the same
 rules as version 1: one encoding per record, decoding refuses anything that isn't that encoding, and errors never
 name a secret byte.
 

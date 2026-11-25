@@ -12,7 +12,7 @@ separation: those bytes can be read only as the format they name.
 
 | Magic  | Format                                                                |
 |--------|-----------------------------------------------------------------------|
-| `IVCR` | Credential record (record payload v1)                                 |
+| `IVCR` | Credential record (record payload v2)                                 |
 | `IVMF` | Manifest file                                                         |
 | `IVMP` | Manifest payload                                                      |
 | `IVAP` | Approval payload: the bytes a config approval signs                   |
@@ -28,7 +28,7 @@ separation: those bytes can be read only as the format they name.
 | `IVRP` | Recipient inventory payload                                           |
 | `IVBH` | Bundle header: the first entry of a migration bundle (`BundleHeader`) |
 
-## Record payload v1
+## Record payload v2
 
 The plaintext of one [credential record](iron-vault-specification.md#6-credential-records-and-configuration): the
 bytes a credential file encrypts. Encryption, file names and the manifest are separate layers; this section covers
@@ -55,10 +55,10 @@ never reallocates and leaves no stale copy behind either.
 | Offset | Size | Content                                                                                                  |
 |--------|------|----------------------------------------------------------------------------------------------------------|
 | 0      | 4    | Magic: ASCII `IVCR` (`49 56 43 52`)                                                                      |
-| 4      | 1    | Version: `01`                                                                                            |
+| 4      | 1    | Version: `02`                                                                                            |
 | 5      | 16   | Record ID: the 16 bytes of a version 4 UUID, in the order its hyphenated text shows them                 |
 | 21     | var  | Name: field holding the credential name                                                                  |
-| …      | 1    | Material tag: `01` static, `02` basic                                                                    |
+| …      | 1    | Material tag: `01` static, `02` basic, `03` OAuth client, `04` OAuth account                             |
 | …      | var  | Material fields, by tag (below)                                                                          |
 | …      | 8    | Origin count: `u64`, at least 1                                                                          |
 | …      | var  | Origins, each one host field then a 2-byte port, in strictly ascending order (below)                     |
@@ -66,12 +66,24 @@ never reallocates and leaves no stale copy behind either.
 
 Material fields:
 
-| Tag  | Kind     | Fields, in order                                    |
-|------|----------|-----------------------------------------------------|
-| `01` | `static` | key                                                 |
-| `02` | `basic`  | username, then password (which may be empty)        |
+| Tag  | Kind            | Fields, in order                                                                                       |
+|------|-----------------|--------------------------------------------------------------------------------------------------------|
+| `01` | `static`        | key                                                                                                    |
+| `02` | `basic`         | username, then password (which may be empty)                                                           |
+| `03` | `oauth_client`  | client ID, client secret, provider definition                                                          |
+| `04` | `oauth_refresh` | refresh token, client record ID (16 bytes), scope count (`u64`), scopes, issuer, subject, display name, refresh marker (1 byte) |
 
 The kind is the material tag; the record stores no separate kind, so a kind and its material cannot disagree.
+
+An [OAuth client record](oauth.md#records)'s provider definition is a field holding the definition's canonical form:
+the TOML text `ProviderDefinition::to_canonical` writes, naming every field in a fixed order with sets and maps
+sorted. The record seals the definition, so its endpoints live inside the encryption, as a static key's origins do.
+
+An [OAuth account record](oauth.md#records)'s client record ID names the client record it signed in through, by ID and
+never by name. Each scope is a field, in strictly ascending byte order; the count may be 0, since a GitHub App grants
+none. The issuer, subject and display name are the verified account, one field each. The refresh marker is `00` when
+clear and `01` when a rotating refresh is in flight ([oauth.md § Rotating refresh](oauth.md#rotating-refresh)).
+No access token is ever in a record.
 
 Each origin is a field holding the host in its canonical form, followed by the port as a `u16`. The scheme is not
 stored: specification [§6](iron-vault-specification.md#6-credential-records-and-configuration) makes HTTPS mandatory, so every origin is an HTTPS origin.
@@ -82,7 +94,7 @@ A static record named `fx_key` with key `k`, permitting `api.example` on port 44
 
 ```text
 49 56 43 52                                        magic "IVCR"
-01                                                 version 1
+02                                                 version 2
 7c 9e 66 79 74 25 40 de 94 4b e0 7f c1 f9 0a e7    record ID 7c9e6679-7425-40de-944b-e07fc1f90ae7
 00 00 00 00 00 00 00 06  66 78 5f 6b 65 79         name "fx_key"
 01                                                 material tag: static
@@ -94,11 +106,29 @@ A static record named `fx_key` with key `k`, permitting `api.example` on port 44
 01                                                 source: direct entry
 ```
 
+An account record's material, from its tag to its refresh marker, for refresh token `rt`, client record
+`16fd2706-8baf-433b-82eb-8c7fada847da`, the one scope `openid` and a clear marker:
+
+```text
+04                                                 material tag: OAuth account
+00 00 00 00 00 00 00 02  72 74                     refresh token "rt"
+16 fd 27 06 8b af 43 3b 82 eb 8c 7f ad a8 47 da    client record ID
+00 00 00 00 00 00 00 01                            one scope
+00 00 00 00 00 00 00 06  6f 70 65 6e 69 64         scope "openid"
+00 00 00 00 00 00 00 1b  68 74 74 70 73 3a 2f 2f   issuer "https://accounts.google.com"
+61 63 63 6f 75 6e 74 73 2e 67 6f 6f 67 6c 65 2e
+63 6f 6d
+00 00 00 00 00 00 00 04  31 30 38 34               subject "1084"
+00 00 00 00 00 00 00 0d  61 40 65 78 61 6d 70 6c   display name "a@example.com"
+65 2e 63 6f 6d
+00                                                 refresh marker: clear
+```
+
 ### One encoding per record
 
 The same record always encodes to the same bytes. Origins are written in ascending order of host bytes, then port,
-whatever order they were added in; every other field has exactly one form. Decoding enforces the reverse, so a payload
-is accepted only if it is the encoding of the record it decodes to:
+and scopes in ascending byte order, whatever order they were added in; every other field has exactly one form.
+Decoding enforces the reverse, so a payload is accepted only if it is the encoding of the record it decodes to:
 
 - the record ID is a version 4, RFC 9562 variant UUID;
 - the name passes the credential name rule;
@@ -106,24 +136,39 @@ is accepted only if it is the encoding of the record it decodes to:
 - each port is from 1 to 65535;
 - the origin count is at least 1, and the origins are strictly ascending, so none repeats;
 - the material passes its kind's rules: a static key is non-empty with no control character; a Basic username is
-  non-empty with no `:`, and neither username nor password contains a control character ([RFC 7617 §2](https://www.rfc-editor.org/rfc/rfc7617#section-2)).
+  non-empty with no `:`, and neither username nor password contains a control character ([RFC 7617 §2](https://www.rfc-editor.org/rfc/rfc7617#section-2));
+- an OAuth client record's provider definition is in its canonical form and passes the definition rules other than the
+  public suffix check, which runs only at enrollment ([oauth.md § Provider definitions](oauth.md#provider-definitions)),
+  and its origins are exactly the origins of the definition's endpoints;
+- an OAuth account record's client record ID is a version 4 UUID, its scopes are strictly ascending and each is an
+  [RFC 6749 §3.3](https://www.rfc-editor.org/rfc/rfc6749#section-3.3) scope token, and its refresh marker is `00` or
+  `01`;
+- every OAuth text field is non-empty, has no control character and is within its bound: 8192 bytes for the client
+  secret and refresh token, 512 for the client ID, each scope, the issuer, the subject and the display name.
 
-Decoding rejects a wrong magic, an unknown version, an unknown material or source tag, truncation, trailing bytes and
-any of the rule failures above. Its errors name the rule or field that failed, never a secret byte.
+An account record's origins must also match its client record's `resource_hosts`. The decoder reads one record and
+can't see the other, so that rule is checked at login and at config check instead.
+
+Decoding rejects a wrong magic, an unknown version, an unknown material, source or refresh marker byte, truncation,
+trailing bytes and any of the rule failures above. Its errors name the rule or field that failed, never a secret
+byte.
 
 ### Size limit
 
 A record file, `record-<record id>-<digest prefix>.age` (named as in the [manifest](#manifest-payload-v1)), is at most `MAX_RECORD_FILE_LEN` (64 KiB) on disk, and its payload at most
-64 KiB. A v0 record is a name of at most 64 bytes, a few origins of at most 263 bytes each and a key or username and
-password, so it is a few KiB even with dozens of origins; the limit leaves room for later kinds' keys and certificates.
-A longer file is a damaged record and is never read in full.
+64 KiB. A static or Basic record is a name of at most 64 bytes, a few origins of at most 263 bytes each and a key or
+username and password, so it is a few KiB even with dozens of origins. Sealed, an OAuth account record at every
+field's bound, with 48 scopes and 48 origins, is about 45 KiB, and a client record with its secret at the bound and a
+definition of over 12 KiB is about 23 KiB. The limit leaves room for later kinds' keys and certificates. A longer file is a damaged record
+and is never read in full.
 
 ### Versions
 
-Payload version 1 holds no provider settings or operational state. Specification [§6](iron-vault-specification.md#6-credential-records-and-configuration) lists both, and both arrive
-with OAuth in product phase v1 ([future spec §1](future-specifications.md#1-v1-oauth-login-and-refresh)). Adding them means a new version byte with its own layout. A reader never guesses at a version it does not know.
-[oauth.md](oauth.md#records) settles that OAuth moves every kind to payload version 2 and drops the version 1
-reader, since no vault is in production.
+Payload version 1 held only the `static` and `basic` kinds. Version 2 adds the two OAuth kinds, whose provider
+settings and refresh state ([spec §6](iron-vault-specification.md#6-credential-records-and-configuration)) are part of
+their material. [oauth.md](oauth.md#records) settles that version 2 replaces version 1 for every kind and that the
+version 1 reader goes, since no vault is in production: a version 1 payload is refused as an unknown version. A reader
+never guesses at a version it does not know; a later layout change takes a new version byte.
 
 ## MAC'd file frame
 
@@ -280,7 +325,7 @@ read back.
 
 ## Manifest payload v1
 
-The plaintext a manifest file seals. It uses the conventions of record payload v1: big-endian unsigned integers, `u64`
+The plaintext a manifest file seals. It uses the conventions of the record payload: big-endian unsigned integers, `u64`
 length prefixes, lengths checked against the bytes remaining before anything is read, and no trailing bytes.
 
 ### Layout
@@ -532,7 +577,7 @@ written by the same passphrase envelope code as `operational.age` but opened onl
 
 The bytes a [config approval](glossary.md) signs (specification [§12](iron-vault-specification.md#12-configuration-approval-and-reload)). It binds the fixed purpose, the vault, the
 approval version and the config digest, so a signature cannot be moved to another vault, another version or another
-config. It uses the conventions of record payload v1: big-endian unsigned integers, `u64` length prefixes, lengths
+config. It uses the conventions of the record payload: big-endian unsigned integers, `u64` length prefixes, lengths
 checked against the bytes remaining before anything is read, and no trailing bytes. Rust:
 `iron_vault_store::ApprovalPayload::{encode, decode}`.
 
@@ -682,7 +727,7 @@ The bytes a TPM approver signs to prove owner presence: at owner presence, at st
 read-back of a TPM enrollment ([tpm-approval-signer.md](tpm-approval-signer.md#what-the-helper-signs)). The service
 draws the nonce fresh for each prompt, verifies the signature against the asked approver's pinned key, and drops the
 nonce, so a signature over an earlier nonce, or for another vault or approver, proves nothing. It uses the conventions
-of record payload v1. Rust: `iron_vault_store::PresencePayload::{encode, decode}`.
+of the record payload. Rust: `iron_vault_store::PresencePayload::{encode, decode}`.
 
 | Offset | Size | Content                                                                          |
 |--------|------|----------------------------------------------------------------------------------|
@@ -812,7 +857,7 @@ counters too; specification [§12](iron-vault-specification.md#12-configuration-
 
 ## Approval state payload v1
 
-The plaintext an approval state file seals. It uses the conventions of record payload v1: big-endian unsigned integers,
+The plaintext an approval state file seals. It uses the conventions of the record payload: big-endian unsigned integers,
 `u64` length prefixes, lengths checked against the bytes remaining before anything is read, and no trailing bytes.
 
 ### Layout
@@ -976,7 +1021,7 @@ back.
 
 ## Recipient inventory payload v1
 
-The plaintext an inventory file seals. It uses the conventions of [record payload v1](#conventions): big-endian
+The plaintext an inventory file seals. It uses the conventions of [the record payload](#conventions): big-endian
 unsigned integers, `u64` length prefixes, lengths checked against the bytes remaining before anything is read, and no
 trailing bytes.
 
@@ -1110,7 +1155,7 @@ is 2 KiB: a 1 KiB envelope, plus the `age` header with its X25519 stanza and a g
 tag.
 
 The **bundle header** is the format's version gate and lets import refuse a foreign file before any prompt. It uses the
-conventions of record payload v1:
+conventions of the record payload:
 
 | Offset | Size | Content |
 |---|---|---|

@@ -204,7 +204,7 @@ before any TPM command runs:
 | Migration proof payload v1 | `IVMA` | 37 | A migration authorization by TPM approval PIN |
 
 **Presence payload v1** (`iron_vault_store::PresencePayload`), in the conventions of
-[record payload v1](storage-formats.md#conventions):
+[the record payload](storage-formats.md#conventions):
 
 | Offset | Size | Content |
 |---|---|---|

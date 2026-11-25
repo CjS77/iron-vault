@@ -86,7 +86,7 @@ starts. When the random source fails, no challenge is issued and the command end
 
 The binding digest is BLAKE2b-256, unkeyed with a 32-byte output, personalized with `iv-migration-v1` (15 bytes), of
 the challenge's canonical encoding. The encoding uses the conventions of
-[record payload v1](storage-formats.md#conventions): big-endian unsigned integers, and a field is a `u64` byte length
+[the record payload](storage-formats.md#conventions): big-endian unsigned integers, and a field is a `u64` byte length
 followed by its bytes.
 
 | Size | Content |

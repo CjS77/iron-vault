@@ -108,7 +108,7 @@ domain tag", and the store ticket changes that sentence to "the file type's doma
 
 ### Recipient inventory payload v1
 
-It uses the conventions of [record payload v1](storage-formats.md#conventions): big-endian unsigned integers, `u64`
+It uses the conventions of [the record payload](storage-formats.md#conventions): big-endian unsigned integers, `u64`
 length-prefixed fields, lengths checked against the bytes remaining before anything is read, and no trailing bytes.
 
 | Offset | Size | Content |
