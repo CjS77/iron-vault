@@ -491,6 +491,14 @@ static kind uses, and also of the refresh token and the client secret, which sho
 with the material it still holds in memory: `rfc7009` sends the refresh token to the revocation URL. With `none`, a
 notice tells the owner to revoke the app's access at the provider.
 
+Revocation, here and in [Login](#login) step 7, runs once the change has settled in Ready and the service-wide lock is
+released, so a slow provider never holds the lock. The service reads the client record again, by the record ID the
+grant names, for the request. Success is a `2xx` answer with no `error` field. Anything else (not serving, the client
+record unreadable, the request undelivered, an `error` field, another status) is a notice telling the owner to revoke at
+the provider and a `credential.revoke-failed` event; the command still succeeds. A change that did not settle in Ready
+(`committed-not-active`, or a write whose commit is uncertain) revokes nothing, and nor does a login whose serving
+snapshot is withdrawn while it runs: the grant's tokens are dropped unrevoked.
+
 ## Migration
 
 Record files go into a bundle byte for byte, so account records travel with their refresh tokens. A Google token then
@@ -511,7 +519,7 @@ emit them:
 | `credential.refresh-failed` | A refresh failed without needs-login | `credential`, client, failure category, provider HTTP status |
 | `credential.refresh-write-failed` | A rotating refresh succeeded at the provider but its completion write failed, so the access token is held back; level `ERROR` | `credential`, client, `error_kind` |
 | `credential.needs-login` | A credential became needs-login | `credential`, client, cause |
-| `credential.revoked`, `credential.revoke-failed` | A revocation was sent | `credential`, client, failure category |
+| `credential.revoked`, `credential.revoke-failed` | A revocation was accepted; a revocation was not sent or not accepted, level `WARN` | `credential`, client; and failure category, provider HTTP status |
 
 New request reason codes: `credential_needs_login` and `token_unavailable`, both `503`. No event carries a token, code,
 state, verifier, client secret or provider response body.

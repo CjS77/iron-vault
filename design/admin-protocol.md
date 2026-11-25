@@ -741,8 +741,9 @@ The exchange, after the request, follows [oauth.md](oauth.md#login)'s steps:
    and switchable while more than one approver is pinned, as for `replace`. These are the existing notice, prompt and
    switch frames: `login` adds no frame kind. When presence fails, nothing is written.
 7. The service takes the service-wide lock, unless step 6 holds it (`busy` while it is held), writes the record, a
-   replaced record under a new record ID, revokes an abandoned grant (a failed revocation is a notice, never an error)
-   and runs the config check, then answers. The write checks again that the record is the one step 6 planned.
+   replaced record under a new record ID, and runs the config check. Once the check settles in Ready and the lock is
+   released, it revokes an abandoned grant (a failed revocation is a notice, never an error), then answers. The write
+   checks again that the record is the one step 6 planned.
 
 Each notice restarts the CLI's [read timeout](#cli-client), so the slow steps after the paste each get the whole of it.
 
@@ -1354,7 +1355,9 @@ a service error goes to stderr with exit code 1.
 
 `iron-vault rm <name>` sends the name. The approval passphrase is the answer to the service's prompt. On success it
 prints `removed <name>` to stdout; a service error goes to stderr with exit code 1, and for `credential-in-use` the
-message names the routes to remove from the config first.
+message names the routes to remove from the config first. Removing an OAuth account record revokes its grant once the
+removal settles in Ready ([oauth.md § Removal](oauth.md#removal)): the service's notices say whether it was revoked, or
+tell the owner to revoke it at the provider, and a failed revocation still ends in success.
 
 ### recipient remove
 
