@@ -675,7 +675,7 @@ built from configured names. When the approval moves the log destination, the su
 | Event | Level | When | Fields |
 |---|---|---|---|
 | `credential.added` | INFO | an `add` committed, of any kind but `oauth_client` | `credential`, `record_id`, `kind`, `origins` |
-| `credential.oauth-client-added` | INFO | an `add --kind oauth-client` committed ([oauth.md](oauth.md#audit-events)) | `credential`, `token_host` |
+| `credential.oauth-client-added` | INFO | an `add --kind oauth-client` committed | `credential`, `token_host` |
 | `credential.replaced` | INFO | a `replace` committed | `credential`, `old_record_id`, `record_id`, `kind`, `origins`; `old_kind`, `old_origins` for a healthy old record |
 | `credential.removed` | INFO | an `rm` committed | `credential`, `record_id` |
 | `credential.short-secret` | WARN | a record just written has a short secret | `credential`, `secret_field`, `len` |
@@ -798,6 +798,7 @@ The fields that only one event uses, or that only audit events use:
 | `kind`, `old_kind` | string | A credential kind label, such as `static` or `basic` |
 | `origins`, `old_origins` | string | A credential's permitted origins as `https://host:port`, in a [list](#field-rules) |
 | `old_record_id` | string | The replaced record's record ID |
+| `token_host` | string | The host of the token endpoint named by an OAuth client record's provider definition |
 | `secret_field` | string | The label of a credential kind's secret field, such as `password` |
 | `len` | number | A secret's length in bytes |
 | `damage` | string | A record damage or shared-state damage label |

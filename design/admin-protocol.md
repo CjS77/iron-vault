@@ -309,7 +309,7 @@ nothing else: `pass show fx | iron-vault add fx --origin api.fx.example` works.
 | 2 | name | UTF-8 text: the credential name |
 | 3 | kind | `u8`: `1` static, `2` basic, `3` oauth_client |
 | 4 | origins | byte value: the requested origins below; empty for kind `3` |
-| 5 | provider definition | UTF-8 text, 1 to 16384 bytes, for kind `3`: the [provider definition](oauth.md#provider-definitions)'s TOML; empty for kinds `1` and `2` |
+| 5 | provider definition | kind `3`: the [provider definition](oauth.md#provider-definitions)'s TOML, 1 to 16384 bytes; else empty |
 
 Each kind leaves one field empty, and a decoder refuses a request whose kind and fields disagree: kind `3` with any
 origins, or kinds `1` and `2` with a definition. An OAuth client record's permitted origins are its definition's

@@ -52,7 +52,7 @@ impl Enrollment {
         let client_id = exchange.prompt(&prompt(format!("Client ID for {}", self.name), false)).await?;
         let client_secret = exchange.prompt(&prompt(format!("Client secret for {}", self.name), true)).await?;
         let material = typed_text(client_id)
-            .and_then(|client_id| typed_text(client_secret).map(|secret| (client_id, SecretString::from(secret))))
+            .and_then(|client_id| typed_secret(client_secret).map(|client_secret| (client_id, client_secret)))
             .and_then(|(client_id, client_secret)| {
                 OAuthClient::new(client_id, client_secret, self.definition).map_err(|error| format!("invalid OAuth client: {error}"))
             })
@@ -63,7 +63,8 @@ impl Enrollment {
 
 /// What the record will seal, as the owner reads it before typing the secret: the canonical definition, which names
 /// every endpoint, the redirect, the `authorize_params`, the mechanisms, the resource hosts and the timing, then the
-/// record's permitted origins, the only ones its client ID and secret can be sent to. Each line is escaped, so a definition cannot rewrite the owner's terminal.
+/// record's permitted origins, the only ones its client ID and secret can be sent to. Each line is escaped, so a definition
+/// cannot rewrite the owner's terminal.
 fn summary(name: &CredentialName, definition: &ProviderDefinition, origins: &PermittedOrigins) -> Result<String, ProviderDefinitionError> {
     let canonical = definition.to_canonical()?;
     let lines = canonical.lines().map(|line| format!("  {}\n", escaped(line))).collect::<String>();
@@ -86,10 +87,17 @@ fn prompt(label: String, secret: bool) -> Prompt {
     }
 }
 
-/// Reads the owner's input as text, which [`OAuthClient::new`] then checks field by field. The input's buffer is cleared
-/// when it drops here.
+/// Reads the client ID as text, which [`OAuthClient::new`] then checks. The input's buffer is cleared when it drops here.
 fn typed_text(input: OwnerInput) -> Result<String, String> {
-    std::str::from_utf8(input.expose_secret())
-        .map(str::to_owned)
-        .map_err(|_| "invalid OAuth client: a value must be UTF-8 text".to_owned())
+    utf8(&input).map(str::to_owned)
+}
+
+/// Reads the client secret straight into a [`SecretString`], so no plain `String` copy of it is left behind. The input's
+/// buffer is cleared when it drops here.
+fn typed_secret(input: OwnerInput) -> Result<SecretString, String> {
+    utf8(&input).map(SecretString::from)
+}
+
+fn utf8(input: &OwnerInput) -> Result<&str, String> {
+    std::str::from_utf8(input.expose_secret()).map_err(|_| "invalid OAuth client: a value must be UTF-8 text".to_owned())
 }

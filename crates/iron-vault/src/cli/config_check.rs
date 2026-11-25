@@ -40,12 +40,17 @@ impl CheckError {
 /// The proposed config from `file`, read no further than one byte past the limit. `config approve` reads its file the
 /// same way, so the two agree on what is too long.
 pub(super) fn read_config(file: &Path) -> Result<ProposedConfig, String> {
-    let limit = u64::try_from(MAX_CONFIG_LEN).unwrap_or(u64::MAX).saturating_add(1);
-    let mut bytes = Vec::new();
-    File::open(file)
-        .and_then(|opened| opened.take(limit).read_to_end(&mut bytes))
-        .map_err(|e| format!("cannot read the config file {}: {e}", file.display()))?;
+    let bytes = read_bounded(file, MAX_CONFIG_LEN).map_err(|e| format!("cannot read the config file {}: {e}", file.display()))?;
     ProposedConfig::new(bytes).ok_or_else(|| format!("the config file {} is longer than {MAX_CONFIG_LEN} bytes", file.display()))
+}
+
+/// Reads `file` no further than one byte past `limit`, so a file that is too long is told apart from one at the limit
+/// without reading it whole.
+pub(super) fn read_bounded(file: &Path, limit: usize) -> std::io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    let limit = u64::try_from(limit).unwrap_or(u64::MAX).saturating_add(1);
+    File::open(file).and_then(|opened| opened.take(limit).read_to_end(&mut bytes))?;
+    Ok(bytes)
 }
 
 /// Parses and validates `bytes` with the service's own [`validate_config`], and reports every failure rather than the

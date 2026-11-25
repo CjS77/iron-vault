@@ -44,6 +44,7 @@ These mean the same, with the same type, in every event that has them:
 | `request_id` | string | A random UUID per request; joins `request.completed` to `response.scrubbed` and `request.defect` |
 | `caller`, `route`, `credential` | string | Configured names |
 | `record_id` | string | A credential record's ID |
+| `token_host` | string | The host of the token endpoint an OAuth client record's provider definition names |
 | `approver_id` | string | The approver that was asked for the approval passphrase, or that signed: its ID, a hyphenated UUID |
 | `approver_label` | string | That approver's label, escaped; `init` labels the approval passphrase's approver `approval passphrase` |
 | `version` | number | An approval version |
@@ -132,7 +133,7 @@ A reserved version is never a completed approval: look for `config.approval-comp
 | Event | Level | When | Fields |
 |---|---|---|---|
 | `credential.added` | INFO | An `add` committed, of any kind but an OAuth client | `credential`, `record_id`, `kind`, `origins` |
-| `credential.oauth-client-added` | INFO | An `add --kind oauth-client` committed | `credential`, `token_host`: the host of the token endpoint its provider definition names |
+| `credential.oauth-client-added` | INFO | An `add --kind oauth-client` committed | `credential`, `token_host` |
 | `credential.replaced` | INFO | A `replace` committed | `credential`, `old_record_id`, `record_id`, `kind`, `origins`; `old_kind` and `old_origins` when the old record was healthy |
 | `credential.removed` | INFO | An `rm` committed | `credential`, `record_id` |
 | `credential.short-secret` | WARN | A record just written has a short secret, which the scrubber may also match in innocent text | `credential`, `secret_field`, `len` |

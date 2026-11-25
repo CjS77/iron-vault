@@ -4,14 +4,14 @@
 //! ([oauth.md § Client enrollment](../../../../design/oauth.md#client-enrollment)).
 
 use std::ffi::OsStr;
-use std::fs::File;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use clap::builder::TypedValueParser;
 use clap::error::ErrorKind;
 use iron_vault::admin::protocol::MAX_PROVIDER_DEFINITION_LEN;
 use iron_vault_policy::ProviderDefinition;
+
+use super::config_check::read_bounded;
 
 /// Where `add --kind oauth-client` finds its provider definition.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,10 +36,7 @@ impl ProviderArg {
 }
 
 fn read_definition(path: &Path) -> Result<String, String> {
-    let limit = u64::try_from(MAX_PROVIDER_DEFINITION_LEN).unwrap_or(u64::MAX).saturating_add(1);
-    let mut bytes = Vec::new();
-    File::open(path)
-        .and_then(|opened| opened.take(limit).read_to_end(&mut bytes))
+    let bytes = read_bounded(path, MAX_PROVIDER_DEFINITION_LEN)
         .map_err(|e| format!("cannot read the provider definition {}: {e}", path.display()))?;
     match bytes.len() {
         0 => Err(format!("the provider definition {} is empty", path.display())),
