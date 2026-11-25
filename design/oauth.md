@@ -211,6 +211,13 @@ enrollment](#client-enrollment)).
 The access token is never in a record. Only `login` creates or replaces an account record: `add` and `replace`
 refuse kind `oauth_refresh`.
 
+**Updates in place.** A refresh stores a new refresh token or sets or clears the refresh marker by writing the account
+record again under its own record ID, with no owner present ([Rotating refresh](#rotating-refresh)). The vault allows
+such an update in place for an OAuth account record only, and only of those two fields. It refuses every other kind
+before it touches a file: a static key or Basic credential changes only through `replace`, which needs the approval
+passphrase, and a client record is sealed at enrollment, as above. Refusing by an allow-list, not by naming the client
+kind, keeps a kind added later from being written unattended until its own rule says it may be.
+
 **Payload version 2.** Both kinds need fields version 1 doesn't have, so the record payload moves to version 2 for
 every kind, and the version 1 reader goes: nothing is in production, so there is no vault to carry forward. The
 byte layout is in [storage-formats.md § Record payload v2](storage-formats.md#record-payload-v2), under the same
