@@ -175,14 +175,26 @@ impl UpstreamClient {
         timeout: Duration,
         hosts: &[(&str, std::net::SocketAddr)],
     ) -> Result<Self, ClientBuildError> {
-        let limits = TransportLimits::default();
+        let mut client = Self::resolving_for_tests(trust, TransportLimits::default(), hosts)?;
+        client.provider_timeout = Some(timeout);
+        Ok(client)
+    }
+
+    /// As [`new`](Self::new), resolving each named host to its address, port included, so integration tests can serve a
+    /// route whose upstream names a real host, such as `gmail.googleapis.com`, from a test upstream on loopback.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn resolving_for_tests(
+        trust: &UpstreamTrust,
+        limits: TransportLimits,
+        hosts: &[(&str, std::net::SocketAddr)],
+    ) -> Result<Self, ClientBuildError> {
         let builder = hosts.iter().fold(Self::builder(trust, limits)?, |builder, (host, address)| {
             builder.resolve(host, *address)
         });
         Ok(Self {
             client: builder.build().map_err(|_| ClientBuildError::Http)?,
             limits,
-            provider_timeout: Some(timeout),
+            provider_timeout: matches!(trust, UpstreamTrust::BuiltIn).then_some(PROVIDER_TIMEOUT),
         })
     }
 

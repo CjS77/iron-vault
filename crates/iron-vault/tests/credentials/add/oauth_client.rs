@@ -169,8 +169,16 @@ async fn an_invalid_definition_is_refused_before_any_prompt_naming_the_field() {
         .collect::<Vec<_>>()
         .join("\n");
     let public_suffix = acme_definition(&fixture).replace("api.acme.example", "co.uk");
+    let unknown_field = format!("{}token_lifetime = 3600\n", acme_definition(&fixture));
+    let http_endpoint = acme_definition(&fixture).replace("token = \"https://", "token = \"http://");
 
-    for (definition, rule) in [(without_token, "token"), (public_suffix, "co.uk names a public suffix")] {
+    let cases = [
+        (without_token, "token"),
+        (public_suffix, "co.uk names a public suffix"),
+        (unknown_field, "unknown field `token_lifetime`"),
+        (http_endpoint, "must start with \"https://\""),
+    ];
+    for (definition, rule) in cases {
         let refused = exchange(&service, enroll("acme_client", &definition), &[]).await;
         let (code, message) = error_of(&refused.response);
         assert_eq!((code, refused.prompts.len()), (ErrorCode::CredentialInvalid, 0), "{message}");

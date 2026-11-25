@@ -68,6 +68,17 @@ pub struct UpstreamSettings {
     /// What every pinned CA route gets instead of its file, for integration tests: a trust, or a load failure.
     #[cfg(any(test, feature = "test-support"))]
     pinned: Option<Result<UpstreamTrust, PinnedCaError>>,
+    /// The test servers that stand in for named hosts, and the trust provider requests use, for integration tests.
+    #[cfg(any(test, feature = "test-support"))]
+    network: Option<TestNetwork>,
+}
+
+/// Named hosts that every client the check builds resolves to test servers, and the trust its provider client uses.
+#[cfg(any(test, feature = "test-support"))]
+#[derive(Debug, Clone)]
+struct TestNetwork {
+    hosts: Vec<(String, std::net::SocketAddr)>,
+    provider: UpstreamTrust,
 }
 
 impl UpstreamSettings {
@@ -78,6 +89,8 @@ impl UpstreamSettings {
             owner,
             #[cfg(any(test, feature = "test-support"))]
             pinned: None,
+            #[cfg(any(test, feature = "test-support"))]
+            network: None,
         }
     }
 
@@ -102,7 +115,27 @@ impl UpstreamSettings {
         }
     }
 
+    /// Makes every client the check builds resolve each of `hosts` to its address, and send provider requests over
+    /// `provider` in place of the built-in roots, so integration tests can serve a route and its OAuth provider from test
+    /// servers under the real hosts' names, such as `gmail.googleapis.com`.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_test_network(self, hosts: Vec<(String, std::net::SocketAddr)>, provider: UpstreamTrust) -> Self {
+        Self {
+            network: Some(TestNetwork { hosts, provider }),
+            ..self
+        }
+    }
+
     pub(crate) fn clients(&self, policy: &ActivePolicy) -> Result<UpstreamClients, ClientBuildError> {
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(network) = &self.network {
+            let hosts: Vec<_> = network.hosts.iter().map(|(host, address)| (host.as_str(), *address)).collect();
+            let load = |path: &std::path::Path| match &self.pinned {
+                Some(pinned) => pinned.clone(),
+                None => UpstreamTrust::pinned(path, self.profile, self.owner),
+            };
+            return UpstreamClients::for_tests(policy, load, &hosts, Some(&network.provider));
+        }
         #[cfg(any(test, feature = "test-support"))]
         if let Some(pinned) = &self.pinned {
             return UpstreamClients::with_pinned_loader(policy, |_| pinned.clone());

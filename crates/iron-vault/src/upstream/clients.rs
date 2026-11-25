@@ -24,6 +24,9 @@ use crate::trusted_path::ExpectedOwner;
 #[derive(Debug)]
 pub struct UpstreamClients {
     built_in: UpstreamClient,
+    /// A test's provider client, sent through in place of the built-in roots' client.
+    #[cfg(any(test, feature = "test-support"))]
+    test_provider: Option<UpstreamClient>,
     pinned: BTreeMap<PathBuf, UpstreamClient>,
     /// Each route's pinned CA path, `None` for the built-in roots, or why that CA's client failed.
     routes: BTreeMap<RouteName, Result<Option<PathBuf>, PinnedClientError>>,
@@ -82,6 +85,25 @@ impl UpstreamClients {
         Self::build(policy, load_pinned)
     }
 
+    /// [`with_pinned_loader`](Self::with_pinned_loader), with every client resolving each of `hosts` to its address, and
+    /// provider requests going through a client over `provider` that resolves them too, so integration tests can run a
+    /// route and its OAuth provider against test servers under the real hosts' names.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn for_tests(
+        policy: &ActivePolicy,
+        load_pinned: impl Fn(&Path) -> Result<UpstreamTrust, PinnedCaError>,
+        hosts: &[(&str, std::net::SocketAddr)],
+        provider: Option<&UpstreamTrust>,
+    ) -> Result<Self, ClientBuildError> {
+        let make = |trust: &UpstreamTrust, limits| UpstreamClient::resolving_for_tests(trust, limits, hosts);
+        let clients = Self::build_with(policy, load_pinned, make)?;
+        let timeout = std::time::Duration::from_secs(5);
+        let test_provider = provider
+            .map(|trust| UpstreamClient::for_provider_tests_resolving(trust, timeout, hosts))
+            .transpose()?;
+        Ok(Self { test_provider, ..clients })
+    }
+
     /// Returns the client for `route`, or why it has none.
     pub fn for_route(&self, route: &RouteName) -> Result<&UpstreamClient, RouteClientError> {
         match self.routes.get(route) {
@@ -100,6 +122,10 @@ impl UpstreamClients {
     /// Returns the client provider requests go through: the built-in roots' client, the only one that sends them
     /// ([oauth.md § Provider requests](../../../../design/oauth.md#provider-requests)).
     pub fn provider(&self) -> &UpstreamClient {
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(provider) = &self.test_provider {
+            return provider;
+        }
         &self.built_in
     }
 
@@ -124,8 +150,17 @@ impl UpstreamClients {
 
     /// [`new`](Self::new) with the pinned-CA loader passed in, so it is testable without a trusted path on disk.
     fn build(policy: &ActivePolicy, load_pinned: impl Fn(&Path) -> Result<UpstreamTrust, PinnedCaError>) -> Result<Self, ClientBuildError> {
+        Self::build_with(policy, load_pinned, UpstreamClient::new)
+    }
+
+    /// [`build`](Self::build), making each client with `make`.
+    fn build_with(
+        policy: &ActivePolicy,
+        load_pinned: impl Fn(&Path) -> Result<UpstreamTrust, PinnedCaError>,
+        make: impl Fn(&UpstreamTrust, TransportLimits) -> Result<UpstreamClient, ClientBuildError>,
+    ) -> Result<Self, ClientBuildError> {
         let limits = TransportLimits::of(policy.config().limits());
-        let built_in = UpstreamClient::new(&UpstreamTrust::BuiltIn, limits)?;
+        let built_in = make(&UpstreamTrust::BuiltIn, limits)?;
         let ca_files = route_ca_files(policy);
         let loaded: BTreeMap<PathBuf, Result<UpstreamClient, PinnedClientError>> = ca_files
             .values()
@@ -133,7 +168,7 @@ impl UpstreamClients {
             .copied()
             .collect::<BTreeSet<&Path>>()
             .into_iter()
-            .map(|path| (path.to_path_buf(), pinned_client(path, limits, &load_pinned)))
+            .map(|path| (path.to_path_buf(), pinned_client(path, limits, &load_pinned, &make)))
             .collect();
         let routes = ca_files
             .into_iter()
@@ -143,7 +178,13 @@ impl UpstreamClients {
             .into_iter()
             .filter_map(|(path, client)| client.ok().map(|client| (path, client)))
             .collect();
-        Ok(Self { built_in, pinned, routes })
+        Ok(Self {
+            built_in,
+            #[cfg(any(test, feature = "test-support"))]
+            test_provider: None,
+            pinned,
+            routes,
+        })
     }
 }
 
@@ -161,9 +202,10 @@ fn pinned_client(
     path: &Path,
     limits: TransportLimits,
     load_pinned: impl Fn(&Path) -> Result<UpstreamTrust, PinnedCaError>,
+    make: impl Fn(&UpstreamTrust, TransportLimits) -> Result<UpstreamClient, ClientBuildError>,
 ) -> Result<UpstreamClient, PinnedClientError> {
     let trust = load_pinned(path)?;
-    Ok(UpstreamClient::new(&trust, limits)?)
+    Ok(make(&trust, limits)?)
 }
 
 /// Returns a route's entry: its CA path, or a copy of the error its CA's client failed with. A pinned route never falls back

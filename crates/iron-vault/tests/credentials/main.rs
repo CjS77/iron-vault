@@ -15,6 +15,7 @@ mod credential_commands;
 mod damaged_neighbours;
 mod login;
 mod login_again;
+mod oauth_route;
 mod replace;
 mod revocation;
 mod rm;

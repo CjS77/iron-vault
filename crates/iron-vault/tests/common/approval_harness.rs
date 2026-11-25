@@ -306,10 +306,45 @@ rate_limit = {{ requests = 100000, per_seconds = 1, burst = 100000 }}
         let accounts = Accounts::parse(&format!("{account}:x:{uid}:{uid}::/:/usr/sbin/nologin"));
         let log = LogSwitch::stdout_for_tests(invoking_user().unwrap()).unwrap();
         let profile = DeploymentProfile::Development;
-        let service = self.start_resolving(OsFs, log, profile, MemoryProtection::Unsupported, accounts, STAND_IN_SERVICE_UID);
+        let upstream = self.upstream_settings();
+        let service = self.start_resolving(
+            OsFs,
+            log,
+            profile,
+            MemoryProtection::Unsupported,
+            accounts,
+            STAND_IN_SERVICE_UID,
+            upstream,
+        );
         let service = enter_checking(service, Arc::new(SystemClock)).await;
         assert_eq!(service.state().await, ServiceState::Ready);
         service
+    }
+
+    /// [`ready`](Self::ready), with every upstream client resolving each of `hosts` to its test server and provider
+    /// requests trusting this fixture's CA, so an OAuth route and its provider run under the real hosts' names.
+    pub async fn ready_with_network(&self, hosts: Vec<(String, std::net::SocketAddr)>) -> Arc<ServiceContext> {
+        let log = LogSwitch::stdout_for_tests(invoking_user().unwrap()).unwrap();
+        let upstream = self.upstream_settings().with_test_network(hosts, self.ca.trust());
+        let owner = invoking_user().unwrap().uid;
+        let profile = DeploymentProfile::Development;
+        let service = self.start_resolving(
+            OsFs,
+            log,
+            profile,
+            MemoryProtection::Unsupported,
+            Accounts::parse(""),
+            owner,
+            upstream,
+        );
+        let service = enter_checking(service, Arc::new(SystemClock)).await;
+        assert_eq!(service.state().await, ServiceState::Ready);
+        service
+    }
+
+    /// The upstream settings every fixture service starts with: each pinned CA route trusts this fixture's CA.
+    fn upstream_settings(&self) -> UpstreamSettings {
+        UpstreamSettings::new(DeploymentProfile::Development, invoking_user().unwrap()).with_pinned_trust(self.ca.trust())
     }
 
     /// The service started as a `profile` install whose hardening left `memory`, as `start` leaves it: no unlock.
@@ -321,11 +356,12 @@ rate_limit = {{ requests = 100000, per_seconds = 1, burst = 100000 }}
         memory: MemoryProtection,
     ) -> ServiceContext<F> {
         let owner = invoking_user().unwrap().uid;
-        self.start_resolving(fs, log, profile, memory, Accounts::parse(""), owner)
+        self.start_resolving(fs, log, profile, memory, Accounts::parse(""), owner, self.upstream_settings())
     }
 
     /// [`start_as`](Self::start_as), resolving peer callers against `accounts` with `service_uid` as the service
-    /// account's uid. The service's files still belong to the test's own uid.
+    /// account's uid, and building upstream clients by `upstream`. The service's files still belong to the test's own uid.
+    #[allow(clippy::too_many_arguments)]
     fn start_resolving<F: StoreFs + Send + Sync + 'static>(
         &self,
         fs: F,
@@ -334,6 +370,7 @@ rate_limit = {{ requests = 100000, per_seconds = 1, burst = 100000 }}
         memory: MemoryProtection,
         accounts: Accounts,
         service_uid: u32,
+        upstream: UpstreamSettings,
     ) -> ServiceContext<F> {
         let paths = ServicePaths {
             profile,
@@ -352,7 +389,7 @@ rate_limit = {{ requests = 100000, per_seconds = 1, burst = 100000 }}
             accounts: PasswdDirectory::new(accounts, &account_paths, Path::new("/nonexistent")).unwrap(),
             paths,
             fs,
-            upstream: UpstreamSettings::new(DeploymentProfile::Development, invoking_user().unwrap()).with_pinned_trust(self.ca.trust()),
+            upstream,
             hardening: HardeningReport {
                 core_dumps: CoreDumps::Disabled,
                 memory,

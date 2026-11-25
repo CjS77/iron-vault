@@ -72,17 +72,26 @@ impl Provider {
             };
             vec![Step::Chunk(body.clone().into_bytes())]
         });
-        let upstream = MockUpstream::start_with(ca.server_config_for_names(&PROVIDER_HOSTS), Reply::Script(script)).await;
+        Self::start_on(ca, &PROVIDER_HOSTS, Reply::Script(script), id_token).await
+    }
+
+    /// A test provider answering for `hosts` with `reply`, whose token answers carry `id_token`, if any.
+    pub(super) async fn start_on(ca: &TestCa, hosts: &[&'static str], reply: Reply, id_token: Option<String>) -> Self {
+        let upstream = MockUpstream::start_with(ca.server_config_for_names(hosts), reply).await;
         let (address, trust) = (SocketAddr::from((Ipv4Addr::LOCALHOST, upstream.port())), ca.trust());
-        let clients: ProviderClients = Arc::new(move || {
-            let hosts = PROVIDER_HOSTS.map(|host| (host, address));
-            UpstreamClient::for_provider_tests_resolving(&trust, Duration::from_secs(5), &hosts)
-        });
+        let hosts: Vec<_> = hosts.iter().map(|host| (*host, address)).collect();
+        let clients: ProviderClients =
+            Arc::new(move || UpstreamClient::for_provider_tests_resolving(&trust, Duration::from_secs(5), &hosts));
         Self {
             upstream,
             clients,
             id_token,
         }
+    }
+
+    /// The address the provider listens on, which the hosts it answers for resolve to.
+    pub(super) fn address(&self) -> SocketAddr {
+        SocketAddr::from((Ipv4Addr::LOCALHOST, self.upstream.port()))
     }
 
     pub(super) fn requests(&self) -> Vec<RecordedRequest> {
@@ -103,7 +112,7 @@ impl Provider {
     }
 
     /// The verifier the token request carried, if one was sent, so a test can check it never reached the owner or the log.
-    fn verifier(&self) -> Option<String> {
+    pub(super) fn verifier(&self) -> Option<String> {
         let token_request = self.requests().into_iter().next()?;
         let body = String::from_utf8(token_request.body).unwrap();
         let verifier = url::form_urlencoded::parse(body.as_bytes()).find(|(key, _)| key == "code_verifier");
@@ -237,7 +246,7 @@ impl LoggedIn {
     }
 
     /// The notices and the response, as the owner's terminal would show them.
-    fn shown(&self) -> String {
+    pub(super) fn shown(&self) -> String {
         format!("{}\n{:?}\n{:?}", self.notices, self.prompts, self.response)
     }
 }
