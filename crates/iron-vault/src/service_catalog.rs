@@ -1,17 +1,21 @@
 // SPDX-License-Identifier: MPL-2.0
 //! The service's credential catalog: the vault's, less the records that loaded but may not serve
-//! ([glossary: *Credential catalog*, *Needs login*](../../../design/glossary.md#terms)).
+//! ([glossary: *Credential catalog*, *Needs login*, *Unusable account record*](../../../design/glossary.md#terms)).
 //!
-//! The store reports a record usable once it loads. An OAuth account record that loaded can still be unusable: one
-//! found with its refresh marker set needs login, because a rotating refresh may have retired the refresh token on disk
-//! ([oauth.md § Rotating refresh](../../../design/oauth.md#rotating-refresh)). Activation and the serving snapshot both
-//! read this catalog, so a route is unavailable through its credential exactly when the snapshot will not resolve it.
+//! The store reports a record usable once it loads. An OAuth account record that loaded can still be kept from serving:
+//! - it is unusable when the client record it names is missing, damaged or not an OAuth client record, or when one of its
+//!   permitted origins is outside that client's `resource_hosts` ([oauth.md § Failures](../../../design/oauth.md#failures));
+//! - otherwise, one found with its refresh marker set needs login, because a rotating refresh may have retired the
+//!   refresh token on disk ([oauth.md § Rotating refresh](../../../design/oauth.md#rotating-refresh)).
+//!
+//! Activation and the serving snapshot both read this catalog, so a route is unavailable through its credential exactly
+//! when the snapshot will not resolve it.
 
-use iron_vault_kinds::{CredentialMaterial, RecordId, RefreshMarker};
+use iron_vault_kinds::{CredentialMaterial, OAuthAccount, OAuthClient, RecordId, RefreshMarker};
 use iron_vault_policy::{CatalogEntry, CredentialCatalog, CredentialName};
 use iron_vault_store::{CredentialRecord, Vault};
 
-use crate::standing::NeedsLoginCause;
+use crate::standing::{NeedsLoginCause, Standing, UnusableCause};
 
 /// Returns why `record` needs login, or `None` when it may serve.
 ///
@@ -24,7 +28,7 @@ pub fn needs_login(record: &CredentialRecord) -> Option<NeedsLoginCause> {
     }
 }
 
-/// The vault seen through [`needs_login`]: what activation is given, and what a request resolves from.
+/// The vault seen through [`ServiceCatalog::standing`]: what activation is given, and what a request resolves from.
 #[derive(Debug, Clone, Copy)]
 pub struct ServiceCatalog<'v>(&'v Vault);
 
@@ -34,9 +38,51 @@ impl<'v> ServiceCatalog<'v> {
         Self(vault)
     }
 
-    /// Returns the record named `name` if it loaded and may serve; `None` when it is absent, damaged or needs login.
+    /// Returns the standing of `record`, a record of this vault that loaded: unusable, needs login or healthy.
+    ///
+    /// Unusable comes first. A login through the same client record and origins would be refused, so calling the record
+    /// one that needs login would send the owner to a command that cannot succeed.
+    pub fn standing(&self, record: &CredentialRecord) -> Standing {
+        match self.unusable(record) {
+            Some(cause) => Standing::Unusable(cause),
+            None => needs_login(record).map_or(Standing::Healthy, Standing::NeedsLogin),
+        }
+    }
+
+    /// Returns why the OAuth account record `record` cannot serve, or `None` when it can or is of another kind.
+    fn unusable(&self, record: &CredentialRecord) -> Option<UnusableCause> {
+        let CredentialMaterial::OAuthAccount(account) = record.material() else {
+            return None;
+        };
+        match self.client_of(account) {
+            Err(cause) => Some(cause),
+            Ok(client) => record
+                .origins()
+                .iter()
+                .any(|origin| !client.provider().allows_resource_origin(origin))
+                .then_some(UnusableCause::OriginOutsideResourceHosts),
+        }
+    }
+
+    /// Returns the OAuth client material of the record `account` names, or why it has none to give.
+    fn client_of(&self, account: &OAuthAccount) -> Result<&'v OAuthClient, UnusableCause> {
+        let entry = self
+            .0
+            .manifest()
+            .entries()
+            .get(&account.client())
+            .ok_or(UnusableCause::ClientMissing)?;
+        let client = self.0.record(entry.name()).filter(|client| client.id() == account.client());
+        match client.ok_or(UnusableCause::ClientDamaged)?.material() {
+            CredentialMaterial::OAuthClient(client) => Ok(&**client),
+            _ => Err(UnusableCause::NotAClient),
+        }
+    }
+
+    /// Returns the record named `name` if it loaded and may serve; `None` when it is absent, damaged, unusable or needs
+    /// login.
     pub fn usable(&self, name: &CredentialName) -> Option<&'v CredentialRecord> {
-        self.0.record(name).filter(|record| needs_login(record).is_none())
+        self.0.record(name).filter(|record| self.standing(record) == Standing::Healthy)
     }
 
     /// Returns the record with the record ID `id` if it loaded and may serve, as [`usable`](Self::usable) does by name:
@@ -49,9 +95,9 @@ impl<'v> ServiceCatalog<'v> {
 
 impl CredentialCatalog for ServiceCatalog<'_> {
     fn entry(&self, name: &CredentialName) -> CatalogEntry {
-        match self.0.record(name).and_then(needs_login) {
+        match self.0.record(name).map(|record| self.standing(record)) {
+            None | Some(Standing::Healthy) => self.0.entry(name),
             Some(_) => CatalogEntry::Unusable,
-            None => self.0.entry(name),
         }
     }
 }

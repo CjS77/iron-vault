@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 use iron_vault::hardening::MemoryProtection;
 use iron_vault::service_context::HostUnlockOutcome;
-use iron_vault::standing::{NeedsLoginCause, RouteFaultKind};
+use iron_vault::standing::{NeedsLoginCause, RouteFaultKind, UnusableCause};
 use iron_vault_store::{RecordDamage, UtcSecond, VaultId};
 
 use super::*;
@@ -103,6 +103,24 @@ fn a_ready_service_lists_each_credential_in_the_order_given() {
          credential gmail: needs login (uncertain); unavailable routes: gmail\n\
          credential venice: damaged (unreadable); unavailable routes: none\n"
     );
+}
+
+#[test]
+fn an_unusable_account_record_prints_its_cause_and_unavailable_routes() {
+    let causes = [
+        (UnusableCause::ClientMissing, "client missing"),
+        (UnusableCause::ClientDamaged, "client damaged"),
+        (UnusableCause::NotAClient, "not a client record"),
+        (UnusableCause::OriginOutsideResourceHosts, "origin outside resource hosts"),
+    ];
+    causes.into_iter().for_each(|(cause, text)| {
+        let report = ready(vec![credential("gmail", Standing::Unusable(cause), &["gmail"])]);
+        let rendered = render(&report, alice);
+        assert!(
+            rendered.ends_with(&format!("credential gmail: unusable ({text}); unavailable routes: gmail\n")),
+            "{rendered}"
+        );
+    });
 }
 
 #[test]

@@ -16,12 +16,12 @@ use iron_vault_store::{PermittedOrigins, RecordDamage};
 pub struct CredentialStanding {
     /// The credential's name.
     pub name: CredentialName,
-    /// Whether its record loaded, is damaged or needs login.
+    /// Whether its record loaded, is damaged, needs login or is unusable.
     pub standing: Standing,
     /// The routes that cannot serve because of it, in name order; never a route unavailable only through a route fault.
     pub unavailable_routes: Vec<RouteName>,
     /// The record's kind and permitted origins. `None` for a damaged record, whose origins cannot be trusted, and in a
-    /// status report, whose wire form leaves them out. A record that needs login loaded, so it has them.
+    /// status report, whose wire form leaves them out. A record that needs login or is unusable loaded, so it has them.
     pub summary: Option<RecordSummary>,
 }
 
@@ -63,6 +63,9 @@ pub enum Standing {
     /// The record loaded, but it is an OAuth account record holding no refresh token the service may use, so only a new
     /// login clears it ([glossary: *Needs login*](../../../design/glossary.md#terms)).
     NeedsLogin(NeedsLoginCause),
+    /// The record loaded, but it is an OAuth account record that cannot serve because of what it names
+    /// ([glossary: *Unusable account record*](../../../design/glossary.md#terms)).
+    Unusable(UnusableCause),
 }
 
 impl Standing {
@@ -82,6 +85,24 @@ pub enum NeedsLoginCause {
     /// to find out could make the provider treat it as stolen.
     #[error("uncertain")]
     Uncertain,
+}
+
+/// Why an OAuth account record that loaded cannot serve ([oauth.md § Failures](../../../design/oauth.md#failures)).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum UnusableCause {
+    /// The vault manifest lists no record under the client record ID the account names.
+    #[error("client missing")]
+    ClientMissing,
+    /// The manifest lists the client record, but it did not load.
+    #[error("client damaged")]
+    ClientDamaged,
+    /// The record under the client record ID loaded, but it is not an OAuth client record.
+    #[error("not a client record")]
+    NotAClient,
+    /// One of the account's permitted origins matches none of the client definition's `resource_hosts`, so the client
+    /// does not vouch for sending the account's access token there.
+    #[error("origin outside resource hosts")]
+    OriginOutsideResourceHosts,
 }
 
 /// A route unavailable for a cause of its own, which no credential standing explains

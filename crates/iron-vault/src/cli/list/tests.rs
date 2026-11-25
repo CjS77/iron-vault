@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-use iron_vault::standing::{NeedsLoginCause, Standing};
+use iron_vault::standing::{NeedsLoginCause, Standing, UnusableCause};
 use iron_vault_policy::CredentialKind;
 use iron_vault_store::RecordDamage;
 
@@ -53,6 +53,16 @@ fn a_record_that_needs_login_prints_its_kind_origins_and_cause() {
     assert_eq!(
         render(Some(&[gmail])),
         "gmail  oauth_refresh  gmail.googleapis.com:443  needs login (uncertain)\n"
+    );
+}
+
+#[test]
+fn an_unusable_record_prints_its_kind_origins_and_cause() {
+    let mut gmail = healthy("gmail", CredentialKind::OAuthRefresh, &[("api.gmail.example", 443)]);
+    gmail.standing = Standing::Unusable(UnusableCause::OriginOutsideResourceHosts);
+    assert_eq!(
+        render(Some(&[gmail])),
+        "gmail  oauth_refresh  api.gmail.example:443  unusable (origin outside resource hosts)\n"
     );
 }
 

@@ -47,6 +47,7 @@ fn standing_text(standing: Standing) -> String {
         Standing::Healthy => "healthy".to_owned(),
         Standing::Damaged(damage) => format!("damaged ({damage})"),
         Standing::NeedsLogin(cause) => format!("needs login ({cause})"),
+        Standing::Unusable(cause) => format!("unusable ({cause})"),
     }
 }
 

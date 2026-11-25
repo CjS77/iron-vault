@@ -189,6 +189,7 @@ fn credential_line(credential: &CredentialStanding) -> String {
         Standing::Healthy => format!("credential {name}: healthy"),
         Standing::Damaged(damage) => format!("credential {name}: damaged ({damage}); unavailable routes: {}", routes()),
         Standing::NeedsLogin(cause) => format!("credential {name}: needs login ({cause}); unavailable routes: {}", routes()),
+        Standing::Unusable(cause) => format!("credential {name}: unusable ({cause}); unavailable routes: {}", routes()),
     }
 }
 

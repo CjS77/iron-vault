@@ -32,7 +32,7 @@ use iron_vault_store::{ApproverId, CredentialRecord, OpenReport, RecordId, Vault
 use tokio::sync::oneshot;
 use tokio_util::sync::{CancellationToken, WaitForCancellationFutureOwned};
 
-use crate::service_catalog::{ServiceCatalog, needs_login};
+use crate::service_catalog::ServiceCatalog;
 use crate::service_state::{FailureReason, UnavailableReason};
 use crate::standing::{CredentialStanding, NeedsLoginCause, RecordSummary, RouteFault, RouteFaultKind, Standing};
 use crate::token_slots::{AccountWriter, TokenSlots};
@@ -90,7 +90,7 @@ impl ServingSnapshot {
     ///
     /// Activation records no fingerprint of its catalog, so the check uses what the policy does expose: a route is
     /// unavailable through its credential exactly when the vault holds no healthy record for it that may serve, one that
-    /// needs login counting as none ([`ServiceCatalog`]). A route unavailable
+    /// is unusable or needs login counting as none ([`ServiceCatalog`]). A route unavailable
     /// only through its pinned CA has a healthy record. This catches a policy activated against another vault, or
     /// before a record was damaged or repaired: the mix that would send a request to a route with no record to resolve.
     /// It cannot tell apart two vaults with the same healthy names, and it does not compare permitted origins or kinds.
@@ -153,13 +153,14 @@ impl ServingSnapshot {
         &self.policy
     }
 
-    /// Returns the healthy record named `credential`, or `None` when it is missing, damaged or needs login. A request
-    /// resolves the slot value and its permitted origins from this one record.
+    /// Returns the healthy record named `credential`, or `None` when it is missing, damaged, unusable or needs login. A
+    /// request resolves the slot value and its permitted origins from this one record.
     pub fn record(&self, credential: &CredentialName) -> Option<&CredentialRecord> {
         ServiceCatalog::new(&self.vault).usable(credential)
     }
 
-    /// Returns the record named `credential` as the vault loaded it, one that needs login included; `None` when it is
+    /// Returns the record named `credential` as the vault loaded it, one that needs login or is unusable included; `None`
+    /// when it is
     /// missing or damaged. For admin checks that must see every loaded record; a request resolves through
     /// [`record`](Self::record).
     pub fn loaded_record(&self, credential: &CredentialName) -> Option<&CredentialRecord> {
@@ -175,9 +176,19 @@ impl ServingSnapshot {
         ServiceCatalog::new(&self.vault).usable_by_id(oauth_account.client())
     }
 
-    /// Returns why the record named `credential` needs login, or `None` when it does not, or did not load.
+    /// Returns why the record named `credential` needs login, or `None` when it does not, did not load, or is unusable,
+    /// which comes first ([`ServiceCatalog::standing`]).
     pub fn needs_login(&self, credential: &CredentialName) -> Option<NeedsLoginCause> {
-        self.vault.record(credential).and_then(needs_login)
+        match self.loaded_standing(credential)? {
+            Standing::NeedsLogin(cause) => Some(cause),
+            _ => None,
+        }
+    }
+
+    /// Returns the standing of the record named `credential` if it loaded: healthy, unusable or needs login.
+    fn loaded_standing(&self, credential: &CredentialName) -> Option<Standing> {
+        let catalog = ServiceCatalog::new(&self.vault);
+        self.vault.record(credential).map(|record| catalog.standing(record))
     }
 
     /// Returns the token slots that requests on this snapshot acquire access tokens from.
@@ -219,11 +230,12 @@ impl ServingSnapshot {
             .collect()
     }
 
-    /// Returns the standing of the credential `name`: damaged as the open report found it, else needs login or healthy.
+    /// Returns the standing of the credential `name`: damaged as the open report found it, else as the service catalog
+    /// sees its record.
     fn standing_of(&self, name: &CredentialName, opened: &OpenReport) -> Standing {
         match opened.damaged().get(name) {
             Some(damage) => Standing::Damaged(*damage),
-            None => self.needs_login(name).map_or(Standing::Healthy, Standing::NeedsLogin),
+            None => self.loaded_standing(name).unwrap_or(Standing::Healthy),
         }
     }
 

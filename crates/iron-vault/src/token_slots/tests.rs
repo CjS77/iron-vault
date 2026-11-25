@@ -333,7 +333,8 @@ async fn debug_hides_the_tokens() {
     assert_hides_marker(&*slots.existing(account.id()).unwrap());
 }
 
-/// A vault holding a static record `key` for the route `fx`, and the account record `mail`.
+/// A vault holding a static record `key` for the route `fx`, and the account record `mail` with the client record it
+/// names.
 struct Fixture {
     _scratch: Scratch,
     lock: StateDirLock,
@@ -347,9 +348,10 @@ impl Fixture {
         let fx = PermittedOrigins::new([("api.fx.example".parse().unwrap(), Port::HTTPS)].into()).unwrap();
         let material = CredentialMaterial::Static { key: "k".into() };
         vault.add(&lock, &OsFs, "key".parse().unwrap(), material, fx).unwrap();
-        vault
-            .add(&lock, &OsFs, "mail".parse().unwrap(), account(RefreshMarker::Clear), mail_origins())
-            .unwrap();
+        let (client, endpoints) = crate::service_catalog::tests::client("gmail.googleapis.com");
+        let (client, _) = vault.add(&lock, &OsFs, "client".parse().unwrap(), client, endpoints).unwrap();
+        let account = crate::service_catalog::tests::account_naming(client, RefreshMarker::Clear);
+        vault.add(&lock, &OsFs, "mail".parse().unwrap(), account, mail_origins()).unwrap();
         Self { _scratch: scratch, lock }
     }
 
@@ -371,7 +373,8 @@ fn served(holder: &SnapshotHolder) -> Arc<ServingSnapshot> {
 
 async fn acquire(snapshot: &ServingSnapshot, provider: &Provider) -> Result<AcquiredToken, AcquireRefusal> {
     let account = snapshot.record(&"mail".parse().unwrap()).unwrap();
-    snapshot.token_slots().acquire(account, &client_record("google"), provider).await
+    let client = snapshot.client_of(account).unwrap();
+    snapshot.token_slots().acquire(account, client, provider).await
 }
 
 #[tokio::test(start_paused = true)]

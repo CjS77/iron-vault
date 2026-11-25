@@ -21,7 +21,7 @@ use super::*;
 use crate::secret_types_tests::MARKER;
 use crate::serving_snapshot::SnapshotHolder;
 use crate::serving_snapshot::tests::Scratch;
-use crate::standing::{NeedsLoginCause, RouteFaultKind, Standing};
+use crate::standing::{NeedsLoginCause, RouteFaultKind, Standing, UnusableCause};
 
 const IDENTITY: &str = "AGE-SECRET-KEY-1QYPQXPQ9QCRSSZG2PVXQ6RS0ZQG3YYC5Z5TPWXQERGD3C8G7RUSQGPQYEE";
 
@@ -767,13 +767,38 @@ fn a_route_unavailable_through_its_credential_and_its_pinned_ca_reports_both() {
     assert!(snapshot.policy().is_available(&route("other")));
 }
 
-/// An approved vault holding `alpha` (static) and `gmail`, an OAuth account record found with its refresh marker set, with
-/// one route each and a caller whose token is [`CALLER_TOKEN`].
-fn marked_fixture() -> Fixture {
+/// The host the `gmail` route's upstream names, and so the account record's one permitted origin.
+const GMAIL_HOST: &str = "api.gmail.example";
+
+/// The record the account record `gmail` names as its client in [`oauth_fixture`].
+#[derive(Debug, Clone, Copy)]
+enum Names {
+    /// The client record `client`.
+    Client,
+    /// A record ID the manifest does not list.
+    Absent,
+    /// The static record `alpha`.
+    Alpha,
+}
+
+/// An approved vault holding `alpha` (static), the client record `client`, whose definition lets accounts reach only
+/// `resource_host`, and `gmail`, an OAuth account record with `marker` that names `names` and may reach [`GMAIL_HOST`];
+/// with one route each for `alpha` and `gmail`, and a caller whose token is [`CALLER_TOKEN`].
+fn oauth_fixture(marker: iron_vault_kinds::RefreshMarker, names: Names, resource_host: &str) -> Fixture {
     let mut fixture = Fixture::new(&["alpha"]);
     let (mut vault, _) = Vault::open(&fixture.state_lock, &OsFs, identity()).unwrap();
-    let origins = PermittedOrigins::new([("api.gmail.example".parse().unwrap(), Port::HTTPS)].into()).unwrap();
-    let account = crate::service_catalog::tests::account(iron_vault_kinds::RefreshMarker::Set);
+    let (client, endpoints) = crate::service_catalog::tests::client(resource_host);
+    let (client, _) = vault
+        .add(&fixture.state_lock, &OsFs, "client".parse().unwrap(), client, endpoints)
+        .unwrap();
+    fixture.ids.push(("client".to_owned(), client));
+    let named = match names {
+        Names::Client => client,
+        Names::Absent => "16fd2706-8baf-433b-82eb-8c7fada847da".parse().unwrap(),
+        Names::Alpha => fixture.ids[0].1,
+    };
+    let origins = PermittedOrigins::new([(GMAIL_HOST.parse().unwrap(), Port::HTTPS)].into()).unwrap();
+    let account = crate::service_catalog::tests::account_naming(named, marker);
     vault
         .add(&fixture.state_lock, &OsFs, "gmail".parse().unwrap(), account, origins)
         .unwrap();
@@ -781,6 +806,16 @@ fn marked_fixture() -> Fixture {
     let config = config(&[("alpha", "alpha"), ("gmail", "gmail")]);
     fixture.approve(&config.replace(CONFIG_TOKEN_HASH, &hash));
     fixture
+}
+
+/// [`oauth_fixture`] with `gmail` found with its refresh marker set, naming a client that vouches for its origin.
+fn marked_fixture() -> Fixture {
+    oauth_fixture(iron_vault_kinds::RefreshMarker::Set, Names::Client, GMAIL_HOST)
+}
+
+/// [`oauth_fixture`] with `gmail`'s refresh marker clear.
+fn clear_fixture(names: Names, resource_host: &str) -> Fixture {
+    oauth_fixture(iron_vault_kinds::RefreshMarker::Clear, names, resource_host)
 }
 
 const CALLER_TOKEN: [u8; 32] = [9; 32];
@@ -835,4 +870,62 @@ fn a_marked_account_records_routes_answer_503_credential_needs_login_while_other
     assert_eq!(refusal.status(), 503);
     assert_eq!(refusal.respond().body(), "service unavailable");
     assert_eq!(crate::audit::ReasonCode::from(&refusal).as_str(), "credential_needs_login");
+}
+
+/// Checks that `gmail` is unusable for `cause` in `status` and `list`, that its route answers `503` as for a damaged
+/// record, and that `alpha` still serves.
+fn assert_unusable(fixture: &Fixture, cause: UnusableCause) {
+    let Checked { snapshot, credentials, .. } = fixture.open_and_check().unwrap();
+
+    let gmail = credentials.iter().find(|c| c.name.as_str() == "gmail").unwrap();
+    assert_eq!(gmail.standing, Standing::Unusable(cause));
+    assert_eq!(gmail.unavailable_routes, [route("gmail")]);
+    assert!(
+        gmail.summary.is_some(),
+        "an unusable record loaded, so its kind and origins are known"
+    );
+    assert!(
+        snapshot
+            .policy()
+            .is_unavailable_for(&route("gmail"), UnavailableCause::CredentialUnusable)
+    );
+    assert!(snapshot.record(&"gmail".parse().unwrap()).is_none());
+    assert!(snapshot.needs_login(&"gmail".parse().unwrap()).is_none());
+    let refusal = request(&snapshot, "gmail").unwrap_err();
+    assert_eq!(refusal.status(), 503);
+    assert_eq!(crate::audit::ReasonCode::from(&refusal).as_str(), "route_unavailable");
+    assert!(request(&snapshot, "alpha").is_ok());
+}
+
+#[test]
+fn an_account_record_whose_client_is_missing_is_unusable_and_only_its_routes_are_unavailable() {
+    assert_unusable(&clear_fixture(Names::Absent, GMAIL_HOST), UnusableCause::ClientMissing);
+}
+
+#[test]
+fn an_account_record_whose_client_is_damaged_is_unusable_and_only_its_routes_are_unavailable() {
+    let fixture = clear_fixture(Names::Client, GMAIL_HOST);
+    fixture.damage("client");
+    assert_unusable(&fixture, UnusableCause::ClientDamaged);
+}
+
+#[test]
+fn an_account_record_naming_a_record_that_is_not_a_client_is_unusable_and_only_its_routes_are_unavailable() {
+    assert_unusable(&clear_fixture(Names::Alpha, GMAIL_HOST), UnusableCause::NotAClient);
+}
+
+#[test]
+fn an_account_record_with_an_origin_outside_resource_hosts_is_unusable_and_only_its_routes_are_unavailable() {
+    assert_unusable(
+        &clear_fixture(Names::Client, "api.other.example"),
+        UnusableCause::OriginOutsideResourceHosts,
+    );
+}
+
+#[test]
+fn an_account_record_with_a_vouching_client_serves() {
+    let Checked { snapshot, credentials, .. } = clear_fixture(Names::Client, GMAIL_HOST).open_and_check().unwrap();
+    let gmail = credentials.iter().find(|c| c.name.as_str() == "gmail").unwrap();
+    assert_eq!(gmail.standing, Standing::Healthy);
+    assert!(snapshot.policy().is_available(&route("gmail")));
 }
