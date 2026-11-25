@@ -462,25 +462,24 @@ async fn a_lock_during_a_refresh_leaves_no_token_usable() {
     assert!(snapshot.token_slots().is_closed());
 }
 
-/// The fixture with a route `gmail` that its account record `mail` may reach, through a client whose resource host is
-/// `client_host`.
-fn gmail_snapshot_through(client_host: &str) -> (Fixture, ServingSnapshot) {
-    let origins = PermittedOrigins::new([("api.gmail.example".parse().unwrap(), Port::HTTPS)].into()).unwrap();
-    let fixture = Fixture::with_mail(client_host, origins);
-    let snapshot = fixture.snapshot_routing("gmail", "mail");
-    (fixture, snapshot)
+/// The account record `mail`'s one permitted origin in [`gmail_snapshot`].
+fn gmail_origins() -> PermittedOrigins {
+    PermittedOrigins::new([("api.gmail.example".parse().unwrap(), Port::HTTPS)].into()).unwrap()
 }
 
 /// The fixture with a route `gmail` that its healthy account record `mail` may reach.
 fn gmail_snapshot() -> (Fixture, ServingSnapshot) {
-    gmail_snapshot_through("api.gmail.example")
+    let fixture = Fixture::with_mail("api.gmail.example", gmail_origins());
+    let snapshot = fixture.snapshot_routing("gmail", "mail");
+    (fixture, snapshot)
 }
 
 /// Makes the token slot of the loaded record `mail` learn that it needs login, as a refresh refused by the provider does.
 async fn learn_needs_login(snapshot: &ServingSnapshot) {
     let provider = Provider::answering([invalid_grant()]);
     let account = snapshot.loaded_record(&"mail".parse().unwrap()).unwrap();
-    let refused = snapshot.token_slots().acquire(account, &client_record("google"), &provider).await;
+    let client = snapshot.client_of(account).unwrap();
+    let refused = snapshot.token_slots().acquire(account, client, &provider).await;
     assert_eq!(refused.unwrap_err(), AcquireRefusal::NeedsLogin(NeedsLoginCause::Refused));
 }
 
@@ -526,8 +525,13 @@ async fn a_damaged_needing_login_or_unusable_standing_is_left_as_the_check_found
     ];
     assert_eq!(snapshot.with_slot_causes(&checked), checked);
 
-    let (_unusable_fixture, unusable) = gmail_snapshot_through("gmail.googleapis.com");
-    assert!(unusable.record(&"mail".parse().unwrap()).is_none(), "mail reaches an origin outside its client's resource hosts");
+    // The client vouches only for gmail.googleapis.com, so `mail` is unusable, and no route may name it.
+    let unusable_fixture = Fixture::with_mail("gmail.googleapis.com", gmail_origins());
+    let unusable = unusable_fixture.snapshot();
+    assert!(
+        unusable.record(&"mail".parse().unwrap()).is_none(),
+        "mail reaches an origin outside its client's resource hosts"
+    );
     learn_needs_login(&unusable).await;
     let checked = [CredentialStanding {
         standing: Standing::Unusable(UnusableCause::OriginOutsideResourceHosts),
