@@ -9,13 +9,14 @@
 use std::collections::BTreeSet;
 use std::fmt::{Debug, Display};
 
-use iron_vault_policy::{ProviderDefinition, SlotValue};
-use secrecy::SecretString;
+use iron_vault_policy::{ProviderDefinition, Redirect, SlotValue};
+use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 use static_assertions::assert_not_impl_any;
 
 use crate::{
-    AccessToken, CredentialMaterial, OAuthAccount, OAuthClient, RecordId, RefreshMarker, Resolution, ScrubPatterns, VerifiedAccount,
+    AccessToken, AuthorizationCode, CredentialMaterial, LoginState, OAuthAccount, OAuthClient, PkceVerifier, RecordId, RefreshMarker,
+    Resolution, ScrubPatterns, TokenResponse, VerifiedAccount,
 };
 
 assert_not_impl_any!(CredentialMaterial: Clone, Copy, Display, Serialize, Deserialize<'static>);
@@ -24,6 +25,9 @@ assert_not_impl_any!(Resolution: Clone, Copy, Display, Serialize, Deserialize<'s
 assert_not_impl_any!(OAuthClient: Clone, Copy, Display, Serialize, Deserialize<'static>);
 assert_not_impl_any!(OAuthAccount: Clone, Copy, Display, Serialize, Deserialize<'static>);
 assert_not_impl_any!(AccessToken: Clone, Copy, Display, Serialize, Deserialize<'static>);
+assert_not_impl_any!(PkceVerifier: Clone, Copy, Display, Serialize, Deserialize<'static>);
+assert_not_impl_any!(AuthorizationCode: Clone, Copy, Display, Serialize, Deserialize<'static>);
+assert_not_impl_any!(TokenResponse: Clone, Copy, Display, Serialize, Deserialize<'static>);
 
 /// Distinctive enough that a match in `Debug` output can only be the secret leaking.
 const MARKER: &str = "MARKER-secret-5d1c9e";
@@ -103,4 +107,26 @@ fn access_token_debug_shows_its_record_only() {
     let token = AccessToken::new(record(), SecretString::from(MARKER)).unwrap();
     assert_redacted(&token);
     assert!(format!("{token:?}").contains(RECORD));
+}
+
+#[test]
+fn pkce_verifier_debug_hides_the_verifier() {
+    let verifier = PkceVerifier::from_bytes(&[0x5a; 32]);
+    let text = verifier.secret().expose_secret().to_owned();
+    [format!("{verifier:?}"), format!("{verifier:#?}")]
+        .iter()
+        .for_each(|debug| assert!(!debug.contains(&text), "{debug}"));
+}
+
+#[test]
+fn authorization_code_debug_hides_the_code() {
+    let state = LoginState::from_bytes(&[7; 32]);
+    let address = format!("http://127.0.0.1:42213/?state={}&code={MARKER}", state.as_str());
+    assert_redacted(&AuthorizationCode::from_paste(&address, Redirect::default(), &state).unwrap());
+}
+
+#[test]
+fn token_response_debug_hides_every_token() {
+    let body = format!(r#"{{"access_token":"{MARKER}","expires_in":3599,"refresh_token":"{MARKER}","id_token":"{MARKER}"}}"#);
+    assert_redacted(&TokenResponse::parse(body.as_bytes()).unwrap());
 }

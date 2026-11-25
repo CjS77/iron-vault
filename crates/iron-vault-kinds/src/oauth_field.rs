@@ -10,9 +10,9 @@ use std::fmt;
 use secrecy::{ExposeSecret, SecretString};
 use thiserror::Error;
 
-/// The most bytes a client secret, refresh token or access token may hold. Provider tokens are far shorter (Google
-/// documents up to 2048 bytes for an access token); the bound leaves room for a large JWT without letting one field
-/// take over a record.
+/// The most bytes a client secret, refresh token, access token, authorization code or `id_token` may hold. Provider
+/// tokens are far shorter (Google documents up to 2048 bytes for an access token); the bound leaves room for a large JWT
+/// without letting one field take over a record.
 pub const MAX_SECRET_LEN: usize = 8192;
 
 /// The most bytes a client ID, scope, issuer, subject or display name may hold. Each is an identifier or a URL that
@@ -30,6 +30,10 @@ pub enum OAuthField {
     RefreshToken,
     /// An access token issued for an account record.
     AccessToken,
+    /// The authorization code from a pasted address.
+    AuthorizationCode,
+    /// The OpenID Connect `id_token` of a token response.
+    IdToken,
     /// One granted scope.
     Scope,
     /// The verified account's issuer.
@@ -47,6 +51,8 @@ impl fmt::Display for OAuthField {
             OAuthField::ClientSecret => "client secret",
             OAuthField::RefreshToken => "refresh token",
             OAuthField::AccessToken => "access token",
+            OAuthField::AuthorizationCode => "authorization code",
+            OAuthField::IdToken => "id_token",
             OAuthField::Scope => "scope",
             OAuthField::Issuer => "issuer",
             OAuthField::Subject => "subject",

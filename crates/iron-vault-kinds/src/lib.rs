@@ -5,8 +5,11 @@
 //! calls [`resolve()`]. The kind returns a [`Resolution`] holding the bare [`SlotValue`](iron_vault_policy::SlotValue)
 //! for the route's slot and the [`ScrubPatterns`] that response scrubbing must remove. v0 has two kinds, `static` and
 //! `basic`. v1 adds the OAuth material, [`OAuthClient`] and [`OAuthAccount`], and an account record's
-//! [`AccessToken`] resolves through [`resolve_token()`] ([oauth.md](../../../design/oauth.md)). Provider signatures arrive
-//! here as later kinds ([future spec §2.2](../../../design/future-specifications.md#22-credential-kinds)).
+//! [`AccessToken`] resolves through [`resolve_token()`] ([oauth.md](../../../design/oauth.md)). The login and refresh wire
+//! formats are pure functions here too: the [`PkceVerifier`], [`LoginState`] and [`consent_url()`], the pasted address
+//! ([`AuthorizationCode::from_paste`]), the [`TokenResponse`], and the account proof ([`verify_id_token()`],
+//! [`read_userinfo()`]). Provider signatures arrive here as later kinds
+//! ([future spec §2.2](../../../design/future-specifications.md#22-credential-kinds)).
 //!
 //! ```text
 //! credential record ──store decrypts──▶ CredentialMaterial
@@ -25,11 +28,14 @@
 
 mod basic_kind;
 pub mod material;
+mod oauth_account_proof;
 mod oauth_field;
 mod oauth_kind;
+mod oauth_login;
 mod oauth_material;
 #[cfg(test)]
 mod oauth_tests;
+mod oauth_token_response;
 mod record_id;
 pub mod resolve;
 pub mod scrub;
@@ -40,9 +46,12 @@ mod static_kind;
 
 pub use basic_kind::BasicCredentialError;
 pub use material::CredentialMaterial;
+pub use oauth_account_proof::{AccountField, AccountProofError, read_userinfo, verify_id_token};
 pub use oauth_field::{MAX_SECRET_LEN, MAX_TEXT_LEN, OAuthField, OAuthFieldError};
 pub use oauth_kind::AccessToken;
+pub use oauth_login::{AuthorizationCode, LoginState, PasteError, PkceVerifier, RANDOM_LEN, consent_url};
 pub use oauth_material::{OAuthAccount, OAuthClient, RefreshMarker, Scope, VerifiedAccount};
+pub use oauth_token_response::{MAX_EXPIRES_IN, MAX_RESPONSE_LEN, ProviderError, TokenResponse, TokenResponseError};
 pub use record_id::{RecordId, RecordIdError};
 pub use resolve::{KindError, Resolution, resolve, resolve_token};
 pub use scrub::ScrubPatterns;

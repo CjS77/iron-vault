@@ -1462,8 +1462,11 @@ dependencies = [
  "iron-vault-policy",
  "secrecy",
  "serde",
+ "serde_json",
+ "sha2 0.10.9",
  "static_assertions",
  "thiserror 2.0.21",
+ "url",
  "uuid",
 ]
 

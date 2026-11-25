@@ -13,9 +13,12 @@ workspace = true
 base64.workspace = true
 iron-vault-policy = { path = "../iron-vault-policy" }
 secrecy.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
 thiserror.workspace = true
+url.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
-serde.workspace = true
 static_assertions.workspace = true
