@@ -7,6 +7,8 @@ use iron_vault_policy::{CredentialKind, CredentialName, Host, Port};
 use iron_vault_store::{ErrorKindLabel, RecordId};
 
 use super::{AUDIT_TARGET, AuditEvent, EventName};
+use crate::standing::NeedsLoginCause;
+use crate::token_slots::RefreshFailure;
 
 /// A credential's kind label and permitted origins, as the record states them.
 #[derive(Debug, Clone, Copy)]
@@ -159,6 +161,106 @@ impl AuditEvent for ShortSecretWritten<'_> {
             len = u64::try_from(self.len).unwrap_or(u64::MAX),
             "a stored secret is short; response scrubbing will remove every occurrence of it, and it may be the wrong field",
         );
+    }
+}
+
+/// `credential.refreshed`: a refresh put a new access token in an account record's token slot. WARN when the provider
+/// also sent a refresh token: it is held in the slot only, so a restart loses it and refreshes with the record's.
+#[derive(Debug, Clone, Copy)]
+pub struct Refreshed<'a> {
+    /// The account record's credential name.
+    pub credential: &'a CredentialName,
+    /// The credential name of the client record it names.
+    pub client: &'a CredentialName,
+    /// Whether the provider sent a refresh token.
+    pub rotated: bool,
+}
+
+impl AuditEvent for Refreshed<'_> {
+    const NAME: EventName = EventName("credential.refreshed");
+
+    fn emit(&self) {
+        let (credential, client) = (self.credential.as_str(), self.client.as_str());
+        match self.rotated {
+            false => tracing::info!(
+                target: AUDIT_TARGET,
+                event = Self::NAME.as_str(),
+                credential,
+                client,
+                rotated = false,
+                "an access token was refreshed",
+            ),
+            true => tracing::warn!(
+                target: AUDIT_TARGET,
+                event = Self::NAME.as_str(),
+                credential,
+                client,
+                rotated = true,
+                "an access token was refreshed; the provider sent a new refresh token, which is held in memory only",
+            ),
+        }
+    }
+}
+
+/// `credential.refresh-failed`: a refresh gave no token, and the record does not need login. The next attempt waits for
+/// the minimum retry interval.
+#[derive(Debug, Clone, Copy)]
+pub struct RefreshFailed<'a> {
+    /// The account record's credential name.
+    pub credential: &'a CredentialName,
+    /// The credential name of the client record it names.
+    pub client: &'a CredentialName,
+    /// Why it failed.
+    pub failure: RefreshFailure,
+}
+
+impl AuditEvent for RefreshFailed<'_> {
+    const NAME: EventName = EventName("credential.refresh-failed");
+
+    fn emit(&self) {
+        tracing::warn!(
+            target: AUDIT_TARGET,
+            event = Self::NAME.as_str(),
+            credential = self.credential.as_str(),
+            client = self.client.as_str(),
+            failure = self.failure.label(),
+            provider_status = self.failure.provider_status().map(u64::from),
+            "an access token refresh failed",
+        );
+    }
+}
+
+/// `credential.needs-login`: an account record became needs-login, so its routes answer `503` until a new login.
+#[derive(Debug, Clone, Copy)]
+pub struct CredentialNeedsLogin<'a> {
+    /// The account record's credential name.
+    pub credential: &'a CredentialName,
+    /// The credential name of the client record it names.
+    pub client: &'a CredentialName,
+    /// Why.
+    pub cause: NeedsLoginCause,
+}
+
+impl AuditEvent for CredentialNeedsLogin<'_> {
+    const NAME: EventName = EventName("credential.needs-login");
+
+    fn emit(&self) {
+        tracing::warn!(
+            target: AUDIT_TARGET,
+            event = Self::NAME.as_str(),
+            credential = self.credential.as_str(),
+            client = self.client.as_str(),
+            cause = cause_label(self.cause),
+            "a credential needs a new login",
+        );
+    }
+}
+
+/// The needs-login cause as its fixed `cause` label.
+const fn cause_label(cause: NeedsLoginCause) -> &'static str {
+    match cause {
+        NeedsLoginCause::Refused => "refused",
+        NeedsLoginCause::Uncertain => "uncertain",
     }
 }
 

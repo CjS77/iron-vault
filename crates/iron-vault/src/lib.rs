@@ -55,6 +55,7 @@ pub mod socket_activation;
 pub mod socket_file;
 pub mod standing;
 mod tls;
+pub mod token_slots;
 pub mod trusted_path;
 pub mod trusted_path_report;
 pub mod unlock_handoff;

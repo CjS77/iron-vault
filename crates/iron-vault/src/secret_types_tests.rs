@@ -31,6 +31,9 @@ assert_not_impl_any!(SnapshotHolder: Clone, Copy, Display, Serialize, Deserializ
 assert_not_impl_any!(crate::scrub::Scrubber<'static>: Clone, Copy, Display, Serialize, Deserialize<'static>);
 assert_not_impl_any!(crate::content_coding::ResponseDecoder: Clone, Copy, Display, Serialize, Deserialize<'static>);
 assert_not_impl_any!(crate::upstream::provider::ProviderResponse: Clone, Copy, Display, Serialize, Deserialize<'static>);
+assert_not_impl_any!(crate::token_slots::TokenSlots: Clone, Copy, Display, Serialize, Deserialize<'static>);
+assert_not_impl_any!(crate::token_slots::TokenSlot: Clone, Copy, Display, Serialize, Deserialize<'static>);
+assert_not_impl_any!(crate::token_slots::AcquiredToken: Clone, Copy, Display, Serialize, Deserialize<'static>);
 #[cfg(target_os = "linux")]
 assert_not_impl_any!(crate::listener_tls::ListenerTls: Clone, Copy, Display, Serialize, Deserialize<'static>);
 #[cfg(target_os = "linux")]

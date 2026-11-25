@@ -21,6 +21,8 @@ use crate::hardening::{LockUnavailable, MemoryProtection};
 use crate::peer::PeerIdentity;
 use crate::service_context::{DenialKind, TpmStatus, UnlockRefusal};
 use crate::service_state::ServiceState;
+use crate::standing::NeedsLoginCause;
+use crate::token_slots::RefreshFailure;
 
 fn credential() -> CredentialName {
     "fx-key".parse().unwrap()
@@ -369,7 +371,7 @@ fn a_wrong_state_unlock_refusal_is_recorded() {
 }
 
 /// Every event of this module, for the test that no event records a constant field.
-pub(super) const NAMES: [EventName; 26] = [
+pub(super) const NAMES: [EventName; 29] = [
     AdminCommandRead::NAME,
     AdminRefused::NAME,
     VaultInitialized::NAME,
@@ -385,6 +387,9 @@ pub(super) const NAMES: [EventName; 26] = [
     OAuthClientAdded::NAME,
     CredentialReplaced::NAME,
     CredentialRemoved::NAME,
+    Refreshed::NAME,
+    RefreshFailed::NAME,
+    CredentialNeedsLogin::NAME,
     ShortSecretWritten::NAME,
     CommitUncertain::NAME,
     RecordDamaged::NAME,
@@ -414,6 +419,7 @@ pub(super) fn emit_every_event() {
         principal: PeerIdentity::for_test(1, 1, 1),
     }
     .emit();
+    emit_refresh_events(&name);
     [None, Some(PeerIdentity::for_test(1, 1, 1))].into_iter().for_each(|peer| {
         AdminRefused {
             refusal: AdminRefusal::Busy,
@@ -716,5 +722,80 @@ fn recipient_added_escapes_the_owner_label_and_a_failure_carries_its_write_detai
     assert_eq!(
         (record["step"].as_str(), record["error_kind"].as_str(), record["committed"].as_str()),
         (Some("envelope"), Some("permission_denied"), Some("unknown"))
+    );
+}
+
+/// Emits the token slot events, each optional field both set and left out.
+fn emit_refresh_events(name: &CredentialName) {
+    [false, true].into_iter().for_each(|rotated| {
+        Refreshed {
+            credential: name,
+            client: name,
+            rotated,
+        }
+        .emit();
+    });
+    [RefreshFailure::NotDelivered, RefreshFailure::ServerError(503)]
+        .into_iter()
+        .for_each(|failure| {
+            RefreshFailed {
+                credential: name,
+                client: name,
+                failure,
+            }
+            .emit();
+        });
+    CredentialNeedsLogin {
+        credential: name,
+        client: name,
+        cause: NeedsLoginCause::Refused,
+    }
+    .emit();
+}
+
+#[test]
+fn token_slot_events_name_the_records_and_fixed_labels_only() {
+    let (account, client): (CredentialName, CredentialName) = ("mail".parse().unwrap(), "google-client".parse().unwrap());
+    let quiet = Refreshed {
+        credential: &account,
+        client: &client,
+        rotated: false,
+    };
+    let quiet = record_of(quiet, "INFO", &["credential", "client", "rotated"]);
+    assert_eq!(
+        (quiet["credential"].as_str(), quiet["client"].as_str()),
+        (Some("mail"), Some("google-client"))
+    );
+    assert_eq!(quiet["rotated"], false);
+    let rotated = Refreshed {
+        credential: &account,
+        client: &client,
+        rotated: true,
+    };
+    assert_eq!(record_of(rotated, "WARN", &["credential", "client", "rotated"])["rotated"], true);
+    let failed = |failure| RefreshFailed {
+        credential: &account,
+        client: &client,
+        failure,
+    };
+    let server = record_of(
+        failed(RefreshFailure::ServerError(502)),
+        "WARN",
+        &["credential", "client", "failure", "provider_status"],
+    );
+    assert_eq!(
+        (server["failure"].as_str(), server["provider_status"].as_u64()),
+        (Some("server_error"), Some(502))
+    );
+    let unsent = record_of(failed(RefreshFailure::NotDelivered), "WARN", &["credential", "client", "failure"]);
+    assert_eq!(unsent["failure"], "not_delivered");
+    let needs_login = CredentialNeedsLogin {
+        credential: &account,
+        client: &client,
+        cause: NeedsLoginCause::Refused,
+    };
+    assert_eq!(
+        record_of(needs_login, "WARN", &["credential", "client", "cause"])["cause"],
+        "refused"
     );
 }

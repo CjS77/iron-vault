@@ -1,0 +1,424 @@
+// SPDX-License-Identifier: MPL-2.0
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
+
+use http::StatusCode;
+use iron_vault_kinds::{OAuthClient, RefreshMarker};
+use iron_vault_policy::{CheckedProviderRequest, CredentialName, Port};
+use iron_vault_store::{OsFs, PermittedOrigins, Source, StateDirLock, Vault, VaultIdentity};
+use secrecy::ExposeSecret;
+
+use super::*;
+use crate::logging::tests::{capture_here, parse};
+use crate::secret_types_tests::{MARKER, assert_hides_marker};
+use crate::service_catalog::tests::account;
+use crate::service_state::UnavailableReason;
+use crate::serving_snapshot::tests::{Scratch, parts, policy};
+use crate::serving_snapshot::{Admission, ServingSnapshot, SnapshotHolder};
+use crate::standing::Standing;
+use crate::upstream::provider::{ProviderError, ProviderResponse};
+
+/// The client record ID the account material from [`account`] names.
+const CLIENT: &str = "16fd2706-8baf-433b-82eb-8c7fada847da";
+const ACCOUNT: &str = "6ecd8c99-4036-403d-bf84-cf8400f67836";
+const IDENTITY: &str = "AGE-SECRET-KEY-1QYPQXPQ9QCRSSZG2PVXQ6RS0ZQG3YYC5Z5TPWXQERGD3C8G7RUSQGPQYEE";
+const HOUR: Duration = Duration::from_secs(3600);
+
+/// A provider that answers from a script, after `delay`, and counts the requests it was sent.
+struct Provider {
+    answers: StdMutex<VecDeque<Result<ProviderResponse, ProviderError>>>,
+    calls: AtomicUsize,
+    delay: Duration,
+}
+
+impl Provider {
+    fn answering(answers: impl IntoIterator<Item = Result<ProviderResponse, ProviderError>>) -> Self {
+        Self {
+            answers: StdMutex::new(answers.into_iter().collect()),
+            calls: AtomicUsize::new(0),
+            delay: Duration::from_millis(200),
+        }
+    }
+
+    fn calls(&self) -> usize {
+        self.calls.load(AtomicOrdering::SeqCst)
+    }
+}
+
+impl ProviderSender for Provider {
+    async fn send_provider(&self, _: CheckedProviderRequest) -> Result<ProviderResponse, ProviderError> {
+        self.calls.fetch_add(1, AtomicOrdering::SeqCst);
+        tokio::time::sleep(self.delay).await;
+        self.answers
+            .lock()
+            .unwrap()
+            .pop_front()
+            .expect("the test scripted an answer for every request")
+    }
+}
+
+fn token(value: &str) -> Result<ProviderResponse, ProviderError> {
+    let body = format!(r#"{{"access_token":"{value}","expires_in":3600,"token_type":"Bearer"}}"#);
+    Ok(ProviderResponse::of(StatusCode::OK, body.as_bytes()))
+}
+
+fn invalid_grant() -> Result<ProviderResponse, ProviderError> {
+    Ok(ProviderResponse::of(StatusCode::BAD_REQUEST, br#"{"error":"invalid_grant"}"#))
+}
+
+fn client_record(provider: &str) -> CredentialRecord {
+    client_record_as(CLIENT, provider)
+}
+
+/// A client record with the record ID `id` and the shipped definition `provider`.
+fn client_record_as(id: &str, provider: &str) -> CredentialRecord {
+    let definition = ProviderDefinition::from_toml(ProviderDefinition::shipped(provider).unwrap()).unwrap();
+    let origins = PermittedOrigins::new(definition.endpoint_origins()).unwrap();
+    let client = OAuthClient::new("client-id".to_owned(), "client-secret".into(), definition).unwrap();
+    let material = CredentialMaterial::OAuthClient(Box::new(client));
+    CredentialRecord::new(
+        id.parse().unwrap(),
+        "google-client".parse().unwrap(),
+        material,
+        origins,
+        Source::DirectEntry,
+    )
+    .unwrap()
+}
+
+fn mail_origins() -> PermittedOrigins {
+    PermittedOrigins::new([("gmail.googleapis.com".parse().unwrap(), Port::HTTPS)].into()).unwrap()
+}
+
+fn account_record() -> CredentialRecord {
+    let material = account(RefreshMarker::Clear);
+    CredentialRecord::new(
+        ACCOUNT.parse().unwrap(),
+        "mail".parse().unwrap(),
+        material,
+        mail_origins(),
+        Source::DirectEntry,
+    )
+    .unwrap()
+}
+
+/// The access token's text.
+fn text(acquired: &Result<AcquiredToken, AcquireRefusal>) -> &str {
+    acquired.as_ref().unwrap().token().expose_secret()
+}
+
+#[tokio::test(start_paused = true)]
+async fn concurrent_acquires_send_one_refresh_and_share_its_token() {
+    let (slots, account, client) = (TokenSlots::new(), account_record(), client_record("google"));
+    let provider = Provider::answering([token("ya29.first")]);
+
+    let (a, b, c) = tokio::join!(
+        slots.acquire(&account, &client, &provider),
+        slots.acquire(&account, &client, &provider),
+        slots.acquire(&account, &client, &provider),
+    );
+
+    assert_eq!(provider.calls(), 1);
+    assert_eq!([text(&a), text(&b), text(&c)], ["ya29.first"; 3]);
+    let generations = [&a, &b, &c].map(|acquired| acquired.as_ref().unwrap().generation());
+    assert!(generations.iter().all(|generation| *generation == generations[0]));
+    assert_eq!(a.unwrap().token().record(), account.id());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_token_is_used_until_only_the_refresh_margin_is_left() {
+    let (slots, account, client) = (TokenSlots::new(), account_record(), client_record("google"));
+    let provider = Provider::answering([token("ya29.first"), token("ya29.second")]);
+    let first = slots.acquire(&account, &client, &provider).await;
+
+    // Google's margin is 300 s of a 3600 s lifetime, counted from when the refresh started.
+    tokio::time::advance(HOUR - Duration::from_secs(301) - provider.delay).await;
+    assert_eq!(text(&slots.acquire(&account, &client, &provider).await), "ya29.first");
+    assert_eq!(provider.calls(), 1);
+
+    tokio::time::advance(Duration::from_secs(1)).await;
+    let second = slots.acquire(&account, &client, &provider).await;
+    assert_eq!(text(&second), "ya29.second");
+    assert_eq!(provider.calls(), 2);
+    assert_ne!(first.unwrap().generation(), second.unwrap().generation());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_refresh_is_not_retried_within_the_minimum_retry_interval() {
+    let (slots, account, client) = (TokenSlots::new(), account_record(), client_record("google"));
+    let provider = Provider::answering([Err(ProviderError::Connect), Err(ProviderError::Timeout), token("ya29.later")]);
+
+    assert_eq!(
+        slots.acquire(&account, &client, &provider).await.unwrap_err(),
+        AcquireRefusal::TokenUnavailable
+    );
+    tokio::time::advance(Duration::from_secs(59)).await;
+    assert_eq!(
+        slots.acquire(&account, &client, &provider).await.unwrap_err(),
+        AcquireRefusal::TokenUnavailable
+    );
+    assert_eq!(provider.calls(), 1);
+
+    tokio::time::advance(Duration::from_secs(1)).await;
+    assert_eq!(
+        slots.acquire(&account, &client, &provider).await.unwrap_err(),
+        AcquireRefusal::TokenUnavailable
+    );
+    assert_eq!(provider.calls(), 2);
+    tokio::time::advance(Duration::from_secs(60)).await;
+    assert_eq!(text(&slots.acquire(&account, &client, &provider).await), "ya29.later");
+    assert_eq!(provider.calls(), 3);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_refresh_inside_the_margin_keeps_using_the_valid_token() {
+    let (slots, account, client) = (TokenSlots::new(), account_record(), client_record("google"));
+    let provider = Provider::answering([token("ya29.first"), Err(ProviderError::ServerError(StatusCode::BAD_GATEWAY))]);
+    slots.acquire(&account, &client, &provider).await.unwrap();
+    tokio::time::advance(HOUR - Duration::from_secs(30)).await;
+
+    let (_guard, read) = capture_here();
+    assert_eq!(text(&slots.acquire(&account, &client, &provider).await), "ya29.first");
+    assert_eq!(text(&slots.acquire(&account, &client, &provider).await), "ya29.first");
+    assert_eq!(provider.calls(), 2);
+    let failed = read()
+        .lines()
+        .map(parse)
+        .find(|record| record["event"] == "credential.refresh-failed")
+        .unwrap();
+    assert_eq!(
+        (failed["failure"].as_str(), failed["provider_status"].as_u64()),
+        (Some("server_error"), Some(502))
+    );
+
+    // Once it expires, with the retry interval not yet over, there is nothing to answer with.
+    tokio::time::advance(Duration::from_secs(30)).await;
+    assert_eq!(
+        slots.acquire(&account, &client, &provider).await.unwrap_err(),
+        AcquireRefusal::TokenUnavailable
+    );
+    assert_eq!(provider.calls(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn invalid_grant_makes_the_slot_need_login_and_says_so_once() {
+    let (slots, account, client) = (TokenSlots::new(), account_record(), client_record("google"));
+    let provider = Provider::answering([invalid_grant()]);
+    let (_guard, read) = capture_here();
+
+    let refused = AcquireRefusal::NeedsLogin(NeedsLoginCause::Refused);
+    assert_eq!(slots.acquire(&account, &client, &provider).await.unwrap_err(), refused);
+    tokio::time::advance(Duration::from_secs(3600)).await;
+    assert_eq!(slots.acquire(&account, &client, &provider).await.unwrap_err(), refused);
+
+    assert_eq!(provider.calls(), 1);
+    assert_eq!(slots.needs_login(account.id()), Some(NeedsLoginCause::Refused));
+    let out = read();
+    let events: Vec<_> = out
+        .lines()
+        .map(parse)
+        .filter(|record| record["event"] == "credential.needs-login")
+        .collect();
+    assert_eq!(events.len(), 1, "{out}");
+    assert_eq!(
+        (events[0]["credential"].as_str(), events[0]["cause"].as_str()),
+        (Some("mail"), Some("refused"))
+    );
+    assert!(!out.contains("1//rt-v1") && !out.contains("client-secret"), "{out}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_refresh_token_the_provider_sends_is_kept_in_memory_and_warned_about() {
+    let (slots, account, client) = (TokenSlots::new(), account_record(), client_record("google"));
+    let body = br#"{"access_token":"ya29.first","expires_in":3600,"refresh_token":"1//rt-v2"}"#;
+    let provider = Provider::answering([Ok(ProviderResponse::of(StatusCode::OK, body))]);
+    let (_guard, read) = capture_here();
+
+    assert_eq!(text(&slots.acquire(&account, &client, &provider).await), "ya29.first");
+
+    let out = read();
+    let refreshed = out
+        .lines()
+        .map(parse)
+        .find(|record| record["event"] == "credential.refreshed")
+        .unwrap();
+    assert_eq!(
+        (refreshed["level"].as_str(), refreshed["rotated"].as_bool()),
+        (Some("WARN"), Some(true))
+    );
+    assert!(!out.contains("ya29.first") && !out.contains("1//rt-v2"), "{out}");
+    let slot = slots.existing(account.id()).unwrap();
+    let kept = slot
+        .state
+        .lock()
+        .await
+        .refresh_token
+        .as_ref()
+        .map(|token| token.expose_secret().to_owned());
+    assert_eq!(kept.as_deref(), Some("1//rt-v2"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_rotating_provider_is_unavailable_until_the_rotation_transaction() {
+    let (slots, account, client) = (TokenSlots::new(), account_record(), client_record("github-app"));
+    let provider = Provider::answering([]);
+
+    assert_eq!(
+        slots.acquire(&account, &client, &provider).await.unwrap_err(),
+        AcquireRefusal::TokenUnavailable
+    );
+    assert_eq!(provider.calls(), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_account_record_of_another_client_gets_no_token() {
+    let (slots, account) = (TokenSlots::new(), account_record());
+    let other = client_record_as("9f1c2a4e-0b3d-4e5f-8a6b-7c8d9e0f1a2b", "google");
+    let provider = Provider::answering([]);
+
+    assert_eq!(
+        slots.acquire(&account, &other, &provider).await.unwrap_err(),
+        AcquireRefusal::TokenUnavailable
+    );
+    assert_eq!(provider.calls(), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn only_the_current_generation_invalidates_the_token() {
+    let (slots, account, client) = (TokenSlots::new(), account_record(), client_record("google"));
+    let provider = Provider::answering([token("ya29.first"), token("ya29.second")]);
+    let stale = slots.acquire(&account, &client, &provider).await.unwrap().generation();
+    assert!(slots.invalidate(account.id(), stale).await);
+    // A caller that keeps getting `401` refreshes no more often than the minimum retry interval allows.
+    assert_eq!(
+        slots.acquire(&account, &client, &provider).await.unwrap_err(),
+        AcquireRefusal::TokenUnavailable
+    );
+    tokio::time::advance(Duration::from_secs(60)).await;
+    let current = slots.acquire(&account, &client, &provider).await.unwrap().generation();
+
+    assert!(!slots.invalidate(account.id(), stale).await);
+    assert_eq!(text(&slots.acquire(&account, &client, &provider).await), "ya29.second");
+    assert_eq!(provider.calls(), 2);
+    assert!(slots.invalidate(account.id(), current).await);
+    assert!(!slots.invalidate(account.id(), current).await);
+}
+
+#[tokio::test(start_paused = true)]
+async fn debug_hides_the_tokens() {
+    let (slots, account, client) = (TokenSlots::new(), account_record(), client_record("google"));
+    let body = format!(r#"{{"access_token":"{MARKER}","expires_in":3600,"refresh_token":"{MARKER}"}}"#);
+    let provider = Provider::answering([Ok(ProviderResponse::of(StatusCode::OK, body.as_bytes()))]);
+    let acquired = slots.acquire(&account, &client, &provider).await.unwrap();
+
+    assert_hides_marker(&acquired);
+    assert_hides_marker(&slots);
+    assert_hides_marker(&*slots.existing(account.id()).unwrap());
+}
+
+/// A vault holding a static record `key` for the route `fx`, and the account record `mail`.
+struct Fixture {
+    _scratch: Scratch,
+    lock: StateDirLock,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let scratch = Scratch::new();
+        let lock = StateDirLock::acquire(&scratch.0).unwrap();
+        let mut vault = Vault::create(&lock, &OsFs, VaultIdentity::from_secret(IDENTITY)).unwrap();
+        let fx = PermittedOrigins::new([("api.fx.example".parse().unwrap(), Port::HTTPS)].into()).unwrap();
+        let material = CredentialMaterial::Static { key: "k".into() };
+        vault.add(&lock, &OsFs, "key".parse().unwrap(), material, fx).unwrap();
+        vault
+            .add(&lock, &OsFs, "mail".parse().unwrap(), account(RefreshMarker::Clear), mail_origins())
+            .unwrap();
+        Self { _scratch: scratch, lock }
+    }
+
+    /// A snapshot of the vault as a config check opens it.
+    fn snapshot(&self) -> ServingSnapshot {
+        let (vault, _) = Vault::open(&self.lock, &OsFs, VaultIdentity::from_secret(IDENTITY)).unwrap();
+        let policy = policy("fx", "key", &vault);
+        let (clients, limiter) = parts(&policy);
+        ServingSnapshot::new(policy, vault, clients, limiter).unwrap()
+    }
+}
+
+fn served(holder: &SnapshotHolder) -> Arc<ServingSnapshot> {
+    match holder.load() {
+        Admission::Serve(snapshot) => snapshot,
+        Admission::Refuse(reason) => panic!("expected a snapshot, got a refusal: {reason:?}"),
+    }
+}
+
+async fn acquire(snapshot: &ServingSnapshot, provider: &Provider) -> Result<AcquiredToken, AcquireRefusal> {
+    let account = snapshot.record(&"mail".parse().unwrap()).unwrap();
+    snapshot.token_slots().acquire(account, &client_record("google"), provider).await
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_reload_keeps_the_slot_and_a_lock_clears_it() {
+    let fixture = Fixture::new();
+    let holder = SnapshotHolder::new(fixture.snapshot());
+    let provider = Provider::answering([token("ya29.first"), token("ya29.second")]);
+    let before = served(&holder);
+    assert_eq!(text(&acquire(&before, &provider).await), "ya29.first");
+
+    holder.pause().resume(fixture.snapshot());
+    assert_eq!(text(&acquire(&served(&holder), &provider).await), "ya29.first");
+    assert_eq!(provider.calls(), 1);
+
+    holder.refuse(UnavailableReason::Locked);
+    assert_eq!(acquire(&before, &provider).await.unwrap_err(), AcquireRefusal::TokenUnavailable);
+    holder.serve(fixture.snapshot());
+    assert_eq!(text(&acquire(&served(&holder), &provider).await), "ya29.second");
+    assert_eq!(provider.calls(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_reload_without_the_record_drops_its_slot() {
+    let fixture = Fixture::new();
+    let holder = SnapshotHolder::new(fixture.snapshot());
+    let provider = Provider::answering([token("ya29.first")]);
+    let record = served(&holder).record(&"mail".parse().unwrap()).unwrap().id();
+    acquire(&served(&holder), &provider).await.unwrap();
+
+    let without = Scratch::new();
+    let lock = StateDirLock::acquire(&without.0).unwrap();
+    let mut vault = Vault::create(&lock, &OsFs, VaultIdentity::generate()).unwrap();
+    let fx = PermittedOrigins::new([("api.fx.example".parse().unwrap(), Port::HTTPS)].into()).unwrap();
+    vault
+        .add(
+            &lock,
+            &OsFs,
+            "key".parse().unwrap(),
+            CredentialMaterial::Static { key: "k".into() },
+            fx,
+        )
+        .unwrap();
+    let policy = policy("fx", "key", &vault);
+    let (clients, limiter) = parts(&policy);
+    holder.serve(ServingSnapshot::new(policy, vault, clients, limiter).unwrap());
+
+    assert!(served(&holder).token_slots().existing(record).is_none());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_refused_refresh_token_shows_in_the_credential_standings() {
+    let fixture = Fixture::new();
+    let holder = SnapshotHolder::new(fixture.snapshot());
+    let (_, report) = Vault::open(&fixture.lock, &OsFs, VaultIdentity::from_secret(IDENTITY)).unwrap();
+    let snapshot = served(&holder);
+    let mail: CredentialName = "mail".parse().unwrap();
+    let healthy = snapshot.credential_standings(&report);
+    assert!(healthy.iter().all(|standing| standing.standing == Standing::Healthy));
+
+    acquire(&snapshot, &Provider::answering([invalid_grant()])).await.unwrap_err();
+
+    let standings = snapshot.with_slot_standings(healthy);
+    let standing = |name: &CredentialName| standings.iter().find(|standing| standing.name == *name).unwrap().standing;
+    assert_eq!(standing(&mail), Standing::NeedsLogin(NeedsLoginCause::Refused));
+    assert_eq!(standing(&"key".parse().unwrap()), Standing::Healthy);
+    assert_eq!(snapshot.needs_login(&mail), Some(NeedsLoginCause::Refused));
+}

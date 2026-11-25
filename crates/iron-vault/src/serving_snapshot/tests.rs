@@ -87,12 +87,12 @@ fn vault(scratch: &Scratch, route: &str, credential: &str) -> Vault {
     vault
 }
 
-fn policy(route: &str, credential: &str, vault: &Vault) -> ActivePolicy {
+pub(crate) fn policy(route: &str, credential: &str, vault: &Vault) -> ActivePolicy {
     let config = ValidatedConfig::try_from(ParsedConfig::from_toml(config(route, credential).as_bytes()).unwrap()).unwrap();
     activate(&config, vault, &NoAccounts).unwrap()
 }
 
-fn parts(policy: &ActivePolicy) -> (UpstreamClients, RateLimiter) {
+pub(crate) fn parts(policy: &ActivePolicy) -> (UpstreamClients, RateLimiter) {
     let clients = UpstreamClients::new(policy, DeploymentProfile::Development, ExpectedOwner { uid: 0 }).unwrap();
     (clients, RateLimiter::new(policy, Instant::now()))
 }

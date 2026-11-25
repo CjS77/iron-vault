@@ -34,6 +34,7 @@ use crate::pipeline::PipelineRefusal;
 #[cfg(target_os = "linux")]
 use crate::proxy_handler::RelayFailure;
 use crate::service_state::UnavailableReason;
+use crate::token_slots::AcquireRefusal;
 use crate::upstream::transport_error::TransportError;
 
 #[cfg(test)]
@@ -91,6 +92,7 @@ pub enum ReasonCode {
     CredentialUnavailable,
     CredentialUnusable,
     CredentialNeedsLogin,
+    TokenUnavailable,
     ForeignMarker,
     MalformedMarker,
     ServiceDefect,
@@ -140,6 +142,7 @@ impl ReasonCode {
             Self::CredentialUnavailable => "credential_unavailable",
             Self::CredentialUnusable => "credential_unusable",
             Self::CredentialNeedsLogin => "credential_needs_login",
+            Self::TokenUnavailable => "token_unavailable",
             Self::ForeignMarker => "foreign_marker",
             Self::MalformedMarker => "malformed_marker",
             Self::ServiceDefect => "service_defect",
@@ -196,6 +199,15 @@ impl From<RelayFailure> for ReasonCode {
             RelayFailure::RatioLimit => Self::BodyRatioLimit,
             RelayFailure::Encode => Self::BodyEncode,
             RelayFailure::Upstream => Self::UpstreamBody,
+        }
+    }
+}
+
+impl From<AcquireRefusal> for ReasonCode {
+    fn from(refusal: AcquireRefusal) -> Self {
+        match refusal {
+            AcquireRefusal::NeedsLogin(_) => Self::CredentialNeedsLogin,
+            AcquireRefusal::TokenUnavailable => Self::TokenUnavailable,
         }
     }
 }

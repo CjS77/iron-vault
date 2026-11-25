@@ -1,0 +1,383 @@
+// SPDX-License-Identifier: MPL-2.0
+//! Token slots: each OAuth account record's access token and refresh state, held in service memory only
+//! ([oauth.md § Where the token lives](../../../design/oauth.md#where-the-token-lives),
+//! [§ Non-rotating refresh](../../../design/oauth.md#non-rotating-refresh),
+//! [glossary: *Token slot*](../../../design/glossary.md#terms)).
+//!
+//! A request on a route that names an account record acquires a token from the record's slot:
+//!
+//! ```text
+//! acquire(account, client)
+//!   │ the slot needs login ─────────────────────────────────── NeedsLogin(cause)
+//!   │ rotation = "always": no rotation transaction yet ─────── TokenUnavailable
+//!   │ a token with more than the refresh margin left ───────── that token
+//!   │ the last attempt started within the minimum retry interval ── a still-valid token, else TokenUnavailable
+//!   ▼ one refresh, under the slot's mutex: acquires that arrive meanwhile wait, then use its token
+//! ```
+//!
+//! The slots outlive a serving snapshot. The snapshot holder gives every snapshot it serves the same [`TokenSlots`],
+//! keeping only that snapshot's own account records' slots, so a reload keeps a token. When the holder ends its
+//! withdrawal epoch (a lock, a failed config check, Unavailable) it closes the set: every slot is dropped, and a request
+//! still running on a withdrawn snapshot cannot put one back.
+
+mod refresh;
+#[cfg(test)]
+mod tests;
+
+pub use refresh::{ProviderSender, RefreshFailure};
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex as StdMutex, MutexGuard, OnceLock, PoisonError};
+use std::time::Duration;
+
+use iron_vault_kinds::{AccessToken, CredentialMaterial, OAuthAccount, OAuthClient, RecordId};
+use iron_vault_policy::{ProviderDefinition, Rotation};
+use iron_vault_store::CredentialRecord;
+use secrecy::SecretString;
+use tokio::sync::Mutex;
+use tokio::time::Instant;
+
+use crate::audit::AuditEvent;
+use crate::audit::credential::{CredentialNeedsLogin, RefreshFailed, Refreshed};
+use crate::standing::NeedsLoginCause;
+use refresh::NewTokens;
+
+/// Every OAuth account record's token slot in one withdrawal epoch, keyed by record ID.
+///
+/// `Debug` shows the record IDs that have a slot, and whether the set is closed; never a token.
+pub struct TokenSlots {
+    slots: StdMutex<Slots>,
+    /// The next token generation. One counter for the whole set, so a generation is never reused within it.
+    generations: AtomicU64,
+}
+
+/// The map behind the set's lock, which is held only to look a slot up, insert or drop one, never across a refresh.
+#[derive(Default)]
+struct Slots {
+    by_record: BTreeMap<RecordId, Arc<TokenSlot>>,
+    /// Set once the epoch ends; a closed set holds no slot and creates none.
+    closed: bool,
+}
+
+/// One account record's working state ([glossary: *Token slot*](../../../design/glossary.md#terms)).
+///
+/// The state sits under a `tokio` mutex, which makes refresh single-flight. The needs-login cause sits beside it so
+/// that `status` and the request path's synchronous steps read it without waiting on a refresh; it is set only under the
+/// mutex, and never cleared, because only a new login clears it, and a login writes a record with a new record ID.
+pub struct TokenSlot {
+    state: Mutex<SlotState>,
+    needs_login: OnceLock<NeedsLoginCause>,
+}
+
+/// What a refresh changes.
+#[derive(Default)]
+struct SlotState {
+    token: Option<HeldToken>,
+    /// A refresh token the provider sent that is newer than the record's. A `never` provider has not retired the
+    /// record's, but this one is the provider's latest, so the next refresh sends it. Held only until K-414 stores it.
+    refresh_token: Option<SecretString>,
+    /// When the last refresh attempt started, whatever its outcome.
+    last_attempt: Option<Instant>,
+}
+
+/// An access token in its slot.
+struct HeldToken {
+    token: Arc<AccessToken>,
+    expires: Instant,
+    /// The lifetime the provider gave, which the refresh margin depends on.
+    lifetime: Duration,
+    generation: TokenGeneration,
+}
+
+/// Which refresh put an access token in its slot. A request that saw an upstream `401` drops the token only if the
+/// slot still holds the generation it used, so a late `401` can't discard a token refreshed since
+/// ([oauth.md § Upstream 401](../../../design/oauth.md#upstream-401)).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct TokenGeneration(u64);
+
+/// An access token a request may use, and its generation.
+///
+/// The token is shared with the slot, not copied, so it is wiped when the slot and the last request using it have
+/// dropped it. No `Clone`; `Debug` shows the record ID and the generation only.
+#[derive(Debug)]
+pub struct AcquiredToken {
+    token: Arc<AccessToken>,
+    generation: TokenGeneration,
+}
+
+/// Why [`TokenSlots::acquire`] gives no token. Both answer `503`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum AcquireRefusal {
+    /// The record needs login: reason `credential_needs_login`.
+    #[error("the credential needs login: {0}")]
+    NeedsLogin(NeedsLoginCause),
+    /// No usable access token, and none can be had now: reason `token_unavailable`.
+    #[error("no access token is available")]
+    TokenUnavailable,
+}
+
+/// An OAuth account record beside the client record it names.
+struct OAuthPair<'a> {
+    account_record: &'a CredentialRecord,
+    account: &'a OAuthAccount,
+    client_record: &'a CredentialRecord,
+    client: &'a OAuthClient,
+}
+
+impl TokenSlots {
+    /// An open set with no slots.
+    pub fn new() -> Self {
+        Self {
+            slots: StdMutex::new(Slots::default()),
+            generations: AtomicU64::new(1),
+        }
+    }
+
+    /// Returns an access token for the account record `account`, whose client record is `client`, refreshing it
+    /// through `provider` when the slot holds none worth using.
+    ///
+    /// Refused with [`AcquireRefusal::TokenUnavailable`] when `account` is not an account record of `client`, or the
+    /// set is closed.
+    pub async fn acquire(
+        &self,
+        account: &CredentialRecord,
+        client: &CredentialRecord,
+        provider: &impl ProviderSender,
+    ) -> Result<AcquiredToken, AcquireRefusal> {
+        let pair = OAuthPair::of(account, client).ok_or(AcquireRefusal::TokenUnavailable)?;
+        let slot = self.slot(account.id())?;
+        let mut state = slot.state.lock().await;
+        if let Some(cause) = slot.needs_login.get() {
+            return Err(AcquireRefusal::NeedsLogin(*cause));
+        }
+        let definition = pair.client.provider();
+        // The rotation transaction (K-414) is the only safe way to spend a rotating refresh token.
+        if definition.rotation() == Rotation::Always {
+            return Err(AcquireRefusal::TokenUnavailable);
+        }
+        let now = Instant::now();
+        if let Some(fresh) = state.fresh(now, definition) {
+            return Ok(fresh);
+        }
+        if state.retry_too_soon(now, definition.min_retry_interval()) {
+            return state.valid(now).ok_or(AcquireRefusal::TokenUnavailable);
+        }
+        state.last_attempt = Some(now);
+        self.refresh(&slot, &mut state, &pair, provider, now).await
+    }
+
+    /// Drops the access token of the record `record` if, and only if, the slot still holds `generation`. Returns `true`
+    /// when it dropped one.
+    pub async fn invalidate(&self, record: RecordId, generation: TokenGeneration) -> bool {
+        let Some(slot) = self.existing(record) else {
+            return false;
+        };
+        let mut state = slot.state.lock().await;
+        let held = state.token.as_ref().is_some_and(|token| token.generation == generation);
+        if held {
+            state.token = None;
+        }
+        held
+    }
+
+    /// Returns why the record `record` needs login, as its slot learnt it, or `None`.
+    pub fn needs_login(&self, record: RecordId) -> Option<NeedsLoginCause> {
+        self.existing(record).and_then(|slot| slot.needs_login.get().copied())
+    }
+
+    /// Keeps only the slots of the records in `records`: a new snapshot's healthy account records.
+    pub fn retain(&self, records: &BTreeSet<RecordId>) {
+        self.lock().by_record.retain(|record, _| records.contains(record));
+    }
+
+    /// Drops every slot and refuses to create another, at the end of a withdrawal epoch.
+    pub fn close(&self) {
+        let mut slots = self.lock();
+        slots.by_record.clear();
+        slots.closed = true;
+    }
+
+    /// The slot of `record`, created if the set has none for it yet.
+    fn slot(&self, record: RecordId) -> Result<Arc<TokenSlot>, AcquireRefusal> {
+        let mut slots = self.lock();
+        if slots.closed {
+            return Err(AcquireRefusal::TokenUnavailable);
+        }
+        Ok(Arc::clone(
+            slots.by_record.entry(record).or_insert_with(|| Arc::new(TokenSlot::new())),
+        ))
+    }
+
+    fn existing(&self, record: RecordId) -> Option<Arc<TokenSlot>> {
+        self.lock().by_record.get(&record).cloned()
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Slots> {
+        // Every critical section is one map operation, so a poisoned lock still holds a whole map.
+        self.slots.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn next_generation(&self) -> TokenGeneration {
+        TokenGeneration(self.generations.fetch_add(1, Ordering::Relaxed))
+    }
+
+    /// Sends one refresh and records its outcome in the slot, which the caller has locked.
+    async fn refresh(
+        &self,
+        slot: &TokenSlot,
+        state: &mut SlotState,
+        pair: &OAuthPair<'_>,
+        provider: &impl ProviderSender,
+        started: Instant,
+    ) -> Result<AcquiredToken, AcquireRefusal> {
+        let refresh_token = state.refresh_token.as_ref().unwrap_or(pair.account.refresh_token());
+        match refresh::send(pair, refresh_token, provider).await {
+            Ok(tokens) => Ok(self.store(state, pair, tokens, started)),
+            Err(RefreshFailure::Refused) => Err(refused(slot, state, pair)),
+            Err(failure) => {
+                RefreshFailed {
+                    credential: pair.account_record.name(),
+                    client: pair.client_record.name(),
+                    failure,
+                }
+                .emit();
+                state.valid(Instant::now()).ok_or(AcquireRefusal::TokenUnavailable)
+            }
+        }
+    }
+
+    /// Puts a refresh's tokens in the slot. The token's lifetime counts from when the refresh started, so the expiry is
+    /// never later than the provider's.
+    fn store(&self, state: &mut SlotState, pair: &OAuthPair<'_>, tokens: NewTokens, started: Instant) -> AcquiredToken {
+        let rotated = tokens.refresh_token.is_some();
+        if let Some(newer) = tokens.refresh_token {
+            state.refresh_token = Some(newer);
+        }
+        let token = Arc::new(tokens.access_token);
+        let generation = self.next_generation();
+        state.token = Some(HeldToken {
+            token: Arc::clone(&token),
+            expires: started.checked_add(tokens.lifetime).unwrap_or(started),
+            lifetime: tokens.lifetime,
+            generation,
+        });
+        Refreshed {
+            credential: pair.account_record.name(),
+            client: pair.client_record.name(),
+            rotated,
+        }
+        .emit();
+        AcquiredToken { token, generation }
+    }
+}
+
+/// Marks the slot needs-login after the provider refused its refresh token, and drops its access token.
+fn refused(slot: &TokenSlot, state: &mut SlotState, pair: &OAuthPair<'_>) -> AcquireRefusal {
+    let cause = NeedsLoginCause::Refused;
+    state.token = None;
+    // Set under the slot's mutex after `acquire` saw it unset, so this is the only setter.
+    let _ = slot.needs_login.set(cause);
+    CredentialNeedsLogin {
+        credential: pair.account_record.name(),
+        client: pair.client_record.name(),
+        cause,
+    }
+    .emit();
+    AcquireRefusal::NeedsLogin(cause)
+}
+
+impl Default for TokenSlots {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl fmt::Debug for TokenSlots {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let slots = self.lock();
+        f.debug_struct("TokenSlots")
+            .field("records", &slots.by_record.keys().collect::<Vec<_>>())
+            .field("closed", &slots.closed)
+            .finish()
+    }
+}
+
+impl TokenSlot {
+    fn new() -> Self {
+        Self {
+            state: Mutex::new(SlotState::default()),
+            needs_login: OnceLock::new(),
+        }
+    }
+}
+
+impl fmt::Debug for TokenSlot {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TokenSlot")
+            .field("needs_login", &self.needs_login.get())
+            .finish_non_exhaustive()
+    }
+}
+
+impl SlotState {
+    /// The held token if it has more than the refresh margin left.
+    fn fresh(&self, now: Instant, definition: &ProviderDefinition) -> Option<AcquiredToken> {
+        let held = self.token.as_ref()?;
+        let margin = definition.refresh_margin(held.lifetime);
+        (held.expires.saturating_duration_since(now) > margin).then(|| held.acquired())
+    }
+
+    /// The held token if it has not expired.
+    fn valid(&self, now: Instant) -> Option<AcquiredToken> {
+        let held = self.token.as_ref()?;
+        (now < held.expires).then(|| held.acquired())
+    }
+
+    /// Whether the last attempt started less than `interval` ago.
+    fn retry_too_soon(&self, now: Instant, interval: Duration) -> bool {
+        self.last_attempt
+            .is_some_and(|started| now.saturating_duration_since(started) < interval)
+    }
+}
+
+impl HeldToken {
+    fn acquired(&self) -> AcquiredToken {
+        AcquiredToken {
+            token: Arc::clone(&self.token),
+            generation: self.generation,
+        }
+    }
+}
+
+impl AcquiredToken {
+    /// The access token, which carries the record ID it was issued for.
+    pub fn token(&self) -> &AccessToken {
+        &self.token
+    }
+
+    /// The generation the request passes to [`TokenSlots::invalidate`] on an upstream `401`.
+    pub fn generation(&self) -> TokenGeneration {
+        self.generation
+    }
+}
+
+impl<'a> OAuthPair<'a> {
+    /// Pairs the records, or `None` unless `account` is an account record that names `client`, a client record.
+    fn of(account: &'a CredentialRecord, client: &'a CredentialRecord) -> Option<Self> {
+        match (account.material(), client.material()) {
+            (CredentialMaterial::OAuthAccount(oauth_account), CredentialMaterial::OAuthClient(oauth_client))
+                if oauth_account.client() == client.id() =>
+            {
+                Some(Self {
+                    account_record: account,
+                    account: oauth_account,
+                    client_record: client,
+                    client: oauth_client,
+                })
+            }
+            _ => None,
+        }
+    }
+}

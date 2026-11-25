@@ -89,7 +89,7 @@ use crate::logging::{LogSwitch, OpenedLog};
 use crate::migration_authorization::PendingMigration;
 use crate::request_listeners::RequestListeners;
 use crate::service_state::{AdminOperation, IllegalTransition, RequestInterface, ServiceEvent, ServiceState, UnavailableReason, next};
-use crate::serving_snapshot::{ServingSnapshot, SnapshotHolder, Withdrawn};
+use crate::serving_snapshot::{Admission, ServingSnapshot, SnapshotHolder, Withdrawn};
 use crate::socket_activation::PassedSockets;
 use crate::standing::{CredentialStanding, RouteFault};
 use crate::trusted_path::ExpectedOwner;
@@ -669,7 +669,7 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
                 id: open.approval.vault_id(),
                 committed: open.approval.committed().map(|(version, _)| version.get()),
                 highest_reserved: open.approval.highest_reserved(),
-                credentials: open.credentials.clone(),
+                credentials: self.standings(open),
                 route_faults: open.route_faults.clone(),
             }),
             None => self.closed_vault_status().await,
@@ -688,7 +688,16 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
     /// Lists every credential in the open vault's manifest, in name order, with its kind and permitted origins when its
     /// record is healthy; `None` while no vault is open. Read under the mutex, so a completed `add` shows at once.
     pub async fn list(&self) -> Option<Vec<CredentialStanding>> {
-        self.inner.lock().await.open.as_ref().map(|open| open.credentials.clone())
+        self.inner.lock().await.open.as_ref().map(|open| self.standings(open))
+    }
+
+    /// The credentials' standings as the check found them, with what the served snapshot's token slots have learnt
+    /// since: a refresh token the provider refused makes a healthy account record need login.
+    fn standings(&self, open: &OpenVault) -> Vec<CredentialStanding> {
+        match self.holder.load() {
+            Admission::Serve(snapshot) => snapshot.with_slot_standings(open.credentials.clone()),
+            Admission::Refuse(_) => open.credentials.clone(),
+        }
     }
 
     /// Reads what the directories say about a vault that is not open: not initialized, an unfinished `init`, `import`

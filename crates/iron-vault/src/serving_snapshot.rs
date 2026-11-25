@@ -26,6 +26,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 
+use iron_vault_kinds::CredentialMaterial;
 use iron_vault_policy::{ActivePolicy, CatalogEntry, CredentialCatalog, CredentialName, RateLimiter, RouteName, UnavailableCause};
 use iron_vault_store::{ApproverId, CredentialRecord, OpenReport, RecordId, Vault};
 use tokio::sync::oneshot;
@@ -34,6 +35,7 @@ use tokio_util::sync::{CancellationToken, WaitForCancellationFutureOwned};
 use crate::service_catalog::{ServiceCatalog, needs_login};
 use crate::service_state::{FailureReason, UnavailableReason};
 use crate::standing::{CredentialStanding, NeedsLoginCause, RecordSummary, RouteFault, RouteFaultKind, Standing};
+use crate::token_slots::TokenSlots;
 use crate::upstream::clients::UpstreamClients;
 
 /// The active policy, the vault's healthy records, the upstream clients and the rate limiter for one activation.
@@ -49,6 +51,8 @@ pub struct ServingSnapshot {
     /// The approver that signed the approval the snapshot was built from, which the next approver prompt asks first.
     /// `None` only for a snapshot built without an approval, as in tests.
     signed_by: Option<ApproverId>,
+    /// The token slots of the holder's epoch, kept across reloads; a snapshot no holder serves has its own, empty set.
+    slots: Arc<TokenSlots>,
     /// Fired when the holder that serves the snapshot ends its epoch. A snapshot no holder serves is never withdrawn.
     withdrawn: CancellationToken,
     /// Dropped with the snapshot, and declared last so that every other field, the vault among them, is already dropped
@@ -111,6 +115,7 @@ impl ServingSnapshot {
                 clients,
                 limiter,
                 signed_by: None,
+                slots: Arc::new(TokenSlots::new()),
                 withdrawn: CancellationToken::new(),
                 released: None,
             }),
@@ -131,10 +136,13 @@ impl ServingSnapshot {
         self.signed_by
     }
 
-    /// Ties the snapshot to `epoch`, so ending the epoch withdraws it, and returns it with a receiver that resolves
-    /// once the snapshot is dropped.
-    fn in_epoch(mut self, epoch: &CancellationToken) -> (Self, oneshot::Receiver<()>) {
+    /// Ties the snapshot to `epoch` and its token slots, so ending the epoch withdraws it, and returns it with a receiver
+    /// that resolves once the snapshot is dropped. The slots keep only this snapshot's healthy account records: a record
+    /// that a reload removed, damaged or replaced loses its token.
+    fn in_epoch(mut self, epoch: &CancellationToken, slots: &Arc<TokenSlots>) -> (Self, oneshot::Receiver<()>) {
         let (released, dropped) = oneshot::channel();
+        slots.retain(&self.account_record_ids());
+        self.slots = Arc::clone(slots);
         self.withdrawn = epoch.child_token();
         self.released = Some(released);
         (self, dropped)
@@ -151,9 +159,27 @@ impl ServingSnapshot {
         ServiceCatalog::new(&self.vault).usable(credential)
     }
 
-    /// Returns why the record named `credential` needs login, or `None` when it does not, or did not load.
+    /// Returns why the record named `credential` needs login, as the record states it or as its token slot learnt it, or
+    /// `None` when it does not, or did not load.
     pub fn needs_login(&self, credential: &CredentialName) -> Option<NeedsLoginCause> {
-        self.vault.record(credential).and_then(needs_login)
+        let record = self.vault.record(credential)?;
+        needs_login(record).or_else(|| self.slots.needs_login(record.id()))
+    }
+
+    /// Returns the token slots that requests on this snapshot acquire access tokens from.
+    pub fn token_slots(&self) -> &TokenSlots {
+        &self.slots
+    }
+
+    /// The record IDs of the healthy OAuth account records, whose token slots a reload to this snapshot keeps.
+    fn account_record_ids(&self) -> BTreeSet<RecordId> {
+        let catalog = ServiceCatalog::new(&self.vault);
+        let names = self.vault.manifest().entries().values().map(|entry| entry.name());
+        names
+            .filter_map(|name| catalog.usable(name))
+            .filter(|record| matches!(record.material(), CredentialMaterial::OAuthAccount(_)))
+            .map(CredentialRecord::id)
+            .collect()
     }
 
     /// Lists every credential the vault manifest lists, in name order, with its standing and the routes that standing
@@ -176,6 +202,37 @@ impl ServingSnapshot {
                 unavailable_routes: self.unavailable_routes_of(name),
                 summary: self.vault.record(name).map(summary_of),
             })
+            .collect()
+    }
+
+    /// Returns `standings`, the ones the config check found, with each healthy credential whose token slot has learnt
+    /// that it needs login shown as needing login, and every route that names it as unavailable through it: those
+    /// routes answer `503` until a new login.
+    pub fn with_slot_standings(&self, standings: Vec<CredentialStanding>) -> Vec<CredentialStanding> {
+        standings.into_iter().map(|standing| self.with_slot_standing(standing)).collect()
+    }
+
+    fn with_slot_standing(&self, standing: CredentialStanding) -> CredentialStanding {
+        let cause = self
+            .vault
+            .record(&standing.name)
+            .and_then(|record| self.slots.needs_login(record.id()));
+        match (standing.standing, cause) {
+            (Standing::Healthy, Some(cause)) => CredentialStanding {
+                standing: Standing::NeedsLogin(cause),
+                unavailable_routes: self.routes_naming(&standing.name),
+                ..standing
+            },
+            _ => standing,
+        }
+    }
+
+    /// Lists the routes whose credential is `credential`, in name order.
+    fn routes_naming(&self, credential: &CredentialName) -> Vec<RouteName> {
+        let routes = self.policy.config().routes().iter();
+        routes
+            .filter(|(_, config)| config.credential() == credential)
+            .map(|(route, _)| route.clone())
             .collect()
     }
 
@@ -288,6 +345,8 @@ pub struct SnapshotHolder {
 struct Held {
     admission: Admission,
     epoch: CancellationToken,
+    /// The token slots of this epoch, which every snapshot it serves shares.
+    slots: Arc<TokenSlots>,
     /// For each snapshot served in this epoch, the signal that it has been dropped.
     served: VecDeque<oneshot::Receiver<()>>,
 }
@@ -306,6 +365,7 @@ impl SnapshotHolder {
             current: RwLock::new(Held {
                 admission: Admission::Refuse(reason),
                 epoch: CancellationToken::new(),
+                slots: Arc::new(TokenSlots::new()),
                 served: VecDeque::new(),
             }),
         }
@@ -321,7 +381,7 @@ impl SnapshotHolder {
     /// Makes `snapshot` the one every later [`load`](Self::load) returns; requests holding the old one finish on it.
     pub fn serve(&self, snapshot: ServingSnapshot) {
         let mut current = self.current.write().unwrap_or_else(PoisonError::into_inner);
-        let (snapshot, dropped) = snapshot.in_epoch(&current.epoch);
+        let (snapshot, dropped) = snapshot.in_epoch(&current.epoch, &current.slots);
         // A receiver whose sender is gone is a snapshot already dropped; forget it so the list does not grow.
         current
             .served
@@ -340,6 +400,8 @@ impl SnapshotHolder {
             VecDeque::new()
         } else {
             std::mem::replace(&mut current.epoch, CancellationToken::new()).cancel();
+            // Closed, not only replaced: a request still running on a withdrawn snapshot must not put a token back.
+            std::mem::replace(&mut current.slots, Arc::new(TokenSlots::new())).close();
             std::mem::take(&mut current.served)
         };
         current.admission = Admission::Refuse(reason);
