@@ -2,11 +2,11 @@
 .el .ds Aq '
 .TH iron-vault-login 1  "Iron Vault" "Iron Vault Manual"
 .SH NAME
-iron\-vault\-login \- Sign a provider account in to the OAuth account record NAME by paste\-back. The service shows a consent URL to open in a browser, then asks for the address the browser was sent to, read with echo on; it checks the account the provider verified against ACCOUNT. For now NAME must be new: a name that holds a record answers `name\-taken`
+iron\-vault\-login \- Sign a provider account in to the OAuth account record NAME by paste\-back. The service shows a consent URL to open in a browser, then asks for the address the browser was sent to, read with echo on; it checks the account the provider verified against ACCOUNT. NAME is new or holds an OAuth account record, which the login replaces; another account or client, or an added scope or origin, needs the approval passphrase
 .SH SYNOPSIS
 \fBiron\-vault login\fR [\fB\-\-admin\-socket\fR] [\fB\-\-scope\fR] [\fB\-h\fR|\fB\-\-help\fR] <\fB\-\-client\fR> <\fB\-\-origin\fR> <\fB\-\-account\fR> <\fINAME\fR> 
 .SH DESCRIPTION
-Sign a provider account in to the OAuth account record NAME by paste\-back. The service shows a consent URL to open in a browser, then asks for the address the browser was sent to, read with echo on; it checks the account the provider verified against ACCOUNT. For now NAME must be new: a name that holds a record answers `name\-taken`
+Sign a provider account in to the OAuth account record NAME by paste\-back. The service shows a consent URL to open in a browser, then asks for the address the browser was sent to, read with echo on; it checks the account the provider verified against ACCOUNT. NAME is new or holds an OAuth account record, which the login replaces; another account or client, or an added scope or origin, needs the approval passphrase
 .SH OPTIONS
 .TP
 \fB\-\-admin\-socket\fR \fI<PATH>\fR

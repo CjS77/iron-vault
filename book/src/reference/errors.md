@@ -87,7 +87,7 @@ These can happen on any command.
 | `21` | `credential-invalid` | `add`, `replace`, `rm`: the name, an origin or the secret breaks its rule. The message names the rule, never what you typed. | Fix the argument. Names are what routes reference; origins are `host` or `host:port`, without a scheme. |
 | `22` | `vault-write-failed` | `add`, `replace`, `rm`, `recipient remove`: writing the vault failed. The message says whether the change may have committed. | Run `list` to see what the vault now holds, fix the cause (often disk space or permissions) and retry. |
 | `23` | `unknown-credential` | `replace`, `rm`: no credential of that name. | Check the name with `list`. |
-| `24` | `credential-in-use` | `replace`, `rm`: a route of the active config uses the credential and would not activate after the change. For `rm` the message names each route; for `replace`, each route and why. | For `rm`, approve a config without those routes first. For `replace`, give origins that still suit the routes. |
+| `24` | `credential-in-use` | `replace`, `rm`: a route of the active config uses the credential and would not activate after the change, or the credential is the client record of an OAuth account record. For `rm` the message names each route; for `replace`, each route and why; for a client record, the account record. `login`: a route that uses the account record would not activate with the requested origins. | For `rm`, approve a config without those routes first. For `replace`, give origins that still suit the routes. For a client record, remove the account record or sign it in again with another client first. For `login`, ask for origins that still suit the routes. |
 | `9` | `approval-denied` | `replace`, `rm`, `recipient remove`: the approval passphrase was wrong, or opened a key that is not the asked approver's. Nothing was written. | Type the approval passphrase. |
 | `10` | `approval-unavailable` | `replace`, `rm`, `recipient remove`: owner presence could not be checked, or a `lock` cancelled the change at its passphrase prompt. Nothing was written. | Unlock if needed, and run the command again. |
 | `12` | `committed-not-active` | `replace`, `rm`: the change committed, but the config check after it left the service Unavailable. | Run `status` and read the log's `config.check-failed`. |
@@ -135,8 +135,10 @@ independence rule) is not an error: it goes to stderr and the exit status is `0`
 
 ### `login`
 
-`login` signs a provider account in to an OAuth account record. This build signs in only to a new name: a name that
-already holds a record answers `name-taken`. When a `login` is refused, no record changes.
+`login` signs a provider account in to an OAuth account record, under a new name or over an account record. Signing
+the same account in again through the same client needs no approval passphrase; another account or client, or an
+added scope or origin, does. A name that holds any other record, or a damaged one, answers `name-taken`. When a `login`
+is refused, no record changes.
 
 | Code | Name | Meaning | What to do |
 |---|---|---|---|
@@ -152,8 +154,9 @@ already holds a record answers `name-taken`. When a `login` is refused, no recor
 | `62` | `account-taken` | Another account record already holds this account with this client. | Use that record, or remove it with `rm` before signing in under a new name. |
 
 `login` also answers `wrong-state` outside Ready, `busy` while another command holds the service-wide lock,
-`name-taken` when the name already holds a record, `credential-invalid` for a name, scope or
-origin that breaks its rule or the client's provider definition, `approval-denied`, `approval-unavailable` and
+`name-taken` when the name holds a record that is damaged or not an OAuth account record, `credential-in-use` when a
+route that uses the account record would not activate with the requested origins, `credential-invalid` for a name,
+scope or origin that breaks its rule or the client's provider definition, `approval-denied`, `approval-unavailable` and
 `tpm-locked-out` when owner presence fails, `random-source-failed`, and `vault-write-failed` and
 `committed-not-active` as `replace` does.
 

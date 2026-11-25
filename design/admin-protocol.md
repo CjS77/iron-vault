@@ -372,8 +372,10 @@ The exchange, after the request:
    (`credential-invalid`).
 2. The service tries the service-wide lock, and answers `busy` if it is held. It holds the lock until its response.
 3. A name the manifest does not list, healthy or damaged, ends the exchange with `unknown-credential`.
-4. The [vault change check](credential-commands.md#vault-change-check) ends the exchange with `credential-in-use` when
-   a route that uses the name would not activate with the new kind and origins. The message names each route and why.
+4. A record that an OAuth account record names as its client record ends the exchange with `credential-in-use`, naming
+   that account record: it needs its client record to refresh ([oauth.md](oauth.md#client-enrollment)). Then the
+   [vault change check](credential-commands.md#vault-change-check) ends the exchange with `credential-in-use` when a
+   route that uses the name would not activate with the new kind and origins. The message names each route and why.
 5. **Summary.** The [vault change summary](credential-commands.md#vault-change-summary), as one or more notices.
 6. **Owner presence.** A prompt, secret, naming the asked approver: `Approval passphrase for "<label>"`. The service
    opens the approver key with it and drops it. A wrong passphrase, or a key that is not the asked approver's, ends the
@@ -395,7 +397,7 @@ The old record ID was shown in the summary. Errors specific to `replace`:
 | Code | When |
 |---|---|
 | `unknown-credential` | the manifest holds no credential of that name |
-| `credential-in-use` | a route that uses the name would not activate after the change; the message names each route and, for `replace`, the rule it breaks |
+| `credential-in-use` | a route that uses the name would not activate after the change, or the record is the client record of an OAuth account record; the message names each route and, for `replace`, the rule it breaks, or the account record |
 | `approval-denied` | owner presence failed |
 | `approval-unavailable` | owner presence could not be checked, or a `lock` cancelled the change at the passphrase prompt; nothing was written |
 | `wrong-state` | a `lock` cancelled the change at a secret prompt, or a `lock` and `unlock` ran during the prompts; nothing was written |
@@ -715,7 +717,8 @@ each scope against the client's provider definition. No scope is a valid request
 The exchange, after the request, follows [oauth.md](oauth.md#login)'s steps:
 
 1. The service must be Ready, else `wrong-state`. The client record, the definition's scope rule, the origins and the
-   name are checked before any notice (`client-invalid`, `credential-invalid`, `name-taken`).
+   name are checked before any notice (`client-invalid`, `credential-invalid`, `name-taken`). The name may be new or
+   hold a healthy OAuth account record, which the login replaces.
 2. **Consent URL.** The service makes the verifier and the state (`random-source-failed` if it cannot), then sends the
    consent URL as one or more notices.
 3. **Paste.** A prompt, not secret, so the CLI reads it with echo on: `Address your browser was sent to`. An address
@@ -727,12 +730,18 @@ The exchange, after the request, follows [oauth.md](oauth.md#login)'s steps:
    verified display name that is not `account` ends it with `account-mismatch`; granted scopes that lack a requested
    one end it with `scopes-missing`. A verified account and client that another account record holds end it with
    `account-taken`.
-6. **Owner presence, when needed.** When the record moves to another account or client, or gains a scope or an origin,
-   the [vault change summary](credential-commands.md#vault-change-summary) goes out as notices, then the
-   [owner presence](credential-commands.md#owner-presence) prompt, secret and switchable while more than one approver
-   is pinned, as for `replace`. These are the existing notice, prompt and switch frames: `login` adds no frame kind.
-7. The service takes the service-wide lock (`busy` while it is held), writes the record, revokes an abandoned grant (a
-   failed revocation is a notice, never an error) and runs the config check, then answers.
+6. **Owner presence, when needed.** A login over an account record first takes the service-wide lock (`busy` while it
+   is held) and runs `replace`'s step 4 for the name, as an OAuth account record with the requested origins
+   (`credential-in-use`); a record changed or removed since step 1 ends it with `vault-write-failed`. When the record
+   moves to another account or client, or gains a scope or an origin, the
+   [vault change summary](credential-commands.md#vault-change-summary) goes out as notices, followed by the old and new
+   account (display name, issuer and subject), the old and new client record, and the scopes and origins added, each
+   list `none` when empty. Then comes the [owner presence](credential-commands.md#owner-presence) prompt, secret and
+   switchable while more than one approver is pinned, as for `replace`. These are the existing notice, prompt and
+   switch frames: `login` adds no frame kind. When presence fails, nothing is written.
+7. The service takes the service-wide lock, unless step 6 holds it (`busy` while it is held), writes the record, a
+   replaced record under a new record ID, revokes an abandoned grant (a failed revocation is a notice, never an error)
+   and runs the config check, then answers. The write checks again that the record is the one step 6 planned.
 
 Each notice restarts the CLI's [read timeout](#cli-client), so the slow steps after the paste each get the whole of it.
 
@@ -750,12 +759,13 @@ The outcome names the change, as the `credential.login` audit event records it (
 - **added:** the name held no record.
 - **same-account:** the record held the same verified account with the same client, and gained nothing; no owner
   presence was asked.
-- **account-changed:** the record held another verified account; owner presence was asked.
+- **account-changed:** the record held another verified account, or the same one signed in through another client
+  record; owner presence was asked.
 - **widened:** the record gained a scope or an origin; owner presence was asked.
 
-A login that keeps the account but moves the record to another client, gaining nothing, needs owner presence
-([oauth.md](oauth.md#login) step 6) but has no outcome of its own among the four the audit event names. Which it
-reports is left to the ticket that writes the record.
+A login that keeps the account but moves the record to another client needs owner presence
+([oauth.md](oauth.md#login) step 6) and reports `account-changed`, whether or not it also gains a scope or an origin:
+the grant the record held is abandoned either way.
 
 No result field can hold a token, the code, the verifier, the state or the client secret: each is a provider-reported
 name or a fixed byte. Errors specific to `login`:
@@ -764,7 +774,8 @@ name or a fixed byte. Errors specific to `login`:
 |---|---|
 | `client-invalid` | the client record does not exist, is damaged or is not an OAuth client record |
 | `credential-invalid` | the name, a scope or an origin breaks its rule or the client's provider definition; scopes missing where the definition requires them; the message names the rule |
-| `name-taken` | the name holds a record that is not an OAuth account record; until login again exists, any record |
+| `name-taken` | the name holds a record that is damaged or is not an OAuth account record; a login replaces only a healthy account record |
+| `credential-in-use` | a login over an account record: a route that uses the name would not activate with the requested origins |
 | `address-invalid` | the pasted address does not parse, is not at the redirect, or lacks exactly one `state` and one `code` |
 | `state-mismatch` | the pasted address's `state` is not the one the service made |
 | `consent-refused` | the pasted address carries an `error`: the owner or the provider refused consent; the message is fixed |
@@ -1054,11 +1065,11 @@ the message itself, and neither the code nor the message ever contains owner inp
 | `17` | `already-initialized` | `init`, `import`: the directories already hold a vault, or files init did not write; nothing was changed. Raised after the reveal, the message says to discard the recovery key shown |
 | `18` | `passphrase-rejected` | `init`, `approver add`, `export`, `import`: a chosen passphrase broke a rule; the message names the rule, never the input |
 | `19` | `init-failed` | `init`: a write failed; the message names the step, says to re-run `init`, which discards the unfinished vault, and says to discard the recovery key shown (at step 9, where the outcome is unknown, to keep it until the re-run decides) |
-| `20` | `name-taken` | `add`: the name is already in the manifest, healthy or damaged; `add` never overwrites; `login`: the name holds a record that is not an OAuth account record |
+| `20` | `name-taken` | `add`: the name is already in the manifest, healthy or damaged; `add` never overwrites; `login`: the name holds a record that is damaged or is not an OAuth account record |
 | `21` | `credential-invalid` | `add`, `replace`, `rm`: the name, an origin or the material breaks its rule; `login`: the name, a scope or an origin breaks its rule or the client's provider definition; the message names the rule, never a typed byte |
 | `22` | `vault-write-failed` | `add`, `replace`, `rm`, `recipient remove`, `login`: the vault write failed; `approver add`, `approver remove`: the approval state did not [read back](approval-signers.md#reading-the-approval-state-back) before any prompt, or the approver change failed; the message says whether it may have committed |
 | `23` | `unknown-credential` | `replace`, `rm`: the manifest holds no credential of that name |
-| `24` | `credential-in-use` | `replace`, `rm`: a route of the active config uses the name and would not activate after the change; the message names each route and, for `replace`, why |
+| `24` | `credential-in-use` | `replace`, `rm`: a route of the active config uses the name and would not activate after the change, or the record is an OAuth account record's client record; the message names each route and, for `replace`, why, or the account record; `login`: a route that uses the account record would not activate with the requested origins |
 | `25` | `random-source-failed` | `caller-token`: the operating system's random source failed; no token was made; `login`: it failed while making the verifier or the state, before any notice |
 | `26` | `list-too-large` | `list`: the credential list does not fit one frame; the message names the count |
 | `27` | `memory-unprotected` | `unlock`, `recovery check`, `init`, `import`: a protected install's memory is not locked, so the vault identity is not unwrapped, or for `init` and `import` not generated; the message names the memory-lock limit or the locking error, and the service state is unchanged |

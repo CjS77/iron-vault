@@ -246,7 +246,7 @@ Remove the credential NAME after you type the approval passphrase. It refuses wh
 iron-vault login [OPTIONS] --client <CLIENT> --origin <ORIGIN> --account <ACCOUNT> <NAME>
 ```
 
-Sign a provider account in to the OAuth account record NAME by paste-back. The service shows a consent URL to open in a browser, then asks for the address the browser was sent to, read with echo on; it checks the account the provider verified against ACCOUNT. For now NAME must be new: a name that holds a record answers `name-taken`.
+Sign a provider account in to the OAuth account record NAME by paste-back. The service shows a consent URL to open in a browser, then asks for the address the browser was sent to, read with echo on; it checks the account the provider verified against ACCOUNT. NAME is new or holds an OAuth account record, which the login replaces; another account or client, or an added scope or origin, needs the approval passphrase.
 
 - `<NAME>`: The account record's credential name, which routes reference.
   - required
