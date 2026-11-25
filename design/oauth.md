@@ -191,7 +191,11 @@ Two new kinds of credential record, both in the vault like any other record.
 definition, sealed at enrollment. Its permitted origins are the origins of the definition's endpoints, set by the
 service. No route may name it: `CredentialKind::OAuthClient` fills no slot, so activation refuses such a route. It
 is the "client-credential reference" of spec §6, kept in its own record so the secret is never in config and several
-accounts can share one app.
+accounts can share one app. Nothing writes a client record after enrollment: the vault refuses every update in place of
+one, even an unchanged one. Checking only its permitted origins would let a definition with the same endpoints but
+wider `resource_hosts`, other mechanisms or other params replace the sealed one, and login and config check would then
+accept account origins the owner never enrolled. A new client secret or definition is a new client record ([Client
+enrollment](#client-enrollment)).
 
 **OAuth account record** (kind `oauth_refresh`): one signed-in account. It holds:
 
