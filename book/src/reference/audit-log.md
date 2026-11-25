@@ -131,7 +131,8 @@ A reserved version is never a completed approval: look for `config.approval-comp
 
 | Event | Level | When | Fields |
 |---|---|---|---|
-| `credential.added` | INFO | An `add` committed | `credential`, `record_id`, `kind`, `origins` |
+| `credential.added` | INFO | An `add` committed, of any kind but an OAuth client | `credential`, `record_id`, `kind`, `origins` |
+| `credential.oauth-client-added` | INFO | An `add --kind oauth-client` committed | `credential`, `token_host`: the host of the token endpoint its provider definition names |
 | `credential.replaced` | INFO | A `replace` committed | `credential`, `old_record_id`, `record_id`, `kind`, `origins`; `old_kind` and `old_origins` when the old record was healthy |
 | `credential.removed` | INFO | An `rm` committed | `credential`, `record_id` |
 | `credential.short-secret` | WARN | A record just written has a short secret, which the scrubber may also match in innocent text | `credential`, `secret_field`, `len` |

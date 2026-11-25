@@ -674,7 +674,8 @@ built from configured names. When the approval moves the log destination, the su
 
 | Event | Level | When | Fields |
 |---|---|---|---|
-| `credential.added` | INFO | an `add` committed | `credential`, `record_id`, `kind`, `origins` |
+| `credential.added` | INFO | an `add` committed, of any kind but `oauth_client` | `credential`, `record_id`, `kind`, `origins` |
+| `credential.oauth-client-added` | INFO | an `add --kind oauth-client` committed ([oauth.md](oauth.md#audit-events)) | `credential`, `token_host` |
 | `credential.replaced` | INFO | a `replace` committed | `credential`, `old_record_id`, `record_id`, `kind`, `origins`; `old_kind`, `old_origins` for a healthy old record |
 | `credential.removed` | INFO | an `rm` committed | `credential`, `record_id` |
 | `credential.short-secret` | WARN | a record just written has a short secret | `credential`, `secret_field`, `len` |

@@ -124,7 +124,7 @@ an error.
 | `5` | `lock` | none | whether every cached secret was confirmed cleared, and whether the owner-lock file was written |
 | `6` | `status` | none | the [status report](#status) |
 | `7` | `init` | the [host unlock flag](#init) | the vault ID, the committed version and the recipient roles enrolled |
-| `8` | `add` | the credential name, kind and permitted origins | the [record ID](#add) |
+| `8` | `add` | the credential name, kind and permitted origins, or for an OAuth client the provider definition | the [record ID](#add) |
 | `9` | `list` | none | the [credential list](#list) |
 | `10` | `replace` | the credential name, kind and permitted origins, as `add` | the new [record ID](#replace) |
 | `11` | `rm` | the credential name | none |
@@ -307,8 +307,13 @@ nothing else: `pass show fx | iron-vault add fx --origin api.fx.example` works.
 | Tag | Field | Value |
 |---|---|---|
 | 2 | name | UTF-8 text: the credential name |
-| 3 | kind | `u8`: `1` static, `2` basic |
-| 4 | origins | byte value: the requested origins below |
+| 3 | kind | `u8`: `1` static, `2` basic, `3` oauth_client |
+| 4 | origins | byte value: the requested origins below; empty for kind `3` |
+| 5 | provider definition | UTF-8 text, 1 to 16384 bytes, for kind `3`: the [provider definition](oauth.md#provider-definitions)'s TOML; empty for kinds `1` and `2` |
+
+Each kind leaves one field empty, and a decoder refuses a request whose kind and fields disagree: kind `3` with any
+origins, or kinds `1` and `2` with a definition. An OAuth client record's permitted origins are its definition's
+endpoints and nothing else ([oauth.md](oauth.md#records)), so the request names none.
 
 The origins value is a `u8` count, 1 to 32, then per origin a `u8` host length, 1 to 253, the host bytes, which must be
 UTF-8, and a `u16` port, never `0`. Nothing may follow the last origin. The decoder checks only these bounds: the host
@@ -320,6 +325,14 @@ The service, not the CLI, decides what to prompt for, by kind:
 - **static:** one secret prompt, `Secret for <name>`.
 - **basic:** `Username for <name>`, then `Password for <name>`. Both are secret prompts, because the username is the
   secret when the password is empty (glossary: *Scrub patterns*).
+- **oauth_client** ([oauth.md § Client enrollment](oauth.md#client-enrollment)): the service reads the definition with
+  every rule, the public suffix check included, before any prompt; a refusal is `credential-invalid`, naming the field
+  or rule. It then sends a notice of all that the record will seal: the definition in its canonical form, which names
+  every endpoint, the redirect, the `authorize_params`, the mechanisms, the resource hosts and the timing, each line
+  escaped, then the origins the client secret may be sent to. Then `Client ID for <name>`, not secret, so the CLI
+  echoes it, and `Client secret for <name>`, secret. Like the other kinds it needs no owner presence: a client record on
+  its own reaches nothing. A committed enrollment is logged as `credential.oauth-client-added` with the token
+  endpoint's host, not as `credential.added`.
 
 The success result:
 
@@ -349,7 +362,9 @@ Replaces a credential record with a new one under the same name, after owner pre
 [§6](iron-vault-specification.md#6-credential-records-and-configuration),
 [§16](iron-vault-specification.md#16-administration-recovery-and-migration)). The design, including why each step
 is where it is, is [credential-commands.md](credential-commands.md). The arguments are `add`'s: tag 2 the name, tag 3
-the kind, tag 4 the origins, with the same encoding and bounds. The new kind and origins need not match the old ones.
+the kind, tag 4 the origins, with the same encoding and bounds, and no tag 5. Kind `3` is refused: an OAuth client
+record is never replaced, but enrolled again under a new name ([oauth.md](oauth.md#client-enrollment)). The new kind
+and origins need not match the old ones.
 
 The exchange, after the request:
 
@@ -996,14 +1011,15 @@ entries. One entry per credential in the vault manifest, in credential-name orde
 | 1 | name length `n`, 1 to 64 |
 | `n` | credential name |
 | 1 | standing, with the codes of the [credential list](#status) |
-| 1 | kind: `0` unknown because the record is damaged, `1` static, `2` basic |
+| 1 | kind: `0` unknown because the record is damaged, `1` static, `2` basic, `3` oauth_client |
 | 1 | origin count `o`: `0` for a damaged record |
 | `o` times | host length (1 byte), the host, then the `u16` port, in ascending host and port order |
+| kind `3` only | token host length (1 byte), then the host of the token endpoint the client's provider definition names |
 
 A damaged record's origins cannot be trusted, so a damaged entry has kind `0` and no origins; a healthy entry, and one
-that needs login (its record loaded), has a kind and at least one origin. The OAuth kinds have no code here yet, so an
-OAuth entry is not encoded until they do. A decoder refuses any other combination, including an origin count above
-`0` with kind `0`.
+that needs login (its record loaded), has a kind and at least one origin. A decoder refuses any other combination,
+including an origin count above `0` with kind `0`. The token host tells the owner whose app a client record is; an OAuth
+account record has no kind code yet, so `list` refuses to encode one rather than misreport it.
 
 The encoded entries must fit the 64 KiB frame bound. If they would not, the service answers `list-too-large`, naming
 the count, and never sends a truncated list.
@@ -1242,9 +1258,10 @@ byte-identical. It exits `0` when the service is Ready and `4` for any other sta
 
 `iron-vault list` prints one line per credential to stdout, in credential-name order: `<name>  <kind>  <host:port,...>
 <standing>`, the fields separated by two spaces. The standing is `healthy`, `damaged (<damage>)` or `needs login
-(<cause>)`, the cause `refused` or `uncertain`. A damaged record prints `unknown` for its kind and hosts. With no open
-vault it prints `credentials: unknown while the vault is locked` and exits `4`; an open vault with no credentials prints nothing and exits `0`. The output is a function of the
-service's list, so two runs on the same state are byte-identical.
+(<cause>)`, the cause `refused` or `uncertain`. A damaged record prints `unknown` for its kind and hosts. An OAuth client
+record's kind names its token endpoint's host: `oauth_client (token <host>)`. With no open vault it prints `credentials:
+unknown while the vault is locked` and exits `4`; an open vault with no credentials prints nothing and exits `0`. The
+output is a function of the service's list, so two runs on the same state are byte-identical.
 
 ### unlock
 
@@ -1304,6 +1321,15 @@ each one with the policy's origin rule before connecting and sends the canonical
 an invalid host or port, or more than 32 origins is a usage error, exit code 2, whose message names the rule and never
 the value. The secret is the answer to the service's prompts, read from the terminal with echo off or from stdin. On
 success it prints `added <name> (<kind>) as record <uuid>` to stdout; a service error goes to stderr with exit code 1.
+
+`iron-vault add <name> --kind oauth-client --provider <PROVIDER>` enrols an OAuth client record
+([oauth.md § Client enrollment](oauth.md#client-enrollment)). `PROVIDER` is a file path when it contains a `/` or ends
+in `.toml`, and otherwise the name of a shipped definition, `google` or `github-app`; an unknown name is a usage error
+that lists the shipped names and does not echo the value. The CLI reads a file whole, refusing one that is unreadable,
+empty, not UTF-8 or over 16384 bytes with exit code 2, and sends the text; it never parses the definition, which is
+the service's to judge. `--origin` with this kind, and `--provider` with the others, are usage errors. The service's
+notice shows what the record will seal; the client ID is then read with echo on and the client secret with echo off,
+or as the next two lines of stdin. On success it prints `added <name> (oauth_client) as record <uuid>`.
 
 ### replace
 
