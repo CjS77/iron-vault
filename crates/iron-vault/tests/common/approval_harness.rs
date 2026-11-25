@@ -483,14 +483,29 @@ fn spawn_admin_for<F: StoreFs + Send + Sync + 'static>(
     service: &Arc<ServiceContext<F>>,
     principals: DeploymentProfile,
 ) -> (PathBuf, oneshot::Sender<()>, JoinHandle<()>) {
+    spawn_admin_with(service, principals, Handlers::for_service(service), Limits::default())
+}
+
+/// [`serve_admin`] with `handlers` and `limits` in place of the service's own and the default limits.
+pub fn serve_admin_with<F: StoreFs + Send + Sync + 'static>(
+    service: &Arc<ServiceContext<F>>,
+    handlers: Handlers,
+    limits: Limits,
+) -> (PathBuf, oneshot::Sender<()>) {
+    let (path, stop, _) = spawn_admin_with(service, service.paths().profile, handlers, limits);
+    (path, stop)
+}
+
+fn spawn_admin_with<F: StoreFs + Send + Sync + 'static>(
+    service: &Arc<ServiceContext<F>>,
+    principals: DeploymentProfile,
+    handlers: Handlers,
+    limits: Limits,
+) -> (PathBuf, oneshot::Sender<()>, JoinHandle<()>) {
     let paths = service.paths().clone();
     let runtime_dir = paths.runtime_dir.clone().unwrap();
     let socket = AdminSocket::bind(&runtime_dir, paths.owner).unwrap();
-    let server = AdminServer::new(
-        AdminPrincipals::new(principals, paths.owner.uid),
-        Handlers::for_service(service),
-        Limits::default(),
-    );
+    let server = AdminServer::new(AdminPrincipals::new(principals, paths.owner.uid), handlers, limits);
     let (stop, stopped) = oneshot::channel::<()>();
     let task = tokio::spawn(async move {
         let _ = server

@@ -26,7 +26,7 @@ use iron_vault_policy::{CheckedProviderRequest, CheckedRequest, HeaderName, Head
 use reqwest::header::{self, HeaderMap};
 use reqwest::redirect::Policy;
 use reqwest::retry;
-use reqwest::{Client, Request, Response, StatusCode};
+use reqwest::{Client, ClientBuilder, Request, Response, StatusCode};
 use rustls::ClientConfig;
 
 use super::body::{Kind, UpstreamBody, settle_empty};
@@ -130,25 +130,28 @@ impl UpstreamClient {
     /// not make; a limit of zero retries stops that copy too.
     ///
     /// Only a client over [`UpstreamTrust::BuiltIn`] sends provider requests ([`send_provider`](Self::send_provider)).
-    // clippy.toml refuses `Client::builder` and `ClientBuilder::retry` everywhere else; this is the one constructor it
+    pub fn new(trust: &UpstreamTrust, limits: TransportLimits) -> Result<Self, ClientBuildError> {
+        let client = Self::builder(trust, limits)?.build().map_err(|_| ClientBuildError::Http)?;
+        Ok(Self {
+            client,
+            limits,
+            provider_timeout: matches!(trust, UpstreamTrust::BuiltIn).then_some(PROVIDER_TIMEOUT),
+        })
+    }
+
+    /// The builder every client starts from, with the settings [`new`](Self::new) describes.
+    // clippy.toml refuses `Client::builder` and `ClientBuilder::retry` everywhere else; this is the one function it
     // exists to protect.
     #[allow(clippy::disallowed_methods)]
-    pub fn new(trust: &UpstreamTrust, limits: TransportLimits) -> Result<Self, ClientBuildError> {
-        let client = Client::builder()
+    fn builder(trust: &UpstreamTrust, limits: TransportLimits) -> Result<ClientBuilder, ClientBuildError> {
+        Ok(Client::builder()
             .use_preconfigured_tls(tls_config(trust)?)
             .no_proxy()
             .redirect(Policy::none())
             .retry(retry::never().max_retries_per_request(0))
             .https_only(true)
             .referer(false)
-            .connect_timeout(limits.connect)
-            .build()
-            .map_err(|_| ClientBuildError::Http)?;
-        Ok(Self {
-            client,
-            limits,
-            provider_timeout: matches!(trust, UpstreamTrust::BuiltIn).then_some(PROVIDER_TIMEOUT),
-        })
+            .connect_timeout(limits.connect))
     }
 
     /// A client over `trust` that sends provider requests whatever that trust is, with `timeout` in place of the fixed
@@ -162,6 +165,25 @@ impl UpstreamClient {
         let mut client = Self::new(trust, TransportLimits::default())?;
         client.provider_timeout = Some(timeout);
         Ok(client)
+    }
+
+    /// As [`for_provider_tests`](Self::for_provider_tests), resolving each named host to its address, so a test provider
+    /// can answer for a shipped definition's real endpoints, such as `oauth2.googleapis.com`, without the network.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn for_provider_tests_resolving(
+        trust: &UpstreamTrust,
+        timeout: Duration,
+        hosts: &[(&str, std::net::SocketAddr)],
+    ) -> Result<Self, ClientBuildError> {
+        let limits = TransportLimits::default();
+        let builder = hosts.iter().fold(Self::builder(trust, limits)?, |builder, (host, address)| {
+            builder.resolve(host, *address)
+        });
+        Ok(Self {
+            client: builder.build().map_err(|_| ClientBuildError::Http)?,
+            limits,
+            provider_timeout: Some(timeout),
+        })
     }
 
     /// Sends `request` and returns once the upstream's response headers arrive.

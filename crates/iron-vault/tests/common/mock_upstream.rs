@@ -60,6 +60,13 @@ impl TestCa {
         self.server_config_for(CertificateParams::new(vec![dns_name.to_owned()]).unwrap())
     }
 
+    /// As [`server_config`](Self::server_config), with a leaf naming every one of `dns_names`, so one test upstream can
+    /// answer for several hosts.
+    pub fn server_config_for_names(&self, dns_names: &[&str]) -> Arc<ServerConfig> {
+        let names = dns_names.iter().map(|name| (*name).to_owned()).collect::<Vec<_>>();
+        self.server_config_for(CertificateParams::new(names).unwrap())
+    }
+
     /// As [`server_config`](Self::server_config), with a leaf for `dns_name` that expired in 2001, so only its validity
     /// period fails verification.
     pub fn expired_server_config(&self, dns_name: &str) -> Arc<ServerConfig> {
