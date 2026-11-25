@@ -71,3 +71,18 @@ fn a_record_that_needs_login_is_unusable_and_never_lent() {
     assert_eq!(catalog.entry(&name("fx_key")), vault.entry(&name("fx_key")));
     assert_eq!(catalog.entry(&name("absent")), CatalogEntry::Unknown);
 }
+
+#[test]
+fn a_record_is_found_by_id_only_while_it_may_serve() {
+    let scratch = Scratch::new();
+    let vault = vault(&scratch);
+    let catalog = ServiceCatalog::new(&vault);
+    let id = |text| vault.record(&name(text)).unwrap().id();
+    assert_eq!(catalog.usable_by_id(id("clear")).map(CredentialRecord::name), Some(&name("clear")));
+    assert_eq!(
+        catalog.usable_by_id(id("fx_key")).map(CredentialRecord::name),
+        Some(&name("fx_key"))
+    );
+    assert!(catalog.usable_by_id(id("marked")).is_none());
+    assert!(catalog.usable_by_id(CLIENT.parse().unwrap()).is_none());
+}

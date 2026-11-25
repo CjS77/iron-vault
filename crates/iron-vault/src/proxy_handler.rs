@@ -17,9 +17,10 @@
 //!    ▼
 //!  proxy handler        loads the serving snapshot once, or answers 503                         this module
 //!    ▼
-//!  request pipeline     identify caller ─► authorize route ─► sanitize headers                  pipeline
-//!    │                  ─► charge rate limit ─► resolve credential
-//!    │                  ─► assemble, filling the slot once ─► final outgoing-request check
+//!  request pipeline     admit: identify caller ─► authorize route ─► sanitize headers           pipeline
+//!    │                  ─► charge rate limit ─► look up the credential record
+//!    │                  acquire: an OAuth account record's access token, refreshed if need be   token_slots
+//!    │                  build: resolve ─► assemble, filling the slot once ─► final check        pipeline
 //!    │ checked request and scrub patterns
 //!    ▼
 //!  upstream client      HTTPS with verified TLS, no ambient proxy, no redirects followed        upstream
@@ -51,6 +52,10 @@
 //!
 //! The request deadline bounds the body as well: the request server fails a response body still streaming at it.
 //!
+//! An upstream `401` on a route that names an OAuth account record is relayed like any response, after the access token
+//! the request carried is dropped from its token slot, unless a refresh has replaced it since
+//! ([oauth.md § Upstream 401](../../../design/oauth.md#upstream-401)). The request is never sent again.
+//!
 //! [s8]: ../../../design/iron-vault-specification.md#8-request-flow
 //! [s11]: ../../../design/iron-vault-specification.md#11-responses-redirects-and-scrubbing
 //! [s18]: ../../../design/iron-vault-specification.md#18-logging
@@ -71,7 +76,7 @@ use iron_vault_policy::{HeaderName, HeaderValue, ListenerConfig};
 use tokio::time::Instant;
 
 use crate::audit::{ReasonCode, RequestFacts};
-use crate::pipeline::{Identified, PipelineRefusal, RefusalResponse, RequestHead, prepare};
+use crate::pipeline::{Identified, PipelineRefusal, Prepared, RefusalResponse, RequestHead, acquire, admit, build};
 use crate::request_server::{ConnectionTags, RequestBody, RequestHandler, ResponseBody};
 use crate::service_state::UnavailableReason;
 use crate::serving_snapshot::{Admission, ServingSnapshot, SnapshotHolder};
@@ -153,10 +158,8 @@ async fn proxy(
 ) -> Result<Response<ResponseBody>, RefusalResponse> {
     let (parts, body) = request.into_parts();
     let head = request_head(&parts).ok_or_else(|| refused(facts, ReasonCode::BadHeader, StatusCode::BAD_REQUEST))?;
-    let mut identified = Identified::default();
-    let prepared = prepare(snapshot, tags, head, std::time::Instant::now(), &mut identified);
-    record_identity(facts, &identified);
-    let prepared = prepared.map_err(|refusal| refuse_pipeline(facts, &refusal))?;
+    let prepared = prepare(snapshot, tags, head, facts).await?;
+    let used_token = prepared.used_token();
     let unavailable = || refused(facts, ReasonCode::RouteUnavailable, StatusCode::SERVICE_UNAVAILABLE);
     let client = snapshot.clients().for_route(prepared.route()).map_err(|_| unavailable())?;
     let route_config = snapshot.policy().route(prepared.route()).ok_or_else(unavailable)?;
@@ -175,7 +178,30 @@ async fn proxy(
         .await
         .unwrap_or(Err(TransportError::Timeout))
         .map_err(|error| refused(facts, error.into(), error.status()))?;
+    if response.status() == StatusCode::UNAUTHORIZED
+        && let Some(used) = used_token
+    {
+        used.rejected(snapshot.token_slots()).await;
+    }
     relay::relay(response, token_header(snapshot, tags), context, route_config, &request_url)
+}
+
+/// Runs the request pipeline: admits the request, acquires an access token when its route names an OAuth account
+/// record, and builds the checked request. Only the acquire may wait, and a request admission refuses never reaches it.
+async fn prepare(
+    snapshot: &ServingSnapshot,
+    tags: &ConnectionTags,
+    head: RequestHead,
+    facts: &RequestFacts,
+) -> Result<Prepared, RefusalResponse> {
+    let mut identified = Identified::default();
+    let admitted = admit(snapshot, tags, head, std::time::Instant::now(), &mut identified);
+    record_identity(facts, &identified);
+    let admitted = admitted.map_err(|refusal| refuse_pipeline(facts, &refusal))?;
+    let provider = snapshot.clients().provider();
+    let token = acquire(snapshot.token_slots(), &admitted, provider).await;
+    let token = token.map_err(|refusal| refuse_pipeline(facts, &refusal))?;
+    build(admitted, token.as_ref()).map_err(|refusal| refuse_pipeline(facts, &refusal))
 }
 
 /// Records the caller and route the pipeline found, with the route's upstream host as configured.

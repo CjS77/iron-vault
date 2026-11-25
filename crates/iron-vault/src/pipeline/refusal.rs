@@ -23,7 +23,7 @@
 //! | No route matches the path | `404` |
 //! | The caller may not make this request on the route that matches | `403` |
 //! | Rate limit exhausted | `429` with `Retry-After` |
-//! | Route unavailable, no healthy record, the kind cannot fill the slot | `503` |
+//! | Route unavailable, credential needs login, no access token now, no healthy record, the kind cannot fill the slot | `503` |
 //! | A service defect: a charge for a route or caller the limiter does not know, a construction defect, a final-check failure | `500` |
 //!
 //! [s15]: ../../../../design/iron-vault-specification.md#15-service-states-and-errors
@@ -88,7 +88,8 @@ impl PipelineRefusal {
             Self::Authz(AuthzError::Forbidden { .. }) => 403,
             Self::Authz(AuthzError::NotFound) => 404,
             Self::Charge(ChargeError::Limited(_)) => 429,
-            Self::Authz(AuthzError::Unavailable { .. }) | Self::NeedsLogin { .. } | Self::NoHealthyRecord { .. } | Self::Kind(_) => 503,
+            Self::Authz(AuthzError::Unavailable { .. }) | Self::NeedsLogin { .. } | Self::TokenUnavailable { .. } => 503,
+            Self::NoHealthyRecord { .. } | Self::Kind(_) => 503,
             Self::Target(_) | Self::Method | Self::Sanitize(_) => 400,
             Self::Assemble(AssembleError::ForeignMarker | AssembleError::MalformedMarker) => 400,
             // §15 has no row for these: only a service defect reaches them, so `500` is the honest status. This list
@@ -122,6 +123,7 @@ impl PipelineRefusal {
             Self::Unauthenticated(_)
             | Self::Authz(_)
             | Self::NeedsLogin { .. }
+            | Self::TokenUnavailable { .. }
             | Self::NoHealthyRecord { .. }
             | Self::Kind(_)
             | Self::Target(_)

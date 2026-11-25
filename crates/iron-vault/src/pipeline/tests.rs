@@ -18,6 +18,7 @@ use crate::serving_snapshot::tests::Scratch;
 use crate::trusted_path::ExpectedOwner;
 use crate::upstream::clients::UpstreamClients;
 
+mod oauth;
 mod refusal;
 
 const FX_SECRET: &str = "fx-secret-4f1a";
@@ -238,6 +239,13 @@ impl Sources for TestSources {
 
     fn needs_login(&self, credential: &CredentialName) -> bool {
         self.records.get(credential).and_then(crate::service_catalog::needs_login).is_some()
+    }
+
+    fn client_of(&self, account: &CredentialRecord) -> Option<&CredentialRecord> {
+        let CredentialMaterial::OAuthAccount(oauth_account) = account.material() else {
+            return None;
+        };
+        self.records.values().find(|record| record.id() == oauth_account.client())
     }
 }
 

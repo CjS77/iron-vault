@@ -159,6 +159,15 @@ impl ServingSnapshot {
         ServiceCatalog::new(&self.vault).usable(credential)
     }
 
+    /// Returns the healthy client record the OAuth account record `account` names, or `None` when that record is
+    /// missing or damaged, or `account` is not an account record.
+    pub fn client_of(&self, account: &CredentialRecord) -> Option<&CredentialRecord> {
+        let CredentialMaterial::OAuthAccount(oauth_account) = account.material() else {
+            return None;
+        };
+        ServiceCatalog::new(&self.vault).usable_by_id(oauth_account.client())
+    }
+
     /// Returns why the record named `credential` needs login, or `None` when it does not, or did not load.
     pub fn needs_login(&self, credential: &CredentialName) -> Option<NeedsLoginCause> {
         self.vault.record(credential).and_then(needs_login)

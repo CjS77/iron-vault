@@ -34,7 +34,6 @@ use crate::pipeline::PipelineRefusal;
 #[cfg(target_os = "linux")]
 use crate::proxy_handler::RelayFailure;
 use crate::service_state::UnavailableReason;
-use crate::token_slots::AcquireRefusal;
 use crate::upstream::transport_error::TransportError;
 
 #[cfg(test)]
@@ -203,15 +202,6 @@ impl From<RelayFailure> for ReasonCode {
     }
 }
 
-impl From<AcquireRefusal> for ReasonCode {
-    fn from(refusal: AcquireRefusal) -> Self {
-        match refusal {
-            AcquireRefusal::NeedsLogin(_) => Self::CredentialNeedsLogin,
-            AcquireRefusal::TokenUnavailable => Self::TokenUnavailable,
-        }
-    }
-}
-
 impl From<&PipelineRefusal> for ReasonCode {
     fn from(refusal: &PipelineRefusal) -> Self {
         match refusal {
@@ -226,6 +216,7 @@ impl From<&PipelineRefusal> for ReasonCode {
             },
             PipelineRefusal::Authz(AuthzError::Unavailable { .. }) => Self::RouteUnavailable,
             PipelineRefusal::NeedsLogin { .. } => Self::CredentialNeedsLogin,
+            PipelineRefusal::TokenUnavailable { .. } => Self::TokenUnavailable,
             PipelineRefusal::Sanitize(_) => Self::AmbiguousFraming,
             PipelineRefusal::Charge(ChargeError::Limited(_)) => Self::RateLimited,
             PipelineRefusal::NoHealthyRecord { .. } => Self::CredentialUnavailable,

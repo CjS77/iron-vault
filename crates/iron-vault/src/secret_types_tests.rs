@@ -14,7 +14,7 @@ use static_assertions::{assert_impl_all, assert_not_impl_any};
 use zeroize::Zeroizing;
 
 use crate::admin::protocol::{AdminResponse, Decoded, Frame, OwnerInput, RevealedSecret};
-use crate::pipeline::{Prepared, RequestHead};
+use crate::pipeline::{Admitted, Prepared, RequestHead};
 use crate::serving_snapshot::{ServingSnapshot, SnapshotHolder};
 use iron_vault_policy::CallerToken;
 
@@ -27,6 +27,7 @@ assert_not_impl_any!(ServingSnapshot: Clone, Copy, Display, Serialize, Deseriali
 assert_impl_all!(ServingSnapshot: Send, Sync);
 assert_not_impl_any!(RequestHead: Clone, Copy, Display, Serialize, Deserialize<'static>);
 assert_not_impl_any!(Prepared: Clone, Copy, Display, Serialize, Deserialize<'static>);
+assert_not_impl_any!(Admitted<'static>: Clone, Copy, Display, Serialize, Deserialize<'static>);
 assert_not_impl_any!(SnapshotHolder: Clone, Copy, Display, Serialize, Deserialize<'static>);
 assert_not_impl_any!(crate::scrub::Scrubber<'static>: Clone, Copy, Display, Serialize, Deserialize<'static>);
 assert_not_impl_any!(crate::content_coding::ResponseDecoder: Clone, Copy, Display, Serialize, Deserialize<'static>);

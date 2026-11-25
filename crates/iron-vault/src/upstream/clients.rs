@@ -97,6 +97,12 @@ impl UpstreamClients {
         }
     }
 
+    /// Returns the client provider requests go through: the built-in roots' client, the only one that sends them
+    /// ([oauth.md § Provider requests](../../../../design/oauth.md#provider-requests)).
+    pub fn provider(&self) -> &UpstreamClient {
+        &self.built_in
+    }
+
     /// The routes whose pinned CA gave no client, in name order, with the reason.
     pub fn unusable_routes(&self) -> impl Iterator<Item = (&RouteName, &PinnedClientError)> {
         self.routes

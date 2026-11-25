@@ -7,7 +7,7 @@
 //! ([oauth.md § Rotating refresh](../../../design/oauth.md#rotating-refresh)). Activation and the serving snapshot both
 //! read this catalog, so a route is unavailable through its credential exactly when the snapshot will not resolve it.
 
-use iron_vault_kinds::{CredentialMaterial, RefreshMarker};
+use iron_vault_kinds::{CredentialMaterial, RecordId, RefreshMarker};
 use iron_vault_policy::{CatalogEntry, CredentialCatalog, CredentialName};
 use iron_vault_store::{CredentialRecord, Vault};
 
@@ -37,6 +37,13 @@ impl<'v> ServiceCatalog<'v> {
     /// Returns the record named `name` if it loaded and may serve; `None` when it is absent, damaged or needs login.
     pub fn usable(&self, name: &CredentialName) -> Option<&'v CredentialRecord> {
         self.0.record(name).filter(|record| needs_login(record).is_none())
+    }
+
+    /// Returns the record with the record ID `id` if it loaded and may serve, as [`usable`](Self::usable) does by name:
+    /// how an OAuth account record finds the client record it names.
+    pub fn usable_by_id(&self, id: RecordId) -> Option<&'v CredentialRecord> {
+        let entry = self.0.manifest().entries().get(&id)?;
+        self.usable(entry.name()).filter(|record| record.id() == id)
     }
 }
 
