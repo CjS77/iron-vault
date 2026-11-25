@@ -428,6 +428,9 @@ can't know whether the provider retired the token on disk, and trying it to find
 stolen. A slot holds its access token back only after a failed completion write, and the next write that succeeds
 stores the slot's refresh token. So a config check, which builds the serving snapshot from the records in the vault
 again ([config-approval.md](config-approval.md#steps-and-service-states)), keeps that slot and the record usable.
+The check asks the slots which of them hold back while it holds the service-wide lock, so none starts or stops holding
+back before its snapshot is served. Once the retried write lands, that snapshot's copy of the record is still marked,
+but the slot's refresh token is the one every later refresh and write sends, so the record stays usable.
 The marker counts at start, at unlock, and after `lock`, a failed config check or Unavailable has cleared the slots.
 `rm` and `replace` can't interleave with the transaction, since both take the same lock.
 
