@@ -122,7 +122,7 @@ credential venice_chat: healthy
 | `memory protection` | `locked against swap`, `NOT protected, swap protection unavailable (<why>)`, `NOT protected, unsupported on this platform` | Whether the service's memory is kept out of swap. Only `locked against swap` means it is. |
 | `host unlock` | `unlocked`, `absent`, `unseal_failed`, `owner_locked`, `refused` | How the startup host unlock came out; the line is absent in the development profile, which tries none. `unseal_failed` means the host's TPM unseal failed, as after a firmware `dbx` or KEK update, and the service waits for a passphrase `unlock`. |
 | `recovery last checked` | see below | When `recovery check` last proved the recovery key opens this vault. |
-| `credential <name>` | `healthy`, or `damaged (<damage>); unavailable routes: <routes>` | One line per credential, in name order. The damage is `missing`, `substituted` or `unreadable`. |
+| `credential <name>` | `healthy`, or `damaged (<damage>); unavailable routes: <routes>`, or `needs login (<cause>); unavailable routes: <routes>` | One line per credential, in name order. The damage is `missing`, `substituted` or `unreadable`; the cause is `refused` or `uncertain`. |
 | `credentials` | `none`, `unknown while the vault is locked` | Printed instead of the credential lines when there are none, or they are unknown. |
 | `route <name>` | `unavailable (pinned CA unavailable)` | One line per route that cannot serve for a reason of its own. |
 | `Listeners not open:` | then one line per listener, `  <name>: <what failed> (<reason>)` | Printed only when a listener failed to open; the reasons are listed [above](#what-each-state-means). |

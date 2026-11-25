@@ -232,7 +232,7 @@ the response. A refusal before the route's credential is added sends nothing ups
 | `429` | `too many requests`, with `Retry-After` in whole seconds | `rate_limited` |
 | `500` | `internal error` | `service_defect` |
 | `502` | `bad gateway` | `upstream_connect`, `upstream_tls`, `upstream_protocol`, `upstream_body`, `unsupported_coding`, `redirect_refused` |
-| `503` | the unavailable reason (`locked`, `policy invalid`, `checking` or `recovery needed`), or `service unavailable` | `locked`, `policy_invalid`, `checking`, `recovery_needed`, `withdrawn`, `route_unavailable`, `credential_unavailable`, `credential_unusable` |
+| `503` | the unavailable reason (`locked`, `policy invalid`, `checking` or `recovery needed`), or `service unavailable` | `locked`, `policy_invalid`, `checking`, `recovery_needed`, `withdrawn`, `route_unavailable`, `credential_unavailable`, `credential_needs_login`, `credential_unusable` |
 | `504` | `gateway timeout` | `upstream_timeout` |
 
 ### 400: the request is malformed
@@ -302,6 +302,7 @@ When the service is Ready but this request cannot be served, the body is `servic
 |---|---|---|
 | `route_unavailable` | The route cannot serve: its pinned CA did not load, or it has no upstream client. | `status` lists route faults; the log has `route.pinned-ca-unavailable`. |
 | `credential_unavailable` | The route's credential record is damaged. Other routes keep working. | `status` shows the credential as damaged; repair it with `replace`. |
+| `credential_needs_login` | The route's OAuth account needs a new login. Other routes keep working. | `status` shows the credential as needing login, with its cause; sign in again. |
 | `credential_unusable` | The record loaded but its kind could not produce the request's credential. | Replace the credential with one of the right kind. |
 | `withdrawn` | The policy changed while the request waited, and its snapshot was withdrawn. | Retry. |
 

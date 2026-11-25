@@ -939,12 +939,13 @@ The credential list is one entry per credential in the vault manifest, in creden
 |---|---|
 | 1 | name length `n`, 1 to 64 |
 | `n` | credential name |
-| 1 | standing: `0` healthy, `1` damaged: record missing, `2` damaged: record substituted, `3` damaged: record unreadable |
+| 1 | standing: `0` healthy, `1` damaged: record missing, `2` damaged: record substituted, `3` damaged: record unreadable, `4` needs login: refused, `5` needs login: uncertain |
 | 2 | `u16` count `r` of routes this credential makes unavailable |
 | `r` times | route name length (1 byte) then the route name, in route-name order |
 
-A healthy credential makes no route unavailable. A [needs login](oauth.md#needs-login) standing joins this table
-with OAuth (v1), with its cause.
+A healthy credential makes no route unavailable. A credential that [needs login](oauth.md#needs-login) carries its
+cause: *refused* when the provider refused its refresh token, *uncertain* when its record was found with the refresh
+marker set.
 
 The credential list shares the [64 KiB frame bound](#frame) with the rest of the report. A report that would not fit
 is never truncated; `status` has no error to give for it yet, so the service closes the connection, which the CLI
@@ -999,9 +1000,10 @@ entries. One entry per credential in the vault manifest, in credential-name orde
 | 1 | origin count `o`: `0` for a damaged record |
 | `o` times | host length (1 byte), the host, then the `u16` port, in ascending host and port order |
 
-A damaged record's origins cannot be trusted, so a damaged entry has kind `0` and no origins; a healthy entry has a
-kind and at least one origin. A decoder refuses any other combination, including an origin count above `0` with kind
-`0`.
+A damaged record's origins cannot be trusted, so a damaged entry has kind `0` and no origins; a healthy entry, and one
+that needs login (its record loaded), has a kind and at least one origin. The OAuth kinds have no code here yet, so an
+OAuth entry is not encoded until they do. A decoder refuses any other combination, including an origin count above
+`0` with kind `0`.
 
 The encoded entries must fit the 64 KiB frame bound. If they would not, the service answers `list-too-large`, naming
 the count, and never sends a truncated list.
@@ -1239,9 +1241,9 @@ byte-identical. It exits `0` when the service is Ready and `4` for any other sta
 ### list
 
 `iron-vault list` prints one line per credential to stdout, in credential-name order: `<name>  <kind>  <host:port,...>
-<standing>`, the fields separated by two spaces. The standing is `healthy` or `damaged (<damage>)`. A damaged record
-prints `unknown` for its kind and hosts. With no open vault it prints `credentials: unknown while the vault is locked`
-and exits `4`; an open vault with no credentials prints nothing and exits `0`. The output is a function of the
+<standing>`, the fields separated by two spaces. The standing is `healthy`, `damaged (<damage>)` or `needs login
+(<cause>)`, the cause `refused` or `uncertain`. A damaged record prints `unknown` for its kind and hosts. With no open
+vault it prints `credentials: unknown while the vault is locked` and exits `4`; an open vault with no credentials prints nothing and exits `0`. The output is a function of the
 service's list, so two runs on the same state are byte-identical.
 
 ### unlock
