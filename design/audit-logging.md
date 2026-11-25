@@ -690,8 +690,9 @@ built from configured names. When the approval moves the log destination, the su
 | `credential.replaced` | INFO | a `replace` committed | `credential`, `old_record_id`, `record_id`, `kind`, `origins`; `old_kind`, `old_origins` for a healthy old record |
 | `credential.removed` | INFO | an `rm` committed | `credential`, `record_id` |
 | `credential.short-secret` | WARN | a record just written has a short secret | `credential`, `secret_field`, `len` |
-| `credential.refreshed` | INFO, or WARN when `rotated` | a refresh put a new access token in an account record's token slot; WARN when the provider also sent a refresh token, which only the slot holds until the rotation transaction stores it | `credential`, `client`, `rotated` |
+| `credential.refreshed` | INFO, or WARN | a refresh put a new access token in an account record's token slot, or a retried completion write published one; WARN when the provider sent a refresh token that no write stored, which only the slot holds, so a restart loses it (`rotation = "never"` only, while the service-wide lock is busy or the write fails) | `credential`, `client`, `rotated` |
 | `credential.refresh-failed` | WARN | a refresh gave no token and the record does not need login | `credential`, `client`, `failure`; `provider_status` when the provider answered |
+| `credential.refresh-write-failed` | ERROR | a rotating refresh succeeded at the provider, but the completion write that stores its refresh token failed; the slot holds the access token back until a retried write lands | `credential`, `client`, `error_kind` |
 | `credential.needs-login` | WARN | an account record became needs-login | `credential`, `client`, `cause` |
 | `vault.unindexed-removed` | WARN | a vault write removed an unindexed record file first (from its write report) | `file` |
 | `vault.superseded-left` | WARN | a vault write committed but could not remove the record file it superseded (from its write report) | `file`, `error_kind` |
@@ -806,7 +807,7 @@ The fields that only one event uses, or that only audit events use:
 | `snapshots_held` | number | Serving snapshots still held when the lock's drain ended |
 | `identity_held` | boolean | Whether the vault identity was still held when the lock's drain ended |
 | `summary` | string | The approval summary's text, or `initial config` for version 1 |
-| `failure` | string | A config check failure's fixed label, one per check failure variant, never its `Display` text; for `recipient.change-failed`, `already_enrolled`, `unknown_recipient`, `set_invalid` or `write_failed`; for `approver.change-failed`, `set_invalid`, `passphrase_rejected` or `write_failed`; for `credential.refresh-failed`, `request_check` (the provider request check refused it, so nothing was sent), `not_delivered`, `maybe_delivered`, `server_error`, `unparseable` or `provider_error` (an `error` code other than a refused refresh token) |
+| `failure` | string | A config check failure's fixed label, one per check failure variant, never its `Display` text; for `recipient.change-failed`, `already_enrolled`, `unknown_recipient`, `set_invalid` or `write_failed`; for `approver.change-failed`, `set_invalid`, `passphrase_rejected` or `write_failed`; for `credential.refresh-failed`, `request_check` (the provider request check refused it, so nothing was sent), `marker_write` (a rotating refresh could not write its refresh marker, so nothing was sent), `not_delivered`, `maybe_delivered`, `server_error`, `unparseable` or `provider_error` (an `error` code other than a refused refresh token) |
 | `client` | string | The credential name of the OAuth client record an account record names |
 | `rotated` | boolean | Whether the provider's token response carried a refresh token |
 | `provider_status` | number | The provider's HTTP status; left out when no answer arrived, or its body could not be read whole |
