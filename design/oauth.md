@@ -342,8 +342,9 @@ whether the access token is held back until that refresh token is stored, the ne
 last refresh attempt started. Token slots are owned by the service context,
 keyed by record ID, and handed to each serving snapshot behind an `Arc`, so a reload doesn't lose them. Each slot sits
 behind a `tokio::sync::Mutex`, which makes refresh single-flight: requests that find a refresh running wait for its
-result in order. A new snapshot keeps only the slots of its own healthy account records. `lock`, a failed config check
-and Unavailable clear all slots; the snapshot dropping is not enough, since the slots outlive it.
+result in order. A new snapshot keeps only the slots of its own healthy account records. `lock`, a failed config check,
+Unavailable, `stop` and a dropped service context clear all slots; the snapshot dropping is not enough, since the slots
+outlive it.
 
 ### Request path
 
