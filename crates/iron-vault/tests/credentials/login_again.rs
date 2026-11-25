@@ -2,21 +2,26 @@
 //! `login` over an OAuth account record (design/oauth.md § Login steps 6 and 8): the same account replaces the record
 //! with no owner presence; another account or client, or an added scope or origin, shows the change and needs owner
 //! presence, and leaves the record as it was without it. A name holding another kind of record is refused, and `rm` and
-//! `replace` refuse a client record an account record names.
+//! `replace` refuse a client record an account record names, even one that needs login.
 
 #![cfg(target_os = "linux")]
 
 use crate::common;
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use common::approval_harness::{APPROVAL_PASSPHRASE, Fixture, WRONG_PASSPHRASE, captured_logs, converse, error_code, send, serve_admin};
+use common::approval_harness::{
+    APPROVAL_PASSPHRASE, Fixture, WRONG_PASSPHRASE, captured_logs, converse, error_code, identity, send, serve_admin,
+};
 use iron_vault::admin::protocol::{AdminRequest, AdminResponse, ErrorCode, Frame, LoginOutcome, RequestedOrigin};
 use iron_vault::service_context::ServiceContext;
 use iron_vault::service_state::ServiceState;
-use iron_vault_kinds::CredentialMaterial;
+use iron_vault::standing::Standing;
+use iron_vault_kinds::{CredentialMaterial, OAuthAccount, OAuthClient, RefreshMarker, VerifiedAccount};
 use iron_vault_policy::{CredentialKind, Port, ProviderDefinition};
-use iron_vault_store::{CredentialRecord, PermittedOrigins, RecordId};
+use iron_vault_store::{CredentialRecord, OsFs, PermittedOrigins, RecordId, Vault};
+use secrecy::SecretString;
 use tokio::net::UnixStream;
 
 use super::login::{
@@ -275,11 +280,9 @@ async fn unanswered(service: &Arc<ServiceContext>, request: AdminRequest) -> (Ad
     (exchanged.response, exchanged.prompts.len())
 }
 
-#[tokio::test]
-async fn rm_and_replace_refuse_a_client_record_an_account_record_names() {
-    const CREDENTIAL: &str = "gmail_referencing";
-    let fixture = Fixture::new().await;
-    let (service, client) = signed_in(&fixture, CREDENTIAL, &[]).await;
+/// Checks that `rm` and `replace` of `google_client`, whose record ID is `client`, are refused before any prompt, naming
+/// the account record `account`.
+async fn assert_client_in_use(fixture: &Fixture, service: &Arc<ServiceContext>, client: RecordId, account: &str) {
     let replace = AdminRequest::Replace {
         name: "google_client".to_owned(),
         kind: CredentialKind::Static,
@@ -293,14 +296,62 @@ async fn rm_and_replace_refuse_a_client_record_an_account_record_names() {
     };
 
     for request in [rm, replace] {
-        let (response, prompts) = unanswered(&service, request).await;
+        let (response, prompts) = unanswered(service, request).await;
         assert_eq!(error_code(&response), ErrorCode::CredentialInUse, "{response:?}");
         let AdminResponse::Error { message, .. } = &response else {
             unreachable!()
         };
-        assert!(message.contains(&format!("account record {CREDENTIAL}")), "{message}");
+        assert!(message.contains(&format!("account record {account}")), "{message}");
         assert_eq!(prompts, 0);
     }
-    assert_eq!(record_named(&fixture, "google_client").unwrap().id(), client);
+    assert_eq!(record_named(fixture, "google_client").unwrap().id(), client);
     assert_eq!(service.state().await, ServiceState::Ready);
+}
+
+#[tokio::test]
+async fn rm_and_replace_refuse_a_client_record_an_account_record_names() {
+    const CREDENTIAL: &str = "gmail_referencing";
+    let fixture = Fixture::new().await;
+    let (service, client) = signed_in(&fixture, CREDENTIAL, &[]).await;
+
+    assert_client_in_use(&fixture, &service, client, CREDENTIAL).await;
+}
+
+/// Writes the client record `google_client` and, naming it, an account record `account` whose refresh marker is set, to
+/// the vault on disk before the service starts. Returns the client record's ID.
+fn seed_needs_login(fixture: &Fixture, account: &str) -> RecordId {
+    let lock = common::approval_harness::state_dir_lock(&fixture.path("state"));
+    let (mut vault, _) = Vault::open(&lock, &OsFs, Arc::new(identity())).unwrap();
+    let definition = ProviderDefinition::from_toml(ProviderDefinition::shipped("google").unwrap()).unwrap();
+    let origins = PermittedOrigins::new(definition.endpoint_origins()).unwrap();
+    let client = OAuthClient::new(CLIENT_ID.to_owned(), SecretString::from("seeded-client-secret"), definition).unwrap();
+    let material = CredentialMaterial::OAuthClient(Box::new(client));
+    let client = vault.add(&lock, &OsFs, name("google_client"), material, origins).unwrap().0;
+    let verified = VerifiedAccount::new("https://accounts.google.com".to_owned(), "1".to_owned(), NAOMI.to_owned()).unwrap();
+    let held = OAuthAccount::new("seeded-refresh".into(), client, BTreeSet::new(), verified, RefreshMarker::Set).unwrap();
+    let origins = PermittedOrigins::new([("gmail.googleapis.com".parse().unwrap(), Port::HTTPS)].into()).unwrap();
+    vault
+        .add(&lock, &OsFs, name(account), CredentialMaterial::OAuthAccount(held), origins)
+        .unwrap();
+    client
+}
+
+#[tokio::test]
+async fn rm_and_replace_refuse_a_client_record_an_account_record_that_needs_login_names() {
+    const CREDENTIAL: &str = "gmail_needs_login";
+    let fixture = Fixture::new().await;
+    let client = seed_needs_login(&fixture, CREDENTIAL);
+    let service = fixture.ready().await;
+    let listed = service
+        .list()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|listed| listed.name.as_str() == CREDENTIAL);
+    assert!(
+        matches!(listed.unwrap().standing, Standing::NeedsLogin(_)),
+        "the seeded account record does not need login"
+    );
+
+    assert_client_in_use(&fixture, &service, client, CREDENTIAL).await;
 }

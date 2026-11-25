@@ -261,6 +261,17 @@ struct NewRecord {
     origins: PermittedOrigins,
 }
 
+/// Maps a failed `Vault::replace` or `Vault::remove`: `Ok` with the refusal when nothing was written, `Err` with the cause
+/// when the change may have committed.
+fn change_failed(error: VaultError) -> Result<VaultChangeRefusal, String> {
+    match error {
+        VaultError::UnknownName(name) => Ok(VaultChangeRefusal::UnknownCredential(name)),
+        VaultError::InvalidMaterial(error) => Ok(VaultChangeRefusal::Invalid(error.to_string())),
+        VaultError::CommitUncertain(error) => Err(error.to_string()),
+        other => Ok(VaultChangeRefusal::Failed(other.to_string())),
+    }
+}
+
 /// Adds the record through a vault opened for this write alone, once `precheck` passes on that vault. The precheck sees
 /// the vault the write goes through, under the service-wide lock, so what it finds stays true until the commit.
 fn add_record(

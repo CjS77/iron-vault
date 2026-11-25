@@ -31,13 +31,13 @@ use std::sync::Arc;
 
 use iron_vault_kinds::CredentialMaterial;
 use iron_vault_policy::CredentialName;
-use iron_vault_store::{PermittedOrigins, PinnedApprover, RecordId, StoreFs, VaultError, VaultIdentity};
+use iron_vault_store::{PermittedOrigins, PinnedApprover, RecordId, StoreFs, VaultIdentity};
 use tokio::sync::OwnedMutexGuard;
 
 use super::super::{
     ApproverSecret, Inner, OpenVault, OwnerPresence, PresenceRefusal, ServiceContext, ServiceLocks, SettleGuard, Settler, log_task_crash,
 };
-use super::{VaultChangeRefusal, audit_write_report, log_committed};
+use super::{VaultChangeRefusal, audit_write_report, change_failed, log_committed};
 use crate::audit::corruption::open_vault;
 use crate::audit::vault::emit_commit_uncertain;
 use crate::service_state::{AdminOperation, ServiceEvent, ServiceState};
@@ -142,14 +142,15 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
     }
 }
 
-/// Returns the first OAuth account record, in name order, whose client record is `client`. The serving snapshot holds
-/// every account record: only `login` writes one, and it runs a config check that serves a new snapshot or leaves the
-/// service out of Ready, where no plan is made
+/// Returns the first OAuth account record, in name order, whose client record is `client`. It sees every account record
+/// the serving snapshot's vault loaded, one that needs login included: only `login` writes one, and it runs a config
+/// check that serves a new snapshot or leaves the service out of Ready, where no plan is made. A damaged account record
+/// did not load, so it names no client here
 /// ([oauth.md § Client enrollment](../../../../../design/oauth.md#client-enrollment)).
 fn referencing_account(snapshot: &ServingSnapshot, client: RecordId) -> Option<CredentialName> {
     snapshot.record_ids().into_keys().find(|name| {
         snapshot
-            .record(name)
+            .loaded_record(name)
             .is_some_and(|record| matches!(record.material(), CredentialMaterial::OAuthAccount(account) if account.client() == client))
     })
 }
@@ -346,9 +347,6 @@ fn write_record(locks: &ServiceLocks, fs: &impl StoreFs, identity: Arc<VaultIden
             audit_write_report(&report, &credential);
             Written::Committed(changed)
         }
-        Err(VaultError::UnknownName(name)) => Written::Refused(VaultChangeRefusal::UnknownCredential(name)),
-        Err(VaultError::InvalidMaterial(error)) => Written::Refused(VaultChangeRefusal::Invalid(error.to_string())),
-        Err(VaultError::CommitUncertain(error)) => Written::Uncertain(error.to_string()),
-        Err(other) => Written::Refused(VaultChangeRefusal::Failed(other.to_string())),
+        Err(error) => change_failed(error).map_or_else(Written::Uncertain, Written::Refused),
     }
 }

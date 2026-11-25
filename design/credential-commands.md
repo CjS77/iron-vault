@@ -67,8 +67,10 @@ does not refuse it. The config check after the write finds it, just as the next 
 
 Before the dry run, `replace` and `rm` of an OAuth client record that an OAuth account record names are refused with
 `credential-in-use`, naming the first such account record: it needs its client record to refresh
-([oauth.md](oauth.md#client-enrollment)). The serving snapshot holds every account record, because only `login` writes
-one, and its config check either serves the new record or leaves the service out of Ready.
+([oauth.md](oauth.md#client-enrollment)). The check reads every record the serving snapshot's vault loaded, an account
+record that needs login included; that vault holds every account record, because only `login` writes one, and its
+config check either serves the new record or leaves the service out of Ready. A damaged account record did not load,
+so the check cannot see which client it names.
 
 The service runs the check before any prompt, so the owner is never asked for a passphrase or a secret that cannot
 be used. It holds the service-wide lock from then until the write, so the active config and the catalog cannot change
@@ -156,7 +158,7 @@ remove credential old_key
 | 1 | The service is Ready; the name, kind and origins follow their rules | The service is Ready; the name follows its rule | `wrong-state`, `credential-invalid` |
 | 2 | Try the service-wide lock, and record the check generation and the state | as `replace` | `busy` |
 | 3 | The manifest lists the name, healthy or damaged | as `replace` | `unknown-credential` |
-| 4 | No OAuth account record in the serving snapshot names the record as its client record; then the vault change check | as `replace` | `credential-in-use` |
+| 4 | No loaded OAuth account record in the serving snapshot's vault, one that needs login included, names the record as its client record; then the vault change check | as `replace` | `credential-in-use` |
 | 5 | Vault change summary | as `replace` | |
 | 6 | Owner presence | as `replace` | `approval-denied`, `approval-unavailable` |
 | 7 | The secret prompts for the kind, as for `add` | | `credential-invalid` |

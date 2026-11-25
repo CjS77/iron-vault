@@ -18,8 +18,8 @@ use iron_vault_store::StoreFs;
 use super::super::owner_presence::{no_presence_error, require_owner_presence};
 use super::super::protocol::{AdminResponse, ErrorCode, LoginOutcome};
 use super::super::server::Exchange;
-use super::{Checked, Login, Stop, abandon_grant, logged_in, refused, write_ended};
-use crate::service_context::{HeldAccount, NewAccount, OwnerPresence, VaultChangePlan};
+use super::{Checked, Login, Stop, ended, logged_in, refused, write_ended};
+use crate::service_context::{HeldAccount, NewAccount, OwnerPresence, VaultChangePlan, VaultChangeRefusal};
 use crate::vault_change_check::PlannedChange;
 
 impl<F: StoreFs + Send + Sync + 'static> Login<F> {
@@ -53,6 +53,10 @@ impl<F: StoreFs + Send + Sync + 'static> Login<F> {
             }
             Err(refusal) => return Err(write_ended(refusal, tokens, &account, abandons)),
         };
+        // Looked at before presence, so the owner is never asked for a write that `account-taken` would refuse.
+        if let Some(holder) = self.service.served_account_holder(&checked.name, &material) {
+            return Err(write_ended(VaultChangeRefusal::AccountTaken { holder }, tokens, &account, abandons));
+        }
         let proof = match outcome.needs_owner_presence() {
             true => match presence(exchange, &plan, &held, &checked, &material).await? {
                 Ok(proof) => Some(proof),
@@ -90,14 +94,6 @@ async fn presence<F: StoreFs + Send + Sync + 'static>(
         let (code, message) = no_presence_error("login", none);
         refused(code, message)
     }))
-}
-
-/// Ends a login that wrote nothing after redemption, abandoning the new grant when `abandons`.
-fn ended(tokens: TokenResponse, account: &VerifiedAccount, abandons: bool, stop: Stop) -> Stop {
-    match abandons {
-        true => abandon_grant(tokens, Some(account), stop),
-        false => stop,
-    }
 }
 
 /// The lines the owner reads before owner presence, after the vault change summary: the old and new account and

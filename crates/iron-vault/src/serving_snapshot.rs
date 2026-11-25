@@ -159,6 +159,13 @@ impl ServingSnapshot {
         ServiceCatalog::new(&self.vault).usable(credential)
     }
 
+    /// Returns the record named `credential` as the vault loaded it, one that needs login included; `None` when it is
+    /// missing or damaged. For admin checks that must see every loaded record; a request resolves through
+    /// [`record`](Self::record).
+    pub fn loaded_record(&self, credential: &CredentialName) -> Option<&CredentialRecord> {
+        self.vault.record(credential)
+    }
+
     /// Returns the healthy client record the OAuth account record `account` names, or `None` when that record is
     /// missing or damaged, or `account` is not an account record.
     pub fn client_of(&self, account: &CredentialRecord) -> Option<&CredentialRecord> {

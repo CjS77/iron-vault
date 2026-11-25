@@ -20,19 +20,20 @@ use std::sync::Arc;
 
 use iron_vault_kinds::{CredentialMaterial, OAuthAccount, OAuthClient, Scope, VerifiedAccount};
 use iron_vault_policy::{CredentialKind, CredentialName, Host, Port};
-use iron_vault_store::{PermittedOrigins, RecordId, StoreFs, Vault, VaultError, VaultIdentity};
+use iron_vault_store::{CredentialRecord, PermittedOrigins, RecordId, StoreFs, Vault, VaultIdentity};
 use secrecy::{ExposeSecret, SecretString};
 use thiserror::Error;
 use tokio::sync::OwnedMutexGuard;
 
 use super::super::{Inner, OwnerPresence, ServiceContext, ServiceLocks, SettleGuard, Settler, log_task_crash};
-use super::{NewRecord, VaultChangePlan, VaultChangeRefusal, Written, add_record, audit_write_report};
+use super::{NewRecord, VaultChangePlan, VaultChangeRefusal, Written, add_record, audit_write_report, change_failed};
 use crate::admin::protocol::LoginOutcome;
 use crate::audit::AuditEvent;
 use crate::audit::corruption::open_vault;
 use crate::audit::credential::LoginAdded;
 use crate::audit::vault::emit_commit_uncertain;
 use crate::service_state::{AdminOperation, ServiceEvent, ServiceState};
+use crate::serving_snapshot::Admission;
 use crate::vault_change_check::PlannedChange;
 
 /// The account record a login writes, and the client record it signed in through, by name, for the audit event.
@@ -182,6 +183,18 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
         written.map(|(record_id, _)| record_id)
     }
 
+    /// Returns the account record, other than `name`, that holds `account`'s verified account with its client in the
+    /// serving snapshot, if any. A login over a record looks before owner presence, so the owner is not asked for a
+    /// change the write would refuse; the write checks again on the vault it goes through.
+    pub fn served_account_holder(&self, name: &CredentialName, account: &OAuthAccount) -> Option<CredentialName> {
+        let Admission::Serve(snapshot) = self.holder.load() else {
+            return None;
+        };
+        let names = snapshot.record_ids();
+        let records = names.keys().filter_map(|other| snapshot.loaded_record(other));
+        holder_of(records, name, account.client(), account.account())
+    }
+
     /// Writes `new`, adding it or replacing the record `over` names, under `service_wide`, once the service is Ready and,
     /// when `checks` is given, still at that check generation; then runs the config check.
     async fn write_account(
@@ -215,7 +228,7 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
     }
 }
 
-impl<'a, F: StoreFs + Send + Sync + 'static> VaultChangePlan<'a, F> {
+impl<F: StoreFs + Send + Sync + 'static> VaultChangePlan<'_, F> {
     /// Writes a login's account record over the record this plan is for, the one the login read as `replaces`, then runs
     /// the config check. The plan must be the `replace` of `new`'s name with an account record and `new`'s origins.
     ///
@@ -380,10 +393,7 @@ fn replace_account_record(
                 durable: true,
             }
         }
-        Err(VaultError::UnknownName(name)) => AccountWritten::Refused(VaultChangeRefusal::UnknownCredential(name)),
-        Err(VaultError::InvalidMaterial(error)) => AccountWritten::Refused(VaultChangeRefusal::Invalid(error.to_string())),
-        Err(VaultError::CommitUncertain(error)) => AccountWritten::Unknown(error.to_string()),
-        Err(other) => AccountWritten::Refused(VaultChangeRefusal::Failed(other.to_string())),
+        Err(error) => change_failed(error).map_or_else(AccountWritten::Unknown, AccountWritten::Refused),
     }
 }
 
@@ -408,18 +418,29 @@ fn over_checked(vault: &Vault, new: &NewAccount, over: &Over) -> Result<LoginOut
 /// Refuses when an account record in `vault` other than `name` holds `verified` (by issuer and subject) with the client
 /// record `client`. A damaged record did not load, so it holds nothing here.
 fn account_free(vault: &Vault, name: &CredentialName, client: RecordId, verified: &VerifiedAccount) -> Result<(), VaultChangeRefusal> {
-    let mut others = vault.manifest().entries().values().filter(|entry| entry.name() != name);
-    let holder = others.find_map(|entry| match vault.material(entry.name()) {
-        Some(CredentialMaterial::OAuthAccount(held))
-            if held.client() == client
+    let records = vault.manifest().entries().values().filter_map(|entry| vault.record(entry.name()));
+    holder_of(records, name, client, verified).map_or(Ok(()), |holder| Err(VaultChangeRefusal::AccountTaken { holder }))
+}
+
+/// Returns the first of `records`, other than `name`, that is an account record holding `verified` (by issuer and
+/// subject) with the client record `client`.
+fn holder_of<'r>(
+    mut records: impl Iterator<Item = &'r CredentialRecord>,
+    name: &CredentialName,
+    client: RecordId,
+    verified: &VerifiedAccount,
+) -> Option<CredentialName> {
+    records.find_map(|record| match record.material() {
+        CredentialMaterial::OAuthAccount(held)
+            if record.name() != name
+                && held.client() == client
                 && held.account().issuer() == verified.issuer()
                 && held.account().subject() == verified.subject() =>
         {
-            Some(entry.name().clone())
+            Some(record.name().clone())
         }
         _ => None,
-    });
-    holder.map_or(Ok(()), |holder| Err(VaultChangeRefusal::AccountTaken { holder }))
+    })
 }
 
 /// Opens the vault, reads what the account record's name holds, and copies the client record out of it. The copy's

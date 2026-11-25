@@ -82,7 +82,8 @@ impl<F: StoreFs + Send + Sync + 'static> AdminHandler for Login<F> {
 enum Stop {
     /// Nothing was written.
     Refused(ErrorCode, String),
-    /// The record was committed, and `credential.login` logged, but the login did not end in Ready.
+    /// The record was committed, and `credential.login` logged, but the login did not end in Ready; or the write may
+    /// have committed, so the login is not logged as refused.
     Written(ErrorCode, String),
     Exchange(ExchangeError),
 }
@@ -279,9 +280,15 @@ fn logged_in(account: &VerifiedAccount, tokens: &TokenResponse, outcome: LoginOu
 /// account with its client, nor will once nothing is written) and nothing was written, the new grant is abandoned;
 /// otherwise its tokens are dropped unrevoked ([oauth.md § Login](../../../../design/oauth.md#login) step 7).
 fn write_ended(refusal: VaultChangeRefusal, tokens: TokenResponse, account: &VerifiedAccount, abandons: bool) -> Stop {
-    match abandons && abandons_grant(&refusal) {
-        true => abandon_grant(tokens, Some(account), write_refused(refusal)),
-        false => write_refused(refusal),
+    let abandons = abandons && abandons_grant(&refusal);
+    ended(tokens, account, abandons, write_refused(refusal))
+}
+
+/// Ends a login that wrote nothing after redemption, abandoning the new grant when `abandons`.
+fn ended(tokens: TokenResponse, account: &VerifiedAccount, abandons: bool, stop: Stop) -> Stop {
+    match abandons {
+        true => abandon_grant(tokens, Some(account), stop),
+        false => stop,
     }
 }
 
@@ -518,14 +525,19 @@ fn write_refused(refusal: VaultChangeRefusal) -> Stop {
         }
         // Committed: `credential.login` was logged at the commit, so this is no refusal.
         R::Uncertain { present: Some(true) } => return Stop::Written(ErrorCode::VaultWriteFailed, refusal.to_string()),
+        // The replace may have committed, so this is no refusal either; the vault logged the uncertain commit.
+        R::ChangeUncertain { cause, state } => {
+            let message = format!(
+                "the account record may have been written: {cause}; the service is {}",
+                state_name(*state)
+            );
+            return Stop::Written(ErrorCode::VaultWriteFailed, message);
+        }
         // `login` plans no removal and never changes a client record, so it never gets `UsedByRoutes` or `ClientInUse`;
         // each is still no success. `UnknownCredential` is a record removed during the login.
-        R::Failed(_)
-        | R::Uncertain { .. }
-        | R::ChangeUncertain { .. }
-        | R::UnknownCredential(_)
-        | R::UsedByRoutes { .. }
-        | R::ClientInUse { .. } => ErrorCode::VaultWriteFailed,
+        R::Failed(_) | R::Uncertain { .. } | R::UnknownCredential(_) | R::UsedByRoutes { .. } | R::ClientInUse { .. } => {
+            ErrorCode::VaultWriteFailed
+        }
     };
     refused(code, refusal.to_string())
 }

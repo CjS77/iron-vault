@@ -732,12 +732,13 @@ The exchange, after the request, follows [oauth.md](oauth.md#login)'s steps:
    `account-taken`.
 6. **Owner presence, when needed.** A login over an account record first takes the service-wide lock (`busy` while it
    is held) and runs `replace`'s step 4 for the name, as an OAuth account record with the requested origins
-   (`credential-in-use`); a record changed or removed since step 1 ends it with `vault-write-failed`. When the record
-   moves to another account or client, or gains a scope or an origin, the
-   [vault change summary](credential-commands.md#vault-change-summary) goes out as notices, followed by the old and new
-   account (display name, issuer and subject), the old and new client record, and the scopes and origins added, each
-   list `none` when empty. Then comes the [owner presence](credential-commands.md#owner-presence) prompt, secret and
-   switchable while more than one approver is pinned, as for `replace`. These are the existing notice, prompt and
+   (`credential-in-use`); a record changed or removed since step 1 ends it with `vault-write-failed`, and a verified
+   account and client that another account record in the serving snapshot holds end it with `account-taken`. When
+   the record moves to another account or client, or gains a scope or an origin, the
+   [vault change summary](credential-commands.md#vault-change-summary) goes out as notices, followed by the old and
+   new account (display name, issuer and subject), the old and new client record, and the scopes and origins added,
+   each list `none` when empty. Then comes the [owner presence](credential-commands.md#owner-presence) prompt, secret
+   and switchable while more than one approver is pinned, as for `replace`. These are the existing notice, prompt and
    switch frames: `login` adds no frame kind. When presence fails, nothing is written.
 7. The service takes the service-wide lock, unless step 6 holds it (`busy` while it is held), writes the record, a
    replaced record under a new record ID, revokes an abandoned grant (a failed revocation is a notice, never an error)
