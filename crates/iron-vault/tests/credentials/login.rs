@@ -724,6 +724,7 @@ async fn an_account_another_record_holds_with_the_same_client_is_refused() {
     assert_account_record(&fixture, "gmail_first", client, &GOOGLE_GRANTED);
     assert_eq!(refusal_reason(&logs, "gmail_second"), ErrorCode::AccountTaken.name());
     assert_eq!(service.state().await, ServiceState::Ready);
+    assert_no_login_secret(&logged_in, &logs, &provider);
 }
 
 #[tokio::test]
@@ -787,6 +788,7 @@ async fn a_written_record_whose_config_check_fails_is_logged_as_a_login_not_a_re
 
 #[tokio::test]
 async fn a_github_app_account_refreshes_through_the_services_token_slots() {
+    let logs = captured_logs();
     let fixture = Fixture::new().await;
     let service = fixture.ready().await;
     let client = enroll(&service, "github_client", ProviderDefinition::shipped("github-app").unwrap()).await;
@@ -823,4 +825,8 @@ async fn a_github_app_account_refreshes_through_the_services_token_slots() {
     assert_eq!(stored.refresh_token().expose_secret(), "ROTATED-REFRESH-5c2e");
     assert_eq!(stored.marker(), RefreshMarker::Clear);
     assert_eq!(record_named(&fixture, "github_octocat").unwrap().id(), account.id());
+    let text = logs.text();
+    ["ROTATED-ACCESS-9a41", "ROTATED-REFRESH-5c2e"]
+        .into_iter()
+        .for_each(|secret| assert!(!text.contains(secret), "{secret} reached the log:\n{text}"));
 }

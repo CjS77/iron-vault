@@ -29,7 +29,7 @@ installation](../reference/cli.md#sudo-in-a-protected-installation)), or without
 
 - The service running and Ready, with a listener and a caller, as in [getting started](getting-started.md) or the
   [Compose recipe](compose.md).
-- The approval passphrase, for `config approve`, and for a login that changes the account or adds a scope or origin.
+- The approval passphrase, for `config approve`, and for a login that changes the account or the client, or adds a scope or origin.
 - An account with the provider, and the rights to register an app there.
 
 ## Google

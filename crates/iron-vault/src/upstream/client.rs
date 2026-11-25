@@ -131,9 +131,14 @@ impl UpstreamClient {
     ///
     /// Only a client over [`UpstreamTrust::BuiltIn`] sends provider requests ([`send_provider`](Self::send_provider)).
     pub fn new(trust: &UpstreamTrust, limits: TransportLimits) -> Result<Self, ClientBuildError> {
-        let client = Self::builder(trust, limits)?.build().map_err(|_| ClientBuildError::Http)?;
+        Self::from_builder(Self::builder(trust, limits)?, trust, limits)
+    }
+
+    /// Finishes `builder` into a client; [`new`](Self::new) and the test constructors share it so their settings
+    /// cannot drift apart.
+    fn from_builder(builder: ClientBuilder, trust: &UpstreamTrust, limits: TransportLimits) -> Result<Self, ClientBuildError> {
         Ok(Self {
-            client,
+            client: builder.build().map_err(|_| ClientBuildError::Http)?,
             limits,
             provider_timeout: matches!(trust, UpstreamTrust::BuiltIn).then_some(PROVIDER_TIMEOUT),
         })
@@ -191,11 +196,7 @@ impl UpstreamClient {
         let builder = hosts.iter().fold(Self::builder(trust, limits)?, |builder, (host, address)| {
             builder.resolve(host, *address)
         });
-        Ok(Self {
-            client: builder.build().map_err(|_| ClientBuildError::Http)?,
-            limits,
-            provider_timeout: matches!(trust, UpstreamTrust::BuiltIn).then_some(PROVIDER_TIMEOUT),
-        })
+        Self::from_builder(builder, trust, limits)
     }
 
     /// Sends `request` and returns once the upstream's response headers arrive.

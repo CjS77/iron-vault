@@ -93,7 +93,7 @@ Done for v1:
 
 Still to come for v1: request-content restrictions (allow-lists on query parameters and JSON body fields).
 
-Later phases add more credential kinds (JWT, GitHub App, HMAC, AWS Signature Version 4),
+Later phases add more credential kinds (JWT, GitHub App installation tokens, HMAC, AWS Signature Version 4),
 YubiKey recipients with PIN/touch policies, and macOS and Windows services.
 
 ## Use cases

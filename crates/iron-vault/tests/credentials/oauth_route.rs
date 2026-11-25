@@ -232,8 +232,8 @@ async fn a_stream_of_401s_refreshes_once_and_sends_no_request_twice() {
     let rig = Rig::start(google_answer(NAOMI), refreshed(), respond(401)).await;
     let logged_in = rig.google_route("gmail_storm", "storm").await;
 
-    let mut responses = vec![get(&rig.fixture, "storm").await];
-    for _ in 0..5 {
+    let mut responses = Vec::new();
+    for _ in 0..6 {
         responses.push(get(&rig.fixture, "storm").await);
     }
 
