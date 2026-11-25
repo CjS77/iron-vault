@@ -498,6 +498,13 @@ present shows whether the handler had run.
 | `Assemble(MalformedMarker)` | 400 | `malformed_marker` |
 | `Charge(UnknownRoute \| NotGranted)`, `Assemble(NonAsciiSlotValue \| HeaderValue \| Header \| Target)`, `FinalCheck(_)` | 500 | `service_defect` |
 
+**Acquiring an access token** (`AcquireRefusal`, for a route that names an OAuth account record; [oauth.md](oauth.md#failures)):
+
+| Refusal | Status | Code |
+|---|---|---|
+| `NeedsLogin(_)`: the record's token slot learnt that the provider refused its refresh token | 503 | `credential_needs_login` |
+| `TokenUnavailable`: no usable access token, and none can be had now | 503 | `token_unavailable` |
+
 Every `service_defect` is also a [`request.defect`](#request-defect) audit event.
 
 **Sending** (after the pipeline accepted the request):
@@ -679,6 +686,9 @@ built from configured names. When the approval moves the log destination, the su
 | `credential.replaced` | INFO | a `replace` committed | `credential`, `old_record_id`, `record_id`, `kind`, `origins`; `old_kind`, `old_origins` for a healthy old record |
 | `credential.removed` | INFO | an `rm` committed | `credential`, `record_id` |
 | `credential.short-secret` | WARN | a record just written has a short secret | `credential`, `secret_field`, `len` |
+| `credential.refreshed` | INFO, or WARN when `rotated` | a refresh put a new access token in an account record's token slot; WARN when the provider also sent a refresh token, which only the slot holds until the rotation transaction stores it | `credential`, `client`, `rotated` |
+| `credential.refresh-failed` | WARN | a refresh gave no token and the record does not need login | `credential`, `client`, `failure`; `provider_status` when the provider answered |
+| `credential.needs-login` | WARN | an account record became needs-login | `credential`, `client`, `cause` |
 | `vault.unindexed-removed` | WARN | a vault write removed an unindexed record file first (from its write report) | `file` |
 | `vault.superseded-left` | WARN | a vault write committed but could not remove the record file it superseded (from its write report) | `file`, `error_kind` |
 | `vault.commit-uncertain` | ERROR | the vault manifest or approval state was replaced but its directory fsync failed | `file`, `error_kind` |
@@ -792,7 +802,11 @@ The fields that only one event uses, or that only audit events use:
 | `snapshots_held` | number | Serving snapshots still held when the lock's drain ended |
 | `identity_held` | boolean | Whether the vault identity was still held when the lock's drain ended |
 | `summary` | string | The approval summary's text, or `initial config` for version 1 |
-| `failure` | string | A config check failure's fixed label, one per check failure variant, never its `Display` text; for `recipient.change-failed`, `already_enrolled`, `unknown_recipient`, `set_invalid` or `write_failed`; for `approver.change-failed`, `set_invalid`, `passphrase_rejected` or `write_failed` |
+| `failure` | string | A config check failure's fixed label, one per check failure variant, never its `Display` text; for `recipient.change-failed`, `already_enrolled`, `unknown_recipient`, `set_invalid` or `write_failed`; for `approver.change-failed`, `set_invalid`, `passphrase_rejected` or `write_failed`; for `credential.refresh-failed`, `request_check` (the provider request check refused it, so nothing was sent), `not_delivered`, `maybe_delivered`, `server_error`, `unparseable` or `provider_error` (an `error` code other than a refused refresh token) |
+| `client` | string | The credential name of the OAuth client record an account record names |
+| `rotated` | boolean | Whether the provider's token response carried a refresh token |
+| `provider_status` | number | The provider's HTTP status; left out when no answer arrived, or its body could not be read whole |
+| `cause` | string | A needs-login cause: `refused` or `uncertain` |
 | `renames` | string | The publish renames run, as fixed labels in a [list](#field-rules) |
 | `signed_for` | number | The approval version a staged approval was signed for |
 | `kind`, `old_kind` | string | A credential kind label, such as `static` or `basic` |
