@@ -30,6 +30,7 @@
 // adapter the server relies on.
 #[cfg(target_os = "linux")]
 mod add;
+mod add_oauth_client;
 #[cfg(target_os = "linux")]
 mod approve;
 #[cfg(target_os = "linux")]

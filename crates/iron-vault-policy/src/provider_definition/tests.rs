@@ -36,6 +36,7 @@ fn both_shipped_definitions_parse_and_are_the_files_in_providers() {
     assert_eq!(ProviderDefinition::shipped("google"), Some(GOOGLE));
     assert_eq!(ProviderDefinition::shipped("github-app"), Some(GITHUB_APP));
     assert_eq!(ProviderDefinition::shipped("acme"), None);
+    assert_eq!(ProviderDefinition::shipped_names().collect::<Vec<_>>(), ["google", "github-app"]);
     let google = shipped("google");
     assert_eq!(google.token().to_string(), "https://oauth2.googleapis.com/token");
     assert_eq!(google.redirect(), Redirect::default());

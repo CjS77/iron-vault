@@ -162,6 +162,11 @@ impl ProviderDefinition {
         SHIPPED.iter().find_map(|(shipped, text)| (*shipped == name).then_some(*text))
     }
 
+    /// The names of the shipped definitions, in the order `--provider` lists them.
+    pub fn shipped_names() -> impl Iterator<Item = &'static str> {
+        SHIPPED.iter().map(|(name, _)| *name)
+    }
+
     /// The authorization endpoint.
     pub fn authorize(&self) -> &ProviderEndpoint {
         &self.authorize

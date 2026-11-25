@@ -676,6 +676,7 @@ fn fx_key() -> CredentialStanding {
         summary: Some(RecordSummary {
             kind: CredentialKind::Static,
             origins: vec![("api.fx.example".parse().unwrap(), Port::try_from(443).unwrap())],
+            token_host: None,
         }),
     }
 }

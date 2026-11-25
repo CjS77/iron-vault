@@ -20,6 +20,7 @@ use iron_vault_policy::{CredentialKind, CredentialName, Host, NameRule, Port, pa
 use iron_vault_store::{PermittedOrigins, StoreFs};
 use secrecy::SecretString;
 
+use super::add_oauth_client::Enrollment;
 use super::dispatch::{AdminHandler, HandlerFuture};
 use super::principal::AdminPrincipal;
 use super::protocol::{AdminRequest, AdminResponse, ErrorCode, OwnerInput, Prompt, RequestedOrigin};
@@ -46,17 +47,29 @@ impl<F: StoreFs + Send + Sync + 'static> AdminHandler for Add<F> {
 }
 
 impl<F: StoreFs + Send + Sync + 'static> Add<F> {
-    /// Checks the state, the name and the origins, prompts for the material, then writes; the context checks the state
-    /// again under its mutex.
+    /// Checks the state, then the arguments, prompts for the material, then writes; the context checks the state again
+    /// under its mutex.
     async fn run(&self, request: AdminRequest, exchange: &mut Exchange) -> Result<AdminResponse, ExchangeError> {
-        let AdminRequest::Add { name, kind, origins } = request else {
-            return Ok(invalid("the request is not `add`".to_owned()));
-        };
         let state = self.service.state().await;
         if !state.admin_allows(AdminOperation::VaultChange) {
             return Ok(refused(VaultChangeRefusal::WrongState(state)));
         }
-        let (name, origins) = match checked_arguments(&name, &origins) {
+        match request {
+            AdminRequest::Add { name, kind, origins } => self.add_typed(&name, kind, &origins, exchange).await,
+            AdminRequest::AddOAuthClient { name, definition } => self.add_client(&name, &definition, exchange).await,
+            _ => Ok(invalid("the request is not `add`".to_owned())),
+        }
+    }
+
+    /// Adds a record whose material the owner types, with the origins the request names.
+    async fn add_typed(
+        &self,
+        name: &str,
+        kind: CredentialKind,
+        origins: &[RequestedOrigin],
+        exchange: &mut Exchange,
+    ) -> Result<AdminResponse, ExchangeError> {
+        let (name, origins) = match checked_arguments(name, origins) {
             Ok(checked) => checked,
             Err(rule) => return Ok(invalid(rule)),
         };
@@ -66,10 +79,26 @@ impl<F: StoreFs + Send + Sync + 'static> Add<F> {
             MaterialAnswer::Invalid(rule) => return Ok(invalid(rule)),
             MaterialAnswer::CancelledByLock => return Ok(refused(VaultChangeRefusal::WrongState(ServiceState::Locked))),
         };
-        Ok(match self.service.add_credential(name, material, origins).await {
+        Ok(self.write(name, material, origins).await)
+    }
+
+    /// Enrols an OAuth client record: the definition is read before any prompt, and its endpoints are the origins.
+    async fn add_client(&self, name: &str, definition: &str, exchange: &mut Exchange) -> Result<AdminResponse, ExchangeError> {
+        let enrollment = match Enrollment::checked(name, definition) {
+            Ok(enrollment) => enrollment,
+            Err(rule) => return Ok(invalid(rule)),
+        };
+        Ok(match enrollment.ask(exchange).await? {
+            Ok((name, material, origins)) => self.write(name, material, origins).await,
+            Err(rule) => invalid(rule),
+        })
+    }
+
+    async fn write(&self, name: CredentialName, material: CredentialMaterial, origins: PermittedOrigins) -> AdminResponse {
+        match self.service.add_credential(name, material, origins).await {
             Ok(record_id) => AdminResponse::Add { record_id },
             Err(refusal) => refused(refusal),
-        })
+        }
     }
 }
 

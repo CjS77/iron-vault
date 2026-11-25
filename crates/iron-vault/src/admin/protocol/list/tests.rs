@@ -54,12 +54,17 @@ fn healthy_entry(name: &str, kind: CredentialKind, origins: &[(&str, u16)]) -> C
         .iter()
         .map(|(host, port)| (host.parse().unwrap(), Port::try_from(*port).unwrap()))
         .collect();
-    entry(name, Standing::Healthy, Some(RecordSummary { kind, origins }))
+    let token_host = (kind == CredentialKind::OAuthClient).then(|| "oauth2.googleapis.com".parse().unwrap());
+    entry(name, Standing::Healthy, Some(RecordSummary { kind, origins, token_host }))
 }
 
 fn arbitrary_entry() -> impl Strategy<Value = CredentialStanding> {
     let name = "[a-z][a-z0-9_-]{0,63}";
-    let kind = prop_oneof![Just(CredentialKind::Static), Just(CredentialKind::Basic)];
+    let kind = prop_oneof![
+        Just(CredentialKind::Static),
+        Just(CredentialKind::Basic),
+        Just(CredentialKind::OAuthClient)
+    ];
     let host = prop_oneof![
         "[a-z][a-z0-9]{0,20}\\.example",
         Just("[::1]".to_owned()),
@@ -141,11 +146,34 @@ fn a_loaded_entry_without_its_summary_is_not_encoded() {
 }
 
 #[test]
-fn an_oauth_entry_is_not_encoded_until_the_wire_names_its_kind() {
-    [CredentialKind::OAuthClient, CredentialKind::OAuthRefresh]
+fn an_oauth_client_entry_carries_its_token_host_after_its_origins() {
+    let entry = healthy_entry("google", CredentialKind::OAuthClient, &[("h", 443)]);
+    let bytes = encoded(Some(vec![entry.clone()])).unwrap();
+    let mut entries = vec![6];
+    entries.extend(b"google");
+    entries.extend([0, 3, 1, 1, b'h', 0x01, 0xbb, 21]);
+    entries.extend(b"oauth2.googleapis.com");
+    assert_eq!(bytes, response_frame(&entries, 1));
+    assert_eq!(listed(decoded(&bytes).unwrap()), Some(vec![entry]));
+    assert_eq!(
+        decoded(&response_frame(&entries[..entries.len() - 22], 1)).err(),
+        Some(INVALID_ENTRIES)
+    );
+}
+
+#[test]
+fn a_token_host_on_the_wrong_kind_or_missing_from_a_client_is_not_encoded() {
+    let mut client = healthy_entry("a", CredentialKind::OAuthClient, &[("h", 443)]);
+    client.summary.as_mut().unwrap().token_host = None;
+    let mut static_entry = healthy_entry("a", CredentialKind::Static, &[("h", 443)]);
+    static_entry.summary.as_mut().unwrap().token_host = Some("h".parse().unwrap());
+    [client, static_entry]
         .into_iter()
-        .for_each(|kind| {
-            let entry = healthy_entry("a", kind, &[("api.github.com", 443)]);
-            assert_eq!(encoded(Some(vec![entry])), Err(INVALID_ENTRIES), "{kind:?}");
-        });
+        .for_each(|entry| assert_eq!(encoded(Some(vec![entry])), Err(INVALID_ENTRIES)));
+}
+
+#[test]
+fn an_oauth_account_entry_is_not_encoded_until_the_wire_names_its_kind() {
+    let entry = healthy_entry("a", CredentialKind::OAuthRefresh, &[("api.github.com", 443)]);
+    assert_eq!(encoded(Some(vec![entry])), Err(INVALID_ENTRIES));
 }

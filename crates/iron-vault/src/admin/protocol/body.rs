@@ -65,10 +65,12 @@ const TAG_CHECKED_AT: u16 = 3;
 const TAG_RECORDED: u16 = 4;
 const TAG_NAME: u16 = 2;
 
-/// Encodes a request body. Only `add`, `replace` and `login`, whose origins and scopes have bounds, can be refused.
+/// Encodes a request body. Only `add`, `replace` and `login`, whose origins, definition and scopes have bounds, can be
+/// refused.
 pub(super) fn encode_request(request: &AdminRequest) -> Result<Vec<u8>, FrameError> {
     match request {
-        AdminRequest::Add { name, kind, origins } => return add::encode_request(COMMAND_ADD, name, *kind, origins),
+        AdminRequest::Add { name, kind, origins } => return add::encode_add(COMMAND_ADD, name, *kind, origins),
+        AdminRequest::AddOAuthClient { name, definition } => return add::encode_add_client(COMMAND_ADD, name, definition),
         AdminRequest::Replace { name, kind, origins } => return add::encode_request(COMMAND_REPLACE, name, *kind, origins),
         AdminRequest::RecipientAdd { recipient, label } => {
             return Ok(recipient_add::encode_request(COMMAND_RECIPIENT_ADD, recipient, label, false));
@@ -144,7 +146,7 @@ pub(super) fn decode_request(body: &[u8]) -> Result<AdminRequest, FrameError> {
         COMMAND_EXPORT => exact(&fields, [TAG_COMMAND]).map(|_| AdminRequest::Export),
         COMMAND_RECOVERY_CHECK => exact(&fields, [TAG_COMMAND]).map(|_| AdminRequest::RecoveryCheck),
         COMMAND_RESET => exact(&fields, [TAG_COMMAND]).map(|_| AdminRequest::Reset),
-        COMMAND_ADD => add::decode_request(&fields, |name, kind, origins| AdminRequest::Add { name, kind, origins }),
+        COMMAND_ADD => add::decode_add(&fields),
         COMMAND_LIST => exact(&fields, [TAG_COMMAND]).map(|_| AdminRequest::List),
         COMMAND_RECIPIENT_LIST => exact(&fields, [TAG_COMMAND]).map(|_| AdminRequest::RecipientList),
         COMMAND_APPROVER_LIST => exact(&fields, [TAG_COMMAND]).map(|_| AdminRequest::ApproverList),

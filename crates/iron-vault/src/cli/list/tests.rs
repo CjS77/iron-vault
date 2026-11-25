@@ -16,6 +16,7 @@ fn healthy(name: &str, kind: CredentialKind, origins: &[(&str, u16)]) -> Credent
                 .iter()
                 .map(|(host, port)| (host.parse().unwrap(), (*port).try_into().unwrap()))
                 .collect(),
+            token_host: (kind == CredentialKind::OAuthClient).then(|| "oauth2.googleapis.com".parse().unwrap()),
         }),
     }
 }
@@ -52,6 +53,15 @@ fn a_record_that_needs_login_prints_its_kind_origins_and_cause() {
     assert_eq!(
         render(Some(&[gmail])),
         "gmail  oauth_refresh  gmail.googleapis.com:443  needs login (uncertain)\n"
+    );
+}
+
+#[test]
+fn an_oauth_client_names_its_token_host_beside_its_kind() {
+    let client = healthy("google", CredentialKind::OAuthClient, &[("oauth2.googleapis.com", 443)]);
+    assert_eq!(
+        render(Some(&[client])),
+        "google  oauth_client (token oauth2.googleapis.com)  oauth2.googleapis.com:443  healthy\n"
     );
 }
 

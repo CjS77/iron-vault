@@ -22,13 +22,13 @@ pub use plan::{CredentialChanged, CurrentRecord, VaultChangePlan};
 use std::sync::Arc;
 
 use iron_vault_kinds::CredentialMaterial;
-use iron_vault_policy::{CredentialKind, CredentialName, Host, Port, RouteName};
+use iron_vault_policy::{CredentialKind, CredentialName, RouteName};
 use iron_vault_store::{PermittedOrigins, RecordId, StoreFs, VaultError, VaultIdentity, WriteReport};
 
 use super::{Inner, ServiceContext, ServiceLocks};
 use crate::audit::AuditEvent;
 use crate::audit::corruption::open_vault;
-use crate::audit::credential::{CredentialAdded, CredentialRemoved, CredentialReplaced, ShortSecretWritten, Stored};
+use crate::audit::credential::{CredentialAdded, CredentialRemoved, CredentialReplaced, OAuthClientAdded, ShortSecretWritten, Stored};
 use crate::audit::vault::{SupersededLeft, UnindexedRemoved, emit_commit_uncertain};
 use crate::service_state::{AdminOperation, ServiceState};
 use crate::standing::{CredentialStanding, RecordSummary, Standing};
@@ -125,20 +125,17 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
             Some(identity) if inner.state.admin_allows(AdminOperation::VaultChange) => Arc::clone(identity),
             _ => return Err(VaultChangeRefusal::WrongState(inner.state)),
         };
-        let kind = material.kind();
-        let summary = summary_of(kind, &origins);
-        let logged = (name.clone(), origins.iter().cloned().collect::<Vec<_>>());
-        let written = self.write_on_blocking_pool(identity, name, material, origins).await;
-        let (name, origins) = logged;
+        let summary = RecordSummary::of(&material, &origins);
+        let written = self.write_on_blocking_pool(identity, name.clone(), material, origins).await;
         match written {
             Written::Added(record_id) => {
-                show_healthy(&mut inner, name.clone(), record_id, summary);
-                log_added(&name, record_id, kind, &origins);
+                log_added(&name, record_id, &summary);
+                show_healthy(&mut inner, name, record_id, summary);
                 Ok(record_id)
             }
             Written::AddedUncertain(record_id) => {
-                show_healthy(&mut inner, name.clone(), record_id, summary);
-                log_added(&name, record_id, kind, &origins);
+                log_added(&name, record_id, &summary);
+                show_healthy(&mut inner, name, record_id, summary);
                 Err(VaultChangeRefusal::Uncertain { present: Some(true) })
             }
             Written::Refused(refusal) => Err(refusal),
@@ -174,13 +171,25 @@ fn log_committed(summary: &VaultChangeSummary, changed: &CredentialChanged) {
     }
 }
 
-fn log_added(name: &CredentialName, record_id: RecordId, kind: CredentialKind, origins: &[(Host, Port)]) {
-    CredentialAdded {
-        credential: name,
-        record_id,
-        stored: Stored { kind, origins },
+/// Logs a committed `add`: an OAuth client record as its enrollment, naming its token endpoint's host, and any other
+/// record with its kind and origins.
+fn log_added(name: &CredentialName, record_id: RecordId, summary: &RecordSummary) {
+    match &summary.token_host {
+        Some(token_host) => OAuthClientAdded {
+            credential: name,
+            token_host,
+        }
+        .emit(),
+        None => CredentialAdded {
+            credential: name,
+            record_id,
+            stored: Stored {
+                kind: summary.kind,
+                origins: &summary.origins,
+            },
+        }
+        .emit(),
     }
-    .emit();
 }
 
 fn log_removed(name: &CredentialName, record_id: RecordId) {
@@ -293,13 +302,6 @@ fn show_healthy(inner: &mut Inner, name: CredentialName, record_id: RecordId, su
             summary: Some(summary),
         };
         open.credentials.insert(at, standing);
-    }
-}
-
-fn summary_of(kind: CredentialKind, origins: &PermittedOrigins) -> RecordSummary {
-    RecordSummary {
-        kind,
-        origins: origins.iter().cloned().collect(),
     }
 }
 

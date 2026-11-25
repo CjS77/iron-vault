@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 //! The `list` result: a flag set if and only if a vault is open, then one entry per credential with its kind and
-//! permitted origins ([admin protocol: list](../../../../../design/admin-protocol.md#list)). Names, kinds, hosts and ports only: no type
-//! here can hold a secret value or a record digest.
+//! permitted origins, and an OAuth client record's token endpoint host
+//! ([admin protocol: list](../../../../../design/admin-protocol.md#list)). Names, kinds, hosts and ports only: no type here can
+//! hold a secret value or a record digest.
 
 use iron_vault_policy::{CredentialKind, Host, Port};
 
@@ -17,6 +18,7 @@ const TAG_ENTRIES: u16 = 3;
 const KIND_UNKNOWN: u8 = 0;
 const KIND_STATIC: u8 = 1;
 const KIND_BASIC: u8 = 2;
+const KIND_OAUTH_CLIENT: u8 = 3;
 
 const INVALID_ENTRIES: FrameError = FrameError::InvalidValue(TAG_ENTRIES);
 
@@ -54,14 +56,31 @@ fn encode_entries(credentials: &[CredentialStanding]) -> Result<Vec<u8>, FrameEr
         out.push(summary.map_or(Ok(KIND_UNKNOWN), |summary| kind_code(summary.kind))?);
         out.push(summary.map_or(Ok(0), |summary| u8::try_from(summary.origins.len()).map_err(|_| INVALID_ENTRIES))?);
         summary.iter().flat_map(|summary| &summary.origins).try_for_each(|(host, port)| {
-            let host = host.to_string();
-            out.push(u8::try_from(host.len()).map_err(|_| INVALID_ENTRIES)?);
-            out.extend_from_slice(host.as_bytes());
+            put_host(&mut out, host)?;
             out.extend_from_slice(&port.get().to_be_bytes());
             Ok::<_, FrameError>(())
         })?;
+        if let Some(host) = summary.and_then(token_host).transpose()? {
+            put_host(&mut out, host)?;
+        }
         Ok(out)
     })
+}
+
+/// The token host an entry carries after its origins: present if and only if the kind is `oauth_client`.
+fn token_host(summary: &RecordSummary) -> Option<Result<&Host, FrameError>> {
+    match (summary.kind, &summary.token_host) {
+        (CredentialKind::OAuthClient, Some(host)) => Some(Ok(host)),
+        (CredentialKind::OAuthClient, None) | (_, Some(_)) => Some(Err(INVALID_ENTRIES)),
+        (_, None) => None,
+    }
+}
+
+fn put_host(out: &mut Vec<u8>, host: &Host) -> Result<(), FrameError> {
+    let host = host.to_string();
+    out.push(u8::try_from(host.len()).map_err(|_| INVALID_ENTRIES)?);
+    out.extend_from_slice(host.as_bytes());
+    Ok(())
 }
 
 fn decode_entries(mut rest: &[u8]) -> Result<Vec<CredentialStanding>, FrameError> {
@@ -69,7 +88,7 @@ fn decode_entries(mut rest: &[u8]) -> Result<Vec<CredentialStanding>, FrameError
 }
 
 /// Takes one entry from the front of `rest`. A damaged record has no kind and no origins; one that loaded, healthy or
-/// needing login, has a kind and at least one origin.
+/// needing login, has a kind and at least one origin, and an OAuth client record its token host after them.
 fn take_entry(rest: &mut &[u8]) -> Result<CredentialStanding, FrameError> {
     let name = take_name_in(TAG_ENTRIES, rest)?;
     let [standing, kind, count] = *take_in(TAG_ENTRIES, rest, 3)?.first_chunk::<3>().ok_or(INVALID_ENTRIES)?;
@@ -79,6 +98,10 @@ fn take_entry(rest: &mut &[u8]) -> Result<CredentialStanding, FrameError> {
         (true, Some(kind)) if count > 0 => Some(RecordSummary {
             kind,
             origins: (0..count).map(|_| take_origin(rest)).collect::<Result<_, _>>()?,
+            token_host: match kind {
+                CredentialKind::OAuthClient => Some(take_name_in::<Host>(TAG_ENTRIES, rest)?),
+                _ => None,
+            },
         }),
         _ => return Err(INVALID_ENTRIES),
     };
@@ -96,12 +119,14 @@ fn take_origin(rest: &mut &[u8]) -> Result<(Host, Port), FrameError> {
     Ok((host, Port::try_from(u16::from_be_bytes(port)).map_err(|_| INVALID_ENTRIES)?))
 }
 
-/// The kind's code. The list wire has no code for an OAuth kind yet, so such an entry is refused, never misreported.
+/// The kind's code. The list wire has no code for an OAuth account record yet, so such an entry is refused, never
+/// misreported.
 fn kind_code(kind: CredentialKind) -> Result<u8, FrameError> {
     match kind {
         CredentialKind::Static => Ok(KIND_STATIC),
         CredentialKind::Basic => Ok(KIND_BASIC),
-        CredentialKind::OAuthClient | CredentialKind::OAuthRefresh => Err(INVALID_ENTRIES),
+        CredentialKind::OAuthClient => Ok(KIND_OAUTH_CLIENT),
+        CredentialKind::OAuthRefresh => Err(INVALID_ENTRIES),
     }
 }
 
@@ -111,6 +136,7 @@ fn read_kind(code: u8) -> Result<Option<CredentialKind>, FrameError> {
         KIND_UNKNOWN => Ok(None),
         KIND_STATIC => Ok(Some(CredentialKind::Static)),
         KIND_BASIC => Ok(Some(CredentialKind::Basic)),
+        KIND_OAUTH_CLIENT => Ok(Some(CredentialKind::OAuthClient)),
         _ => Err(INVALID_ENTRIES),
     }
 }

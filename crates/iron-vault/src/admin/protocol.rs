@@ -88,6 +88,9 @@ pub const HEADER_LEN: usize = 7;
 pub const MAX_ORIGINS: usize = 32;
 /// The longest requested origin host, in bytes: the DNS name limit.
 pub const MAX_ORIGIN_HOST_LEN: usize = 253;
+/// The longest provider definition one `add --kind oauth-client` request carries, 16 KiB: far above any real
+/// provider's, and small enough to read whole before it is parsed.
+pub const MAX_PROVIDER_DEFINITION_LEN: usize = 16 * 1024;
 /// The most scopes one `login` request asks for, and the most granted scopes its result reports.
 pub const MAX_SCOPES: usize = 64;
 /// The longest scope, in bytes.
@@ -131,8 +134,17 @@ pub enum AdminRequest {
         /// The permitted origins, 1 to [`MAX_ORIGINS`] of them.
         origins: Vec<RequestedOrigin>,
     },
+    /// Enrols an OAuth client record under a name the manifest does not hold, sealing `definition` into it; the service
+    /// shows a summary of the definition, then prompts for the client ID and the client secret. Its permitted origins
+    /// are the definition's endpoints, so the request names none. Command ID 8, kind `oauth_client`.
+    AddOAuthClient {
+        /// The credential name, as the owner wrote it; the service validates it.
+        name: String,
+        /// The provider definition's TOML text, 1 to [`MAX_PROVIDER_DEFINITION_LEN`] bytes; the service parses it.
+        definition: String,
+    },
     /// Replaces a credential's record with a new one under a new record ID, after owner presence; the service prompts
-    /// for the approval passphrase, then the material. Its arguments are `add`'s. Command ID 10.
+    /// for the approval passphrase, then the material. Its arguments are `add`'s name, kind and origins. Command ID 10.
     Replace {
         /// The credential name, as the owner wrote it; the service validates it.
         name: String,
@@ -257,7 +269,7 @@ impl AdminRequest {
             Self::Unlock => AdminCommand::Unlock,
             Self::Lock => AdminCommand::Lock,
             Self::Init { .. } => AdminCommand::Init,
-            Self::Add { .. } => AdminCommand::Add,
+            Self::Add { .. } | Self::AddOAuthClient { .. } => AdminCommand::Add,
             Self::List => AdminCommand::List,
             Self::Replace { .. } => AdminCommand::Replace,
             Self::Rm { .. } => AdminCommand::Rm,
@@ -444,7 +456,8 @@ mod no_external_signatures {
             | AdminCommand::List => &[],
             AdminCommand::Init | AdminCommand::Import => &["host_unlock"],
             AdminCommand::ConfigApprove => &["config"],
-            AdminCommand::Add | AdminCommand::Replace => &["name", "kind", "origins"],
+            AdminCommand::Add => &["name", "kind", "origins", "definition"],
+            AdminCommand::Replace => &["name", "kind", "origins"],
             AdminCommand::Rm => &["name"],
             AdminCommand::RecipientAdd => &["recipient", "label"],
             AdminCommand::RecipientRemove | AdminCommand::ForgetMachine => &["recipient"],

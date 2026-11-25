@@ -53,6 +53,31 @@ impl AuditEvent for CredentialAdded<'_> {
     }
 }
 
+/// `credential.oauth-client-added`: an `add --kind oauth-client` committed, enrolling an OAuth client record
+/// ([oauth.md § Audit events](../../../../design/oauth.md#audit-events)). It names the token endpoint's host, which tells
+/// whose app the client is; the client ID and secret are never logged.
+#[derive(Debug, Clone, Copy)]
+pub struct OAuthClientAdded<'a> {
+    /// The client record's configured name.
+    pub credential: &'a CredentialName,
+    /// The host of the token endpoint the sealed provider definition names.
+    pub token_host: &'a Host,
+}
+
+impl AuditEvent for OAuthClientAdded<'_> {
+    const NAME: EventName = EventName("credential.oauth-client-added");
+
+    fn emit(&self) {
+        tracing::info!(
+            target: AUDIT_TARGET,
+            event = Self::NAME.as_str(),
+            credential = self.credential.as_str(),
+            token_host = self.token_host.to_string().as_str(),
+            "OAuth client enrolled; login can sign accounts in with it",
+        );
+    }
+}
+
 /// `credential.replaced`: a `replace` committed.
 #[derive(Debug, Clone, Copy)]
 pub struct CredentialReplaced<'a> {

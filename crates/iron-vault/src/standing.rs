@@ -7,8 +7,9 @@
 //! No type here can hold a secret value, a record digest or a CA's path, so a report built from them cannot leak one.
 //! Permitted origins are held only for a healthy record, and only `list` sends them.
 
+use iron_vault_kinds::CredentialMaterial;
 use iron_vault_policy::{CredentialKind, CredentialName, Host, Port, RouteName};
-use iron_vault_store::RecordDamage;
+use iron_vault_store::{PermittedOrigins, RecordDamage};
 
 /// One credential's standing and the routes it makes unavailable ([glossary: *Credential standing*](../../../design/glossary.md#terms)).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,13 +25,32 @@ pub struct CredentialStanding {
     pub summary: Option<RecordSummary>,
 }
 
-/// What `list` shows of a healthy record beyond its name: the kind and the permitted origins, never material.
+/// What `list` shows of a healthy record beyond its name: the kind, the permitted origins and, for an OAuth client
+/// record, its token endpoint's host; never material.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecordSummary {
     /// The record's kind.
     pub kind: CredentialKind,
     /// The permitted origins in ascending order, at least one.
     pub origins: Vec<(Host, Port)>,
+    /// The host of the token endpoint an OAuth client record's provider definition names, which tells the owner whose
+    /// app it is; `None` for every other kind.
+    pub token_host: Option<Host>,
+}
+
+impl RecordSummary {
+    /// Summarizes a record that holds `material` and may reach `origins`.
+    pub fn of(material: &CredentialMaterial, origins: &PermittedOrigins) -> Self {
+        let token_host = match material {
+            CredentialMaterial::OAuthClient(client) => Some(client.provider().token().origin().0),
+            _ => None,
+        };
+        Self {
+            kind: material.kind(),
+            origins: origins.iter().cloned().collect(),
+            token_host,
+        }
+    }
 }
 
 /// Whether a credential record can serve requests.

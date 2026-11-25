@@ -262,6 +262,20 @@ fn credential_events_record_names_ids_kinds_and_origins() {
 }
 
 #[test]
+fn an_oauth_client_enrollment_records_its_name_and_token_host_only() {
+    let (name, token_host) = (credential(), "oauth2.googleapis.com".parse().unwrap());
+    let record = record_of(
+        OAuthClientAdded {
+            credential: &name,
+            token_host: &token_host,
+        },
+        "INFO",
+        &["credential", "token_host"],
+    );
+    assert_eq!(record["token_host"], "oauth2.googleapis.com");
+}
+
+#[test]
 fn caller_token_events_hold_no_token() {
     record_of(TokenIssued, "INFO", &[]);
     let kind = ErrorKindLabel::fixed("random_source");
@@ -355,7 +369,7 @@ fn a_wrong_state_unlock_refusal_is_recorded() {
 }
 
 /// Every event of this module, for the test that no event records a constant field.
-pub(super) const NAMES: [EventName; 25] = [
+pub(super) const NAMES: [EventName; 26] = [
     AdminCommandRead::NAME,
     AdminRefused::NAME,
     VaultInitialized::NAME,
@@ -368,6 +382,7 @@ pub(super) const NAMES: [EventName; 25] = [
     UnindexedRemoved::NAME,
     SupersededLeft::NAME,
     CredentialAdded::NAME,
+    OAuthClientAdded::NAME,
     CredentialReplaced::NAME,
     CredentialRemoved::NAME,
     ShortSecretWritten::NAME,
@@ -444,6 +459,11 @@ pub(super) fn emit_every_event() {
         credential: &name,
         record_id: id,
         stored,
+    }
+    .emit();
+    OAuthClientAdded {
+        credential: &name,
+        token_host: &origins[0].0,
     }
     .emit();
     [None, Some(stored)].into_iter().for_each(|old| {

@@ -78,10 +78,7 @@ pub enum SnapshotError {
 
 /// The kind and permitted origins of a healthy record, without its material.
 fn summary_of(record: &CredentialRecord) -> RecordSummary {
-    RecordSummary {
-        kind: record.kind(),
-        origins: record.origins().iter().cloned().collect(),
-    }
+    RecordSummary::of(record.material(), record.origins())
 }
 
 impl ServingSnapshot {

@@ -309,6 +309,7 @@ fn any_frame() -> impl Strategy<Value = Frame> {
                 .prop_map(|(kind, label)| AdminRequest::ApproverAdd { kind, label }),
             any::<[u8; 16]>().prop_map(|approver| AdminRequest::ApproverRemove { approver }),
             add_request(),
+            add_client_request(),
             replace_request(),
             login_request(),
             text(256).prop_map(|name| AdminRequest::Rm { name }),
@@ -543,6 +544,16 @@ fn add_request() -> impl Strategy<Value = AdminRequest> {
     let kind = prop_oneof![Just(CredentialKind::Static), Just(CredentialKind::Basic)];
     let origins = prop::collection::vec(requested_origin(), 1..=MAX_ORIGINS);
     (text(256), kind, origins).prop_map(|(name, kind, origins)| AdminRequest::Add { name, kind, origins })
+}
+
+/// An `add --kind oauth-client` request: its definition is 1 to [`MAX_PROVIDER_DEFINITION_LEN`] bytes of text.
+fn add_client_request() -> impl Strategy<Value = AdminRequest> {
+    let definition = prop_oneof![
+        "\\PC{1,64}",
+        Just("é".repeat(MAX_PROVIDER_DEFINITION_LEN / 2)),
+        Just("d".repeat(MAX_PROVIDER_DEFINITION_LEN))
+    ];
+    (text(256), definition).prop_map(|(name, definition)| AdminRequest::AddOAuthClient { name, definition })
 }
 
 fn replace_request() -> impl Strategy<Value = AdminRequest> {
@@ -996,7 +1007,18 @@ fn no_error_carries_the_bytes_of_the_frame_it_refused() {
 
 /// An `add` request body with `origins` as the raw origins value.
 fn add_body(origins: &[u8]) -> Vec<u8> {
-    body(&[field(1, &[0, 8]), field(2, b"fx"), field(3, &[1]), field(4, origins)])
+    add_body_of(&[1], origins, b"")
+}
+
+/// An `add` request body with the raw kind, origins and definition values.
+fn add_body_of(kind: &[u8], origins: &[u8], definition: &[u8]) -> Vec<u8> {
+    body(&[
+        field(1, &[0, 8]),
+        field(2, b"fx"),
+        field(3, kind),
+        field(4, origins),
+        field(5, definition),
+    ])
 }
 
 /// One origin in its wire form.
@@ -1020,9 +1042,52 @@ fn add_has_command_id_8_and_the_documented_encoding() {
     };
     assert_eq!((AdminCommand::Add as u16, request.command().name()), (8, "add"));
     let origins = [&[1][..], &origin_bytes(b"api.fx.example", 443)].concat();
-    let expected = body(&[field(1, &[0, 8]), field(2, b"fx"), field(3, &[2]), field(4, &origins)]);
+    let expected = add_body_of(&[2], &origins, b"");
     assert_eq!(encoded(&Frame::Request(request.clone())), raw(1, 1, &expected));
     assert_round_trips(&Frame::Request(request));
+}
+
+#[test]
+fn an_oauth_client_add_is_kind_3_with_no_origins_and_the_definition() {
+    let request = AdminRequest::AddOAuthClient {
+        name: "fx".to_owned(),
+        definition: "token = 1".to_owned(),
+    };
+    assert_eq!(request.command().name(), "add");
+    assert_eq!(
+        encoded(&Frame::Request(request.clone())),
+        raw(1, 1, &add_body_of(&[3], b"", b"token = 1"))
+    );
+    assert_round_trips(&Frame::Request(request));
+}
+
+#[test]
+fn the_field_an_add_kind_leaves_out_must_be_empty() {
+    let origins = [&[1][..], &origin_bytes(b"h", 443)].concat();
+    [
+        (add_body_of(&[3], &origins, b"d"), FrameError::InvalidValue(4)),
+        (add_body_of(&[1], &origins, b"d"), FrameError::InvalidValue(5)),
+        (add_body_of(&[3], b"", b""), FrameError::InvalidValue(5)),
+        (add_body_of(&[3], b"", &[0xff]), FrameError::InvalidUtf8(5)),
+    ]
+    .iter()
+    .for_each(|(request, error)| assert_eq!(decode_err(&raw(1, 1, request)), *error));
+}
+
+#[test]
+fn a_provider_definition_over_16_kib_is_neither_encoded_nor_decoded() {
+    let longest = "d".repeat(MAX_PROVIDER_DEFINITION_LEN);
+    assert!(decode(&raw(1, 1, &add_body_of(&[3], b"", longest.as_bytes()))).is_ok());
+    let over = format!("{longest}d");
+    assert_eq!(
+        decode_err(&raw(1, 1, &add_body_of(&[3], b"", over.as_bytes()))),
+        FrameError::InvalidValue(5)
+    );
+    let request = AdminRequest::AddOAuthClient {
+        name: "fx".to_owned(),
+        definition: over,
+    };
+    assert_eq!(encode(&Frame::Request(request), &mut Vec::new()), Err(FrameError::InvalidValue(5)));
 }
 
 #[test]
@@ -1094,15 +1159,25 @@ fn add_origins_must_be_whole_with_nothing_after_them() {
 #[test]
 fn add_refuses_an_unknown_kind_and_a_missing_field() {
     let origins = [&[1][..], &origin_bytes(b"h", 443)].concat();
-    [&[0][..], &[3], &[], &[1, 1]].into_iter().for_each(|kind| {
-        let request = body(&[field(1, &[0, 8]), field(2, b"fx"), field(3, kind), field(4, &origins)]);
-        assert_eq!(decode_err(&raw(1, 1, &request)), FrameError::InvalidValue(3));
+    [&[0][..], &[4], &[], &[1, 1]].into_iter().for_each(|kind| {
+        assert_eq!(
+            decode_err(&raw(1, 1, &add_body_of(kind, &origins, b""))),
+            FrameError::InvalidValue(3)
+        );
     });
-    let no_kind = body(&[field(1, &[0, 8]), field(2, b"fx"), field(4, &origins)]);
+    let no_kind = body(&[field(1, &[0, 8]), field(2, b"fx"), field(4, &origins), field(5, b"")]);
     assert_eq!(decode_err(&raw(1, 1, &no_kind)), FrameError::MissingField(3));
-    let no_origins = body(&[field(1, &[0, 8]), field(2, b"fx"), field(3, &[1])]);
+    let no_origins = body(&[field(1, &[0, 8]), field(2, b"fx"), field(3, &[1]), field(5, b"")]);
     assert_eq!(decode_err(&raw(1, 1, &no_origins)), FrameError::MissingField(4));
-    let reordered = body(&[field(1, &[0, 8]), field(3, &[1]), field(2, b"fx"), field(4, &origins)]);
+    let no_definition = body(&[field(1, &[0, 8]), field(2, b"fx"), field(3, &[1]), field(4, &origins)]);
+    assert_eq!(decode_err(&raw(1, 1, &no_definition)), FrameError::MissingField(5));
+    let reordered = body(&[
+        field(1, &[0, 8]),
+        field(3, &[1]),
+        field(2, b"fx"),
+        field(4, &origins),
+        field(5, b""),
+    ]);
     assert_eq!(decode_err(&raw(1, 1, &reordered)), FrameError::TagOutOfOrder(2));
 }
 
@@ -1183,6 +1258,8 @@ fn replace_has_command_id_10_and_adds_encoding() {
     assert_round_trips(&Frame::Request(request));
     let no_origin = body(&[field(1, &[0, 10]), field(2, b"fx"), field(3, &[1]), field(4, &[0])]);
     assert_eq!(decode_err(&raw(1, 1, &no_origin)), FrameError::InvalidValue(4));
+    let client = body(&[field(1, &[0, 10]), field(2, b"fx"), field(3, &[3]), field(4, &origins)]);
+    assert_eq!(decode_err(&raw(1, 1, &client)), FrameError::InvalidValue(3));
 }
 
 #[test]
