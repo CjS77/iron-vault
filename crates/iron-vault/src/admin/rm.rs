@@ -92,7 +92,9 @@ fn refused(refusal: VaultChangeRefusal) -> AdminResponse {
             );
         }
         VaultChangeRefusal::UnknownCredential(_) => ErrorCode::UnknownCredential,
-        VaultChangeRefusal::InUse { .. } | VaultChangeRefusal::UsedByRoutes { .. } => ErrorCode::CredentialInUse,
+        VaultChangeRefusal::InUse { .. } | VaultChangeRefusal::UsedByRoutes { .. } | VaultChangeRefusal::ClientInUse { .. } => {
+            ErrorCode::CredentialInUse
+        }
         VaultChangeRefusal::Invalid(_) => ErrorCode::CredentialInvalid,
         VaultChangeRefusal::NotActive(_) => ErrorCode::CommittedNotActive,
         // `add` alone refuses a name that exists or reports its own uncertain commit.

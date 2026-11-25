@@ -207,7 +207,13 @@ pub(super) async fn require_owner_presence(
 /// passphrase prompt is `approval-unavailable`
 /// ([admin protocol: errors](../../../../design/admin-protocol.md#admin-response-error-kind-5)).
 pub(super) fn no_presence(command: &str, none: NoPresence) -> AdminResponse {
-    let (code, message) = match none {
+    let (code, message) = no_presence_error(command, none);
+    AdminResponse::Error { code, message }
+}
+
+/// Returns the error code and message of [`no_presence`]'s answer.
+pub(super) fn no_presence_error(command: &str, none: NoPresence) -> (ErrorCode, String) {
+    match none {
         NoPresence::Refused(denied @ (PresenceRefusal::Denied(_) | PresenceRefusal::Unusable(_))) => {
             (ErrorCode::ApprovalDenied, denied.to_string())
         }
@@ -217,8 +223,7 @@ pub(super) fn no_presence(command: &str, none: NoPresence) -> AdminResponse {
             ErrorCode::ApprovalUnavailable,
             format!("`{command}` was cancelled because a `lock` ran while it waited for the approval passphrase; nothing was written"),
         ),
-    };
-    AdminResponse::Error { code, message }
+    }
 }
 
 /// Reads the owner's input as the secret a `kind` approver asks for. The input's buffer is cleared when it drops here; a

@@ -18,7 +18,7 @@
 mod account;
 mod plan;
 
-pub use account::{LoginClient, LoginClientRefusal, NewAccount};
+pub use account::{HeldAccount, LoginClient, LoginClientRefusal, NewAccount};
 pub use plan::{CredentialChanged, CurrentRecord, VaultChangePlan};
 
 use std::sync::Arc;
@@ -56,6 +56,15 @@ pub enum VaultChangeRefusal {
     AccountTaken {
         /// The account record that holds the account.
         holder: CredentialName,
+    },
+    /// The record `replace` or `rm` would change is the client record of the OAuth account record `account`, which needs
+    /// it to refresh ([oauth.md § Client enrollment](../../../../design/oauth.md#client-enrollment)).
+    #[error("credential {client} is the client record of account record {account}, which needs it to refresh")]
+    ClientInUse {
+        /// The client record.
+        client: CredentialName,
+        /// The first account record, in name order, that names it.
+        account: CredentialName,
     },
     /// The manifest does not list the name that `replace` or `rm` changes.
     #[error("credential {0} does not exist")]

@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: MPL-2.0
-//! `login`: signs a provider account in by paste-back login and writes its OAuth account record under a new name
-//! ([oauth.md § Login](../../../../design/oauth.md#login); [admin protocol: login](../../../../design/admin-protocol.md#login)).
+//! `login`: signs a provider account in by paste-back login and writes its OAuth account record, under a new name or over
+//! an account record ([oauth.md § Login](../../../../design/oauth.md#login);
+//! [admin protocol: login](../../../../design/admin-protocol.md#login)).
 //!
 //! Everything the request names is checked before any notice, so a login that could not be written never sends the
 //! owner to the provider. The verifier and the state live in this exchange alone. The client record is read from the
 //! vault before the consent URL and again after the paste, and its copy is dropped in between, so no client secret is
 //! held while the owner is at the browser. The provider requests race the serving snapshot's withdrawal, so a `lock`
 //! ends them and drops the copy at once.
-//! A name that already holds a record answers `name-taken`: signing in again to an existing record is not carried out
-//! yet.
+//!
+//! A name that holds a record that is damaged or not an account record answers `name-taken`. A login over an account
+//! record is written by [`again`], with owner presence when it changes the record's account or client or widens it.
+
+mod again;
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -37,7 +41,7 @@ use super::unlock::state_name;
 use crate::audit::AuditEvent;
 use crate::audit::credential::LoginRefused;
 use crate::clock::WallClock;
-use crate::service_context::{LoginClient, LoginClientRefusal, NewAccount, ServiceContext, VaultChangeRefusal};
+use crate::service_context::{HeldAccount, LoginClient, LoginClientRefusal, NewAccount, ServiceContext, VaultChangeRefusal};
 use crate::service_state::AdminOperation;
 use crate::serving_snapshot::Admission;
 use crate::upstream::client::{ClientBuildError, TransportLimits, UpstreamClient};
@@ -137,7 +141,7 @@ impl<F: StoreFs + Send + Sync + 'static> Login<F> {
         }
     }
 
-    /// The exchange, steps 1 to 6 of [oauth.md § Login](../../../../design/oauth.md#login) for a new name.
+    /// The exchange, steps 1 to 6 of [oauth.md § Login](../../../../design/oauth.md#login).
     async fn login(&self, request: &AdminRequest, exchange: &mut Exchange) -> Result<AdminResponse, Stop> {
         let (checked, verifier, state, consent) = self.prepare(request).await?;
         exchange
@@ -147,9 +151,12 @@ impl<F: StoreFs + Send + Sync + 'static> Login<F> {
         let code = read_paste(&input, checked.redirect, &state)?;
         drop(input);
         exchange.notice("exchanging the code\n").await?;
-        let (tokens, material) = self.redeem(&checked, &code, &verifier).await?;
+        let (tokens, material, over) = self.redeem(&checked, &code, &verifier).await?;
         drop((code, verifier));
-        self.write(checked, tokens, material).await
+        match over {
+            None => self.write(checked, tokens, material).await,
+            Some(held) => self.write_over(exchange, checked, tokens, material, held).await,
+        }
     }
 
     /// Checks the state, the arguments, the client record, the scopes and the origins, then makes the verifier, the
@@ -194,31 +201,32 @@ impl<F: StoreFs + Send + Sync + 'static> Login<F> {
         Ok((checked, verifier, login_state, consent))
     }
 
-    /// Reads the client record from the vault, once the account record's name is free there.
+    /// Reads the client record from the vault, with the account record under the name, if any.
     async fn client(&self, client: &CredentialName, name: &CredentialName) -> Result<LoginClient, Stop> {
         self.service.login_client(client, name).await.map_err(|refusal| match refusal {
             LoginClientRefusal::WrongState(state) => not_ready(&format!("it is {}", state_name(state))),
-            LoginClientRefusal::NameTaken(_) => refused(ErrorCode::NameTaken, refusal.to_string()),
+            LoginClientRefusal::NotAccount(_) => refused(ErrorCode::NameTaken, refusal.to_string()),
             other => refused(ErrorCode::ClientInvalid, other.to_string()),
         })
     }
 
-    /// Redeems the code and checks the account with a fresh copy of the client record, returning the token answer and
-    /// the account record's material. The serving snapshot's withdrawal, on a `lock` or a failed config check, ends the
-    /// login at once, dropping the copy and any token.
+    /// Redeems the code and checks the account with a fresh copy of the client record, returning the token answer, the
+    /// account record's material and the account record it would replace, as that read found it. The serving snapshot's
+    /// withdrawal, on a `lock` or a failed config check, ends the login at once, dropping the copy and any token.
     async fn redeem(
         &self,
         checked: &Checked,
         code: &AuthorizationCode,
         verifier: &PkceVerifier,
-    ) -> Result<(TokenResponse, OAuthAccount), Stop> {
+    ) -> Result<(TokenResponse, OAuthAccount, Option<HeldAccount>), Stop> {
         // Taken before the read, so a lock after it is still seen.
         let withdrawn = match self.service.holder().load() {
             Admission::Serve(snapshot) => snapshot.withdrawn(),
             Admission::Refuse(_) => return Err(not_ready("it is not serving")),
         };
         let work = async {
-            // Read again, so a name taken while the owner was at the browser is refused before the code is spent.
+            // Read again, so a name that came to hold another kind of record while the owner was at the browser is refused
+            // before the code is spent.
             let read = self.client(&checked.client, &checked.name).await?;
             if read.record_id != checked.client_record {
                 return Err(refused(ErrorCode::ClientInvalid, "the client record changed during the login"));
@@ -230,7 +238,7 @@ impl<F: StoreFs + Send + Sync + 'static> Login<F> {
                 Err(stop) => return Err(abandon_grant(tokens, None, stop)),
             };
             match accepted(&tokens, account, checked) {
-                Ok(material) => Ok((tokens, material)),
+                Ok(material) => Ok((tokens, material, read.over)),
                 Err((account, stop)) => Err(abandon_grant(tokens, Some(&account), stop)),
             }
         };
@@ -241,7 +249,7 @@ impl<F: StoreFs + Send + Sync + 'static> Login<F> {
         }
     }
 
-    /// Writes the account record, then runs the config check, and answers with the verified account.
+    /// Writes the account record under a new name, then runs the config check, and answers with the verified account.
     async fn write(&self, checked: Checked, tokens: TokenResponse, material: OAuthAccount) -> Result<AdminResponse, Stop> {
         let account = material.account().clone();
         let new = NewAccount {
@@ -251,15 +259,29 @@ impl<F: StoreFs + Send + Sync + 'static> Login<F> {
             origins: checked.origins,
         };
         match self.service.add_account(new).await {
-            Ok(_) => Ok(AdminResponse::Login(LoginResult {
-                display_name: account.display_name().to_owned(),
-                issuer: account.issuer().to_owned(),
-                scopes: reported_scopes(&tokens),
-                outcome: LoginOutcome::Added,
-            })),
-            Err(refusal) if abandons_grant(&refusal) => Err(abandon_grant(tokens, Some(&account), write_refused(refusal))),
-            Err(refusal) => Err(write_refused(refusal)),
+            Ok(_) => Ok(logged_in(&account, &tokens, LoginOutcome::Added)),
+            Err(refusal) => Err(write_ended(refusal, tokens, &account, true)),
         }
+    }
+}
+
+/// The success answer: the verified account, the scopes the provider reported and how the record changed.
+fn logged_in(account: &VerifiedAccount, tokens: &TokenResponse, outcome: LoginOutcome) -> AdminResponse {
+    AdminResponse::Login(LoginResult {
+        display_name: account.display_name().to_owned(),
+        issuer: account.issuer().to_owned(),
+        scopes: reported_scopes(tokens),
+        outcome,
+    })
+}
+
+/// Ends a login whose write was refused, or failed, after redemption. When `abandons` (no account record holds the new
+/// account with its client, nor will once nothing is written) and nothing was written, the new grant is abandoned;
+/// otherwise its tokens are dropped unrevoked ([oauth.md § Login](../../../../design/oauth.md#login) step 7).
+fn write_ended(refusal: VaultChangeRefusal, tokens: TokenResponse, account: &VerifiedAccount, abandons: bool) -> Stop {
+    match abandons && abandons_grant(&refusal) {
+        true => abandon_grant(tokens, Some(account), write_refused(refusal)),
+        false => write_refused(refusal),
     }
 }
 
@@ -462,7 +484,14 @@ fn abandons_grant(refusal: &VaultChangeRefusal) -> bool {
     use VaultChangeRefusal as R;
     matches!(
         refusal,
-        R::Busy | R::WrongState(_) | R::NameTaken(_) | R::Invalid(_) | R::Failed(_) | R::Uncertain { present: Some(false) }
+        R::Busy
+            | R::WrongState(_)
+            | R::NameTaken(_)
+            | R::UnknownCredential(_)
+            | R::InUse { .. }
+            | R::Invalid(_)
+            | R::Failed(_)
+            | R::Uncertain { present: Some(false) }
     )
 }
 
@@ -474,10 +503,11 @@ fn write_refused(refusal: VaultChangeRefusal) -> Stop {
         R::NameTaken(name) => {
             return refused(
                 ErrorCode::NameTaken,
-                format!("credential {name} already exists; this service signs in only to a new name"),
+                format!("credential {name} was added during the login; nothing was written"),
             );
         }
         R::AccountTaken { .. } => ErrorCode::AccountTaken,
+        R::InUse { .. } => ErrorCode::CredentialInUse,
         R::Invalid(_) => ErrorCode::CredentialInvalid,
         R::NotActive(state) => {
             let message = format!(
@@ -486,16 +516,16 @@ fn write_refused(refusal: VaultChangeRefusal) -> Stop {
             );
             return Stop::Written(ErrorCode::CommittedNotActive, message);
         }
-        // `login` plans no change to an existing record, so it never gets `UnknownCredential`, `InUse` or `UsedByRoutes`;
-        // each is still no success.
         // Committed: `credential.login` was logged at the commit, so this is no refusal.
         R::Uncertain { present: Some(true) } => return Stop::Written(ErrorCode::VaultWriteFailed, refusal.to_string()),
+        // `login` plans no removal and never changes a client record, so it never gets `UsedByRoutes` or `ClientInUse`;
+        // each is still no success. `UnknownCredential` is a record removed during the login.
         R::Failed(_)
         | R::Uncertain { .. }
         | R::ChangeUncertain { .. }
         | R::UnknownCredential(_)
-        | R::InUse { .. }
-        | R::UsedByRoutes { .. } => ErrorCode::VaultWriteFailed,
+        | R::UsedByRoutes { .. }
+        | R::ClientInUse { .. } => ErrorCode::VaultWriteFailed,
     };
     refused(code, refusal.to_string())
 }

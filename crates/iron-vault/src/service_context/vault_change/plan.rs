@@ -10,10 +10,10 @@
 //! ```
 //!
 //! [`ServiceContext::plan_vault_change`] takes the service-wide lock and runs steps 2 to 4: the lock, the manifest
-//! lookup and the vault change check. The [`VaultChangePlan`] it returns holds that lock until the change is written
-//! or abandoned, prompts included, so the check stays true until the write and owner presence authorizes exactly the
-//! change the check passed. Like an approval's review, the plan keeps no vault identity and no serving snapshot, so a
-//! `lock` while the owner is at a prompt leaves no copy of either behind.
+//! lookup, the client reference check and the vault change check. The [`VaultChangePlan`] it returns holds that lock
+//! until the change is written or abandoned, prompts included, so the check stays true until the write and owner
+//! presence authorizes exactly the change the check passed. Like an approval's review, the plan keeps no vault identity
+//! and no serving snapshot, so a `lock` while the owner is at a prompt leaves no copy of either behind.
 //!
 //! A `lock` cancels a plan still at a prompt: [`VaultChangePlan::lock_requested`] completes once a `lock` waits for the
 //! service-wide lock, and the prompt ends the change. Every config check waits for that lock too. As a backstop, the
@@ -41,7 +41,7 @@ use super::{VaultChangeRefusal, audit_write_report, log_committed};
 use crate::audit::corruption::open_vault;
 use crate::audit::vault::emit_commit_uncertain;
 use crate::service_state::{AdminOperation, ServiceEvent, ServiceState};
-use crate::serving_snapshot::Admission;
+use crate::serving_snapshot::{Admission, ServingSnapshot};
 use crate::standing::{CredentialStanding, RecordSummary, Standing};
 use crate::vault_change_check::{AffectedRoute, PlannedChange, vault_change_check};
 use crate::vault_change_summary::VaultChangeSummary;
@@ -112,7 +112,8 @@ enum Written {
 impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
     /// Takes the service-wide lock, refusing at once with [`VaultChangeRefusal::Busy`] while another holds it, and
     /// runs the checks a `replace` or `rm` makes before any prompt: the service is Ready, the manifest lists the name
-    /// (healthy or damaged), and the vault change check passes on the served config.
+    /// (healthy or damaged), no OAuth account record names the record as its client record, and the vault change check
+    /// passes on the served config.
     pub async fn plan_vault_change(&self, change: PlannedChange) -> Result<VaultChangePlan<'_, F>, VaultChangeRefusal> {
         let service_wide = Arc::clone(&self.service_wide)
             .try_lock_owned()
@@ -125,6 +126,10 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
         let Some((current, before)) = current_record(open, change.name()) else {
             return Err(VaultChangeRefusal::UnknownCredential(change.name().clone()));
         };
+        if let Some(account) = referencing_account(&snapshot, current.record_id) {
+            let client = change.name().clone();
+            return Err(VaultChangeRefusal::ClientInUse { client, account });
+        }
         let config = snapshot.policy().config();
         vault_change_check(config, &*snapshot, &self.setup.accounts, &change).map_err(|routes| in_use(&change, routes))?;
         Ok(VaultChangePlan {
@@ -135,6 +140,18 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
             summary: VaultChangeSummary::new(change, current, before, snapshot.policy()),
         })
     }
+}
+
+/// Returns the first OAuth account record, in name order, whose client record is `client`. The serving snapshot holds
+/// every account record: only `login` writes one, and it runs a config check that serves a new snapshot or leaves the
+/// service out of Ready, where no plan is made
+/// ([oauth.md § Client enrollment](../../../../../design/oauth.md#client-enrollment)).
+fn referencing_account(snapshot: &ServingSnapshot, client: RecordId) -> Option<CredentialName> {
+    snapshot.record_ids().into_keys().find(|name| {
+        snapshot
+            .record(name)
+            .is_some_and(|record| matches!(record.material(), CredentialMaterial::OAuthAccount(account) if account.client() == client))
+    })
 }
 
 /// Returns the refusal for a failed vault change check. A removal fails only because routes use the name, so it names
@@ -151,7 +168,13 @@ fn in_use(change: &PlannedChange, routes: Vec<AffectedRoute>) -> VaultChangeRefu
     }
 }
 
-impl<F: StoreFs + Send + Sync + 'static> VaultChangePlan<'_, F> {
+impl<'a, F: StoreFs + Send + Sync + 'static> VaultChangePlan<'a, F> {
+    /// Ends the plan for a write that is not a `replace` or `rm`'s, a login's: the service, the service-wide guard, the
+    /// check generation of step 2, and the summary.
+    pub(super) fn into_parts(self) -> (&'a ServiceContext<F>, OwnedMutexGuard<()>, u64, VaultChangeSummary) {
+        (self.service, self.service_wide, self.checks, self.summary)
+    }
+
     /// Returns the vault change summary the owner reads before owner presence, true until the write.
     pub fn summary(&self) -> &VaultChangeSummary {
         &self.summary

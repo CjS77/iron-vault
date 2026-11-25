@@ -154,6 +154,7 @@ fn login_client_debug_hides_the_client_secret() {
         record_id: RecordId::new_random(),
         origins,
         client,
+        over: None,
     };
 
     assert_hides_marker(&read);

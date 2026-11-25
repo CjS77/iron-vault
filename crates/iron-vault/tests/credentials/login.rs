@@ -37,18 +37,18 @@ use tokio::net::UnixStream;
 use url::Url;
 use zeroize::Zeroizing;
 
-const CLIENT_ID: &str = "LOGIN-CLIENT-2b7e.apps.example";
+pub(super) const CLIENT_ID: &str = "LOGIN-CLIENT-2b7e.apps.example";
 const CLIENT_SECRET: &str = "LOGIN-CLIENT-SECRET-81d3f0";
 const CODE: &str = "LOGIN-CODE-4c19a7";
 const ACCESS_TOKEN: &str = "LOGIN-ACCESS-e05b92";
 const REFRESH_TOKEN: &str = "LOGIN-REFRESH-73fd1c";
-const GMAIL: &str = "https://www.googleapis.com/auth/gmail.readonly";
+pub(super) const GMAIL: &str = "https://www.googleapis.com/auth/gmail.readonly";
 /// The hosts the test provider answers for: the shipped definitions' endpoints, and `localhost` for a written one.
 const PROVIDER_HOSTS: [&str; 4] = ["oauth2.googleapis.com", "github.com", "api.github.com", "localhost"];
 
 /// A test provider: one TLS server for every endpoint, answering the account request with `user` and any other request
 /// with `token`.
-struct Provider {
+pub(super) struct Provider {
     upstream: MockUpstream,
     clients: ProviderClients,
     /// The `id_token` the token answer carries, if any.
@@ -56,7 +56,7 @@ struct Provider {
 }
 
 impl Provider {
-    async fn start(ca: &TestCa, token: String, user: String) -> Self {
+    pub(super) async fn start(ca: &TestCa, token: String, user: String) -> Self {
         let answer = serde_json::from_str::<serde_json::Value>(&token).ok();
         let id_token = answer.and_then(|answer| answer["id_token"].as_str().map(str::to_owned));
         let script = Script::by_target("application/json", move |target| {
@@ -76,7 +76,7 @@ impl Provider {
         }
     }
 
-    fn requests(&self) -> Vec<RecordedRequest> {
+    pub(super) fn requests(&self) -> Vec<RecordedRequest> {
         self.upstream.requests()
     }
 
@@ -90,12 +90,12 @@ impl Provider {
 }
 
 /// An unsigned JWT with `claims` as its payload; the service reads the claims of a token it got over verified TLS.
-fn jwt(claims: &serde_json::Value) -> String {
+pub(super) fn jwt(claims: &serde_json::Value) -> String {
     format!("eyJhbGciOiJSUzI1NiJ9.{}.c2lnbmF0dXJl", URL_SAFE_NO_PAD.encode(claims.to_string()))
 }
 
 /// Google's `id_token` claims for `email`, issued to `audience`, valid for an hour.
-fn google_claims(email: &str, audience: &str) -> serde_json::Value {
+pub(super) fn google_claims(email: &str, audience: &str) -> serde_json::Value {
     let exp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() + 3600;
     serde_json::json!({
         "iss": "https://accounts.google.com",
@@ -108,7 +108,7 @@ fn google_claims(email: &str, audience: &str) -> serde_json::Value {
 }
 
 /// A token answer granting `scope`, or with no `scope` field when it is `None`, with an `id_token` when one is given.
-fn token_answer(scope: Option<&str>, id_token: Option<String>) -> String {
+pub(super) fn token_answer(scope: Option<&str>, id_token: Option<String>) -> String {
     let mut answer = serde_json::json!({
         "access_token": ACCESS_TOKEN,
         "expires_in": 3599,
@@ -125,7 +125,7 @@ fn token_answer(scope: Option<&str>, id_token: Option<String>) -> String {
 }
 
 /// The scopes Google reports granting for [`GMAIL`], in order: it reports `email` as the userinfo scope.
-const GOOGLE_GRANTED: [&str; 3] = [GMAIL, "https://www.googleapis.com/auth/userinfo.email", "openid"];
+pub(super) const GOOGLE_GRANTED: [&str; 3] = [GMAIL, "https://www.googleapis.com/auth/userinfo.email", "openid"];
 
 fn google_answer(email: &str) -> String {
     let scope = format!("{GMAIL} openid https://www.googleapis.com/auth/userinfo.email");
@@ -147,12 +147,12 @@ resource_hosts = ["api.acme.example"]
     )
 }
 
-fn name(text: &str) -> CredentialName {
+pub(super) fn name(text: &str) -> CredentialName {
     CredentialName::try_from(text).unwrap()
 }
 
 /// Enrolls the OAuth client record `client` sealing `definition`, as `add --kind oauth-client` would.
-async fn enroll(service: &Arc<ServiceContext>, client: &str, definition: &str) -> RecordId {
+pub(super) async fn enroll(service: &Arc<ServiceContext>, client: &str, definition: &str) -> RecordId {
     let definition = ProviderDefinition::from_toml(definition).unwrap();
     let origins = PermittedOrigins::new(definition.endpoint_origins()).unwrap();
     let material = OAuthClient::new(CLIENT_ID.to_owned(), SecretString::from(CLIENT_SECRET), definition).unwrap();
@@ -160,7 +160,7 @@ async fn enroll(service: &Arc<ServiceContext>, client: &str, definition: &str) -
     service.add_credential(name(client), material, origins).await.unwrap()
 }
 
-fn login(name: &str, client: &str, scopes: &[&str], host: &str, account: &str) -> AdminRequest {
+pub(super) fn login(name: &str, client: &str, scopes: &[&str], host: &str, account: &str) -> AdminRequest {
     AdminRequest::Login {
         name: name.to_owned(),
         client: client.to_owned(),
@@ -177,7 +177,7 @@ fn login(name: &str, client: &str, scopes: &[&str], host: &str, account: &str) -
 type Paste = fn(&Url) -> String;
 
 /// The provider's redirect back with the code and this login's state.
-fn consented(consent: &Url) -> String {
+pub(super) fn consented(consent: &Url) -> String {
     format!(
         "{}?state={}&code={CODE}&scope=x",
         param(consent, "redirect_uri"),
@@ -192,22 +192,22 @@ fn param(url: &Url, key: &str) -> String {
 
 /// What one login showed the owner, and how it ended: `None` when the service closed the connection unanswered.
 #[derive(Debug)]
-struct LoggedIn {
-    notices: String,
-    prompts: Vec<Prompt>,
+pub(super) struct LoggedIn {
+    pub(super) notices: String,
+    pub(super) prompts: Vec<Prompt>,
     consent: Option<Url>,
     response: Option<AdminResponse>,
 }
 
 impl LoggedIn {
-    fn error(&self) -> ErrorCode {
+    pub(super) fn error(&self) -> ErrorCode {
         match &self.response {
             Some(AdminResponse::Error { code, .. }) => *code,
             other => panic!("expected an error, got {other:?}"),
         }
     }
 
-    fn result(&self) -> &LoginResult {
+    pub(super) fn result(&self) -> &LoginResult {
         match &self.response {
             Some(AdminResponse::Login(result)) => result,
             other => panic!("expected `login` to succeed, got {other:?}"),
@@ -222,8 +222,14 @@ impl LoggedIn {
 
 /// Runs `request` against `service`, its provider requests going to `provider`, answering the paste prompt with
 /// `paste` of the consent URL, or not at all.
-async fn run(service: &Arc<ServiceContext>, provider: &Provider, request: AdminRequest, paste: Option<Paste>) -> LoggedIn {
-    run_within(service, provider, request, paste, Limits::default()).await
+pub(super) async fn run(service: &Arc<ServiceContext>, provider: &Provider, request: AdminRequest, paste: Option<Paste>) -> LoggedIn {
+    run_within(service, provider, request, paste, None, Limits::default()).await
+}
+
+/// Runs `request` as [`run`] does with the consented address pasted, answering an owner presence prompt with
+/// `passphrase`.
+pub(super) async fn run_present(service: &Arc<ServiceContext>, provider: &Provider, request: AdminRequest, passphrase: &str) -> LoggedIn {
+    run_within(service, provider, request, Some(consented), Some(passphrase), Limits::default()).await
 }
 
 async fn run_within(
@@ -231,6 +237,7 @@ async fn run_within(
     provider: &Provider,
     request: AdminRequest,
     paste: Option<Paste>,
+    presence: Option<&str>,
     limits: Limits,
 ) -> LoggedIn {
     let handlers = Handlers::for_service(service).with_login_clients(service, Arc::clone(&provider.clients));
@@ -254,9 +261,13 @@ async fn run_within(
                 logged_in.notices.push_str(&notice.text);
             }
             Frame::Prompt(prompt) => {
+                let secret = prompt.secret;
                 logged_in.prompts.push(prompt);
-                let Some(paste) = paste else { continue };
-                let pasted = paste(logged_in.consent.as_ref().expect("a prompt before the consent URL"));
+                let pasted = match (secret, presence, paste) {
+                    (true, Some(passphrase), _) => passphrase.to_owned(),
+                    (false, _, Some(paste)) => paste(logged_in.consent.as_ref().expect("a prompt before the consent URL")),
+                    _ => continue,
+                };
                 send(
                     &mut stream,
                     &Frame::OwnerInput(OwnerInput::new(Zeroizing::new(pasted.into_bytes()))),
@@ -297,7 +308,7 @@ fn consent_in(text: &str) -> Option<Url> {
         .map(|line| Url::parse(line).unwrap())
 }
 
-fn paste_prompt() -> Prompt {
+pub(super) fn paste_prompt() -> Prompt {
     Prompt {
         label: "Address your browser was sent to".to_owned(),
         secret: false,
@@ -318,13 +329,13 @@ fn records(fixture: &Fixture) -> Vec<CredentialRecord> {
         .collect()
 }
 
-fn record_named(fixture: &Fixture, credential: &str) -> Option<CredentialRecord> {
+pub(super) fn record_named(fixture: &Fixture, credential: &str) -> Option<CredentialRecord> {
     records(fixture).into_iter().find(|record| record.name().as_str() == credential)
 }
 
 /// Checks that `credential`'s record is an OAuth account record holding the refresh token, the client record and the
 /// requested scopes.
-fn assert_account_record(fixture: &Fixture, credential: &str, client: RecordId, scopes: &[&str]) {
+pub(super) fn assert_account_record(fixture: &Fixture, credential: &str, client: RecordId, scopes: &[&str]) {
     let record = record_named(fixture, credential).expect("no account record");
     let CredentialMaterial::OAuthAccount(account) = record.material() else {
         panic!("not an account record: {:?}", record.kind());
@@ -337,7 +348,7 @@ fn assert_account_record(fixture: &Fixture, credential: &str, client: RecordId, 
 
 /// The login's secrets appear nowhere the owner or the log can see. The state is in the consent URL by design, so it is
 /// looked for only in the log and the response.
-fn assert_no_login_secret(logged_in: &LoggedIn, logs: &Captured, provider: &Provider) {
+pub(super) fn assert_no_login_secret(logged_in: &LoggedIn, logs: &Captured, provider: &Provider) {
     let (text, shown) = (logs.text(), logged_in.shown());
     let fixed = [CODE, ACCESS_TOKEN, REFRESH_TOKEN, CLIENT_SECRET].map(str::to_owned);
     fixed
@@ -355,14 +366,14 @@ fn assert_no_login_secret(logged_in: &LoggedIn, logs: &Captured, provider: &Prov
 }
 
 /// The audit events `event` about `credential`.
-fn events_for(logs: &Captured, event: &str, credential: &str) -> Vec<serde_json::Value> {
+pub(super) fn events_for(logs: &Captured, event: &str, credential: &str) -> Vec<serde_json::Value> {
     logs.events(event)
         .into_iter()
         .filter(|record| record["credential"] == credential)
         .collect()
 }
 
-fn refusal_reason(logs: &Captured, credential: &str) -> String {
+pub(super) fn refusal_reason(logs: &Captured, credential: &str) -> String {
     let refused = events_for(logs, "credential.login-refused", credential);
     let [event] = refused.as_slice() else {
         panic!("expected one refusal event for {credential}: {}", logs.text());
@@ -598,7 +609,7 @@ async fn the_prompt_deadline_closes_the_exchange_and_sends_nothing() {
         ..Limits::default()
     };
 
-    let logged_in = run_within(&service, &provider, request, None, limits).await;
+    let logged_in = run_within(&service, &provider, request, None, None, limits).await;
 
     assert!(logged_in.response.is_none(), "{logged_in:?}");
     assert_eq!(logged_in.prompts, [paste_prompt()]);

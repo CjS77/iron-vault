@@ -121,7 +121,7 @@ pub use reset::{PlannedVault, ResetOutcome, ResetPlan, ResetRefusal, failure_ste
 pub use tpm_helper::TpmStatus;
 pub use tpm_signer::TpmSigner;
 pub use vault_change::{
-    CredentialChanged, CurrentRecord, LoginClient, LoginClientRefusal, NewAccount, VaultChangePlan, VaultChangeRefusal,
+    CredentialChanged, CurrentRecord, HeldAccount, LoginClient, LoginClientRefusal, NewAccount, VaultChangePlan, VaultChangeRefusal,
 };
 
 /// Why an unlock left the service where it was. No variant holds passphrase text.

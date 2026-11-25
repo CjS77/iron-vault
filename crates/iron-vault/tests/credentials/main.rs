@@ -14,5 +14,6 @@ mod config_approve;
 mod credential_commands;
 mod damaged_neighbours;
 mod login;
+mod login_again;
 mod replace;
 mod rm;

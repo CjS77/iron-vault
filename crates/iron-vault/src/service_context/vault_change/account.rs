@@ -1,35 +1,41 @@
 // SPDX-License-Identifier: MPL-2.0
-//! What a first `login` needs of the vault ([oauth.md § Login](../../../../../design/oauth.md#login)): the client record,
-//! read from the vault itself, and the write of the account record it made, followed by the config check (steps 6 and 8).
+//! What a `login` needs of the vault ([oauth.md § Login](../../../../../design/oauth.md#login)): the client record and
+//! any account record already under the name, read from the vault itself, and the write of the account record it made,
+//! followed by the config check (steps 6 and 8).
 //!
-//! The client record, and whether the account record's name is free, are read from a vault opened for the login, not
-//! from the serving snapshot or the last check's list, which hold only the records that check saw: a record added since
-//! then is in the vault alone.
+//! The client record, and what the name holds, are read from a vault opened for the login, not from the serving
+//! snapshot or the last check's list, which hold only the records that check saw: a record added since then is in the
+//! vault alone.
 //!
-//! As `replace` does, a task of its own owns the service-wide lock and the context mutex and runs the write and the
-//! check, so a dropped caller never leaves a committed record unchecked or the service in Checking. The write goes
-//! through a fresh vault opened under that lock, and the account check reads that same vault, so no other login can
-//! take the account between the check and the commit.
+//! A new name is added under the service-wide lock taken at the write. A login over an account record goes through a
+//! [`VaultChangePlan`], as `replace` does, so the lock is held from the vault change check through owner presence to the
+//! write. Either way a task of its own owns the service-wide lock and the context mutex and runs the write and the check,
+//! so a dropped caller never leaves a committed record unchecked or the service in Checking. The write goes through a
+//! fresh vault opened under that lock, and the checks before it read that same vault, so no other login can take the
+//! account, and nothing can change the record replaced, between the checks and the commit.
 
+use std::collections::BTreeSet;
 use std::fmt;
 use std::sync::Arc;
 
-use iron_vault_kinds::{CredentialMaterial, OAuthAccount, OAuthClient, VerifiedAccount};
-use iron_vault_policy::CredentialName;
-use iron_vault_store::{PermittedOrigins, RecordId, StoreFs, Vault, VaultIdentity};
+use iron_vault_kinds::{CredentialMaterial, OAuthAccount, OAuthClient, Scope, VerifiedAccount};
+use iron_vault_policy::{CredentialKind, CredentialName, Host, Port};
+use iron_vault_store::{PermittedOrigins, RecordId, StoreFs, Vault, VaultError, VaultIdentity};
 use secrecy::{ExposeSecret, SecretString};
 use thiserror::Error;
+use tokio::sync::OwnedMutexGuard;
 
-use super::super::{Inner, ServiceContext, ServiceLocks, SettleGuard, Settler, log_task_crash};
-use super::{NewRecord, VaultChangeRefusal, Written, add_record};
+use super::super::{Inner, OwnerPresence, ServiceContext, ServiceLocks, SettleGuard, Settler, log_task_crash};
+use super::{NewRecord, VaultChangePlan, VaultChangeRefusal, Written, add_record, audit_write_report};
 use crate::admin::protocol::LoginOutcome;
 use crate::audit::AuditEvent;
 use crate::audit::corruption::open_vault;
 use crate::audit::credential::LoginAdded;
+use crate::audit::vault::emit_commit_uncertain;
 use crate::service_state::{AdminOperation, ServiceEvent, ServiceState};
+use crate::vault_change_check::PlannedChange;
 
-/// The account record a login writes under a name the manifest does not hold, and the client record it signed in
-/// through, by name, for the audit event.
+/// The account record a login writes, and the client record it signed in through, by name, for the audit event.
 pub struct NewAccount {
     /// The account record's name.
     pub name: CredentialName,
@@ -42,7 +48,7 @@ pub struct NewAccount {
 }
 
 /// An OAuth client record as one login reads it: its record ID, its permitted origins and a copy of its material, which
-/// the login drops once it has sent the provider requests that need it.
+/// the login drops once it has sent the provider requests that need it; and the account record the login would replace.
 pub struct LoginClient {
     /// The client record's ID, which the account record names.
     pub record_id: RecordId,
@@ -50,6 +56,68 @@ pub struct LoginClient {
     pub origins: PermittedOrigins,
     /// The client ID, the client secret and the sealed provider definition.
     pub client: OAuthClient,
+    /// The account record under the login's name, or `None` when the name is free.
+    pub over: Option<HeldAccount>,
+}
+
+/// The part of an OAuth account record that a login over it compares with what it signed in: nothing secret.
+#[derive(Debug, Clone)]
+pub struct HeldAccount {
+    /// The record's ID, which the login supersedes.
+    pub record_id: RecordId,
+    /// The verified account the record holds.
+    pub account: VerifiedAccount,
+    /// The record ID of the client record it was signed in through.
+    pub client: RecordId,
+    /// That client record's name, or `None` when the vault holds no record with its ID.
+    pub client_name: Option<CredentialName>,
+    /// The scopes the record holds.
+    pub scopes: BTreeSet<Scope>,
+    /// The record's permitted origins.
+    pub origins: PermittedOrigins,
+}
+
+impl HeldAccount {
+    /// Reads the account record `name` from `vault`; `None` when it is damaged, absent or of another kind.
+    fn read(vault: &Vault, name: &CredentialName) -> Option<Self> {
+        let record = vault.record(name)?;
+        let CredentialMaterial::OAuthAccount(held) = record.material() else {
+            return None;
+        };
+        Some(Self {
+            record_id: record.id(),
+            account: held.account().clone(),
+            client: held.client(),
+            client_name: vault.manifest().entries().get(&held.client()).map(|entry| entry.name().clone()),
+            scopes: held.scopes().clone(),
+            origins: record.origins().clone(),
+        })
+    }
+
+    /// What writing `new`, with `origins`, over this record changes ([oauth.md § Login](../../../../../design/oauth.md#login)
+    /// step 6). Another verified account (by issuer and subject) or another client record is `AccountChanged`; the same
+    /// with a scope or an origin added is `Widened`; anything else, removals included, is `SameAccount`.
+    pub fn outcome(&self, new: &OAuthAccount, origins: &PermittedOrigins) -> LoginOutcome {
+        let same = self.client == new.client()
+            && self.account.issuer() == new.account().issuer()
+            && self.account.subject() == new.account().subject();
+        let widened = self.added_scopes(new.scopes()).next().is_some() || self.added_origins(origins).next().is_some();
+        match (same, widened) {
+            (false, _) => LoginOutcome::AccountChanged,
+            (true, true) => LoginOutcome::Widened,
+            (true, false) => LoginOutcome::SameAccount,
+        }
+    }
+
+    /// The scopes of `scopes` this record does not hold, in order.
+    pub fn added_scopes<'a>(&'a self, scopes: &'a BTreeSet<Scope>) -> impl Iterator<Item = &'a Scope> {
+        scopes.difference(&self.scopes)
+    }
+
+    /// The origins of `origins` this record does not permit, in order.
+    pub fn added_origins<'a>(&'a self, origins: &'a PermittedOrigins) -> impl Iterator<Item = &'a (Host, Port)> {
+        origins.as_set().difference(self.origins.as_set())
+    }
 }
 
 /// Shows the record ID only, so the client secret cannot reach a log through `{:?}`.
@@ -57,6 +125,7 @@ impl fmt::Debug for LoginClient {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("LoginClient")
             .field("record_id", &self.record_id)
+            .field("over", &self.over)
             .finish_non_exhaustive()
     }
 }
@@ -67,9 +136,9 @@ pub enum LoginClientRefusal {
     /// The service is not Ready.
     #[error("the service is not Ready")]
     WrongState(ServiceState),
-    /// The manifest already lists the account record's name, healthy or damaged.
-    #[error("credential {0} already exists; this service signs in only to a new name")]
-    NameTaken(CredentialName),
+    /// The name holds a record that is damaged or is not an OAuth account record, which a login never replaces.
+    #[error("credential {0} holds a record that is damaged or is not an OAuth account record; `login` replaces only an account record")]
+    NotAccount(CredentialName),
     /// The vault lists no record under the name, or the record did not load.
     #[error("client record {0} does not exist or is damaged")]
     Missing(CredentialName),
@@ -82,9 +151,9 @@ pub enum LoginClientRefusal {
 }
 
 impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
-    /// Reads the OAuth client record `client` from a vault opened for this read alone, while Ready, once that vault's
-    /// manifest shows `name`, the account record's, is free. The context mutex is held across the read, so no vault
-    /// write commits halfway through it.
+    /// Reads the OAuth client record `client` from a vault opened for this read alone, while Ready, with what `name`, the
+    /// account record's, holds there: nothing, or a healthy account record. The context mutex is held across the read,
+    /// so no vault write commits halfway through it.
     pub async fn login_client(&self, client: &CredentialName, name: &CredentialName) -> Result<LoginClient, LoginClientRefusal> {
         let inner = self.inner.lock().await;
         let Some(identity) = inner
@@ -109,19 +178,29 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
         let service_wide = Arc::clone(&self.service_wide)
             .try_lock_owned()
             .map_err(|_| VaultChangeRefusal::Busy)?;
+        let written = self.write_account(service_wide, None, new, None).await;
+        written.map(|(record_id, _)| record_id)
+    }
+
+    /// Writes `new`, adding it or replacing the record `over` names, under `service_wide`, once the service is Ready and,
+    /// when `checks` is given, still at that check generation; then runs the config check.
+    async fn write_account(
+        &self,
+        service_wide: OwnedMutexGuard<()>,
+        checks: Option<u64>,
+        new: NewAccount,
+        over: Option<Over>,
+    ) -> Result<(RecordId, LoginOutcome), VaultChangeRefusal> {
         let inner = Arc::clone(&self.inner).lock_owned().await;
-        let Some(identity) = inner
-            .identity
-            .clone()
-            .filter(|_| inner.state.admin_allows(AdminOperation::VaultChange))
-        else {
+        let current = |inner: &Inner| inner.state.admin_allows(AdminOperation::VaultChange) && checks.is_none_or(|at| inner.checks == at);
+        let Some(identity) = inner.identity.clone().filter(|_| current(&inner)) else {
             return Err(VaultChangeRefusal::WrongState(inner.state));
         };
         let (settler, mut guard) = (self.settler(), SettleGuard::new(inner, Arc::clone(&self.holder)));
         let running = tokio::spawn(async move {
             // Held until the task ends, so no approval or other vault write starts while this one settles.
             let _service_wide = service_wide;
-            settler.run_account_add(&mut guard.inner, identity, new).await
+            settler.run_account_write(&mut guard.inner, identity, new, over).await
         });
         match running.await {
             Ok(added) => added,
@@ -136,84 +215,214 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
     }
 }
 
+impl<'a, F: StoreFs + Send + Sync + 'static> VaultChangePlan<'a, F> {
+    /// Writes a login's account record over the record this plan is for, the one the login read as `replaces`, then runs
+    /// the config check. The plan must be the `replace` of `new`'s name with an account record and `new`'s origins.
+    ///
+    /// The write checks again, on the vault it goes through, that the record is still `replaces`, and works out the
+    /// outcome from it: one that needs owner presence is refused without `proof`
+    /// ([oauth.md § Login](../../../../../design/oauth.md#login) step 6).
+    pub async fn change_account(
+        self,
+        new: NewAccount,
+        replaces: RecordId,
+        // Taken by value, so one proof authorizes one change.
+        proof: Option<OwnerPresence>,
+    ) -> Result<(RecordId, LoginOutcome), VaultChangeRefusal> {
+        let (service, service_wide, checks, summary) = self.into_parts();
+        let planned = PlannedChange::Replace {
+            name: new.name.clone(),
+            kind: CredentialKind::OAuthRefresh,
+            origins: new.origins.clone(),
+        };
+        if summary.change() != &planned {
+            return Err(VaultChangeRefusal::Invalid(
+                "the account record does not match the planned change".to_owned(),
+            ));
+        }
+        let over = Over {
+            record_id: replaces,
+            presence: proof.is_some(),
+        };
+        service.write_account(service_wide, Some(checks), new, Some(over)).await
+    }
+}
+
+/// The record a login replaces, as the login read it, and whether owner presence was shown for the change.
+struct Over {
+    record_id: RecordId,
+    presence: bool,
+}
+
+/// What a login's write left on disk, from the blocking task.
+enum AccountWritten {
+    /// Committed; `durable` is `false` when the commit is not known to be durable but the reopened vault lists it.
+    Committed {
+        record_id: RecordId,
+        outcome: LoginOutcome,
+        durable: bool,
+    },
+    /// The replace may have committed; the cause says why it is not known to be durable.
+    Unknown(String),
+    /// Nothing changed.
+    Refused(VaultChangeRefusal),
+}
+
 impl<F: StoreFs + Send + Sync + 'static> Settler<F> {
     /// Writes the record, then runs the config check unless the write failed cleanly.
-    async fn run_account_add(
+    async fn run_account_write(
         &self,
         inner: &mut Inner,
         identity: Arc<VaultIdentity>,
         new: NewAccount,
-    ) -> Result<RecordId, VaultChangeRefusal> {
-        let NewAccount {
-            name,
-            client,
-            account,
-            origins,
-        } = new;
-        let (holder_key, display_name) = (
-            (account.client(), account.account().clone()),
-            account.account().display_name().to_owned(),
-        );
-        let record = NewRecord {
-            name: name.clone(),
-            material: CredentialMaterial::OAuthAccount(account),
-            origins,
+        over: Option<Over>,
+    ) -> Result<(RecordId, LoginOutcome), VaultChangeRefusal> {
+        let (name, client) = (new.name.clone(), new.client.clone());
+        let display_name = new.account.account().display_name().to_owned();
+        let committed = match self.write_account_on_blocking_pool(Arc::clone(&identity), new, over).await {
+            AccountWritten::Refused(refusal) => return Err(refusal),
+            AccountWritten::Committed {
+                record_id,
+                outcome,
+                durable,
+            } => {
+                // Logged at the commit: a config check that then fails answers `committed-not-active`, though the record is
+                // durable.
+                LoginAdded {
+                    credential: &name,
+                    client: &client,
+                    display_name: &display_name,
+                    outcome,
+                }
+                .emit();
+                Ok((record_id, outcome, durable))
+            }
+            AccountWritten::Unknown(cause) => Err(cause),
         };
-        let committed = match self.add_on_blocking_pool(Arc::clone(&identity), record, holder_key).await {
-            Written::Refused(refusal) => return Err(refusal),
-            Written::Added(record_id) => Ok(record_id),
-            Written::AddedUncertain(_) => Err(VaultChangeRefusal::Uncertain { present: Some(true) }),
-        };
-        // Logged at the commit: a config check that then fails answers `committed-not-active`, though the record is durable.
-        LoginAdded {
-            credential: &name,
-            client: &client,
-            display_name: &display_name,
-            outcome: LoginOutcome::Added,
-        }
-        .emit();
         let state = self
             .check_and_settle(inner, ServiceEvent::VaultChanged, identity)
             .await
             .unwrap_or_else(|illegal| illegal.state);
         match (committed, state) {
-            (Ok(record_id), ServiceState::Ready) => Ok(record_id),
+            (Ok((record_id, outcome, true)), ServiceState::Ready) => Ok((record_id, outcome)),
+            (Ok((_, _, false)), _) => Err(VaultChangeRefusal::Uncertain { present: Some(true) }),
             (Ok(_), state) => Err(VaultChangeRefusal::NotActive(state)),
-            (Err(uncertain), _) => Err(uncertain),
+            (Err(cause), state) => Err(VaultChangeRefusal::ChangeUncertain { cause, state }),
         }
     }
 
-    /// Adds the record through a vault opened for this write alone, on the blocking pool, once no other account record
-    /// in that vault holds the same verified account with the same client.
-    async fn add_on_blocking_pool(&self, identity: Arc<VaultIdentity>, record: NewRecord, held: (RecordId, VerifiedAccount)) -> Written {
+    /// Writes the record through a vault opened for this write alone, on the blocking pool. A task that ends without a
+    /// result may have committed.
+    async fn write_account_on_blocking_pool(&self, identity: Arc<VaultIdentity>, new: NewAccount, over: Option<Over>) -> AccountWritten {
         let (locks, setup) = (Arc::clone(&self.locks), Arc::clone(&self.setup));
-        tokio::task::spawn_blocking(move || add_record(&locks, &setup.fs, identity, record, |vault| account_free(vault, held.0, &held.1)))
+        let written = tokio::task::spawn_blocking(move || match over {
+            None => add_account_record(&locks, &setup.fs, identity, new),
+            Some(over) => replace_account_record(&locks, &setup.fs, identity, new, &over),
+        });
+        written
             .await
-            .unwrap_or(Written::Refused(VaultChangeRefusal::Uncertain { present: None }))
+            .unwrap_or_else(|_| AccountWritten::Unknown("the login's write did not finish".to_owned()))
     }
 }
 
-/// Refuses when an account record in `vault` holds `verified` (by issuer and subject) with the client record `client`.
-/// A damaged record did not load, so it holds nothing here.
-fn account_free(vault: &Vault, client: RecordId, verified: &VerifiedAccount) -> Result<(), VaultChangeRefusal> {
-    let holder = vault
-        .manifest()
-        .entries()
-        .values()
-        .find_map(|entry| match vault.material(entry.name()) {
-            Some(CredentialMaterial::OAuthAccount(held))
-                if held.client() == client
-                    && held.account().issuer() == verified.issuer()
-                    && held.account().subject() == verified.subject() =>
-            {
-                Some(entry.name().clone())
+/// Adds the record of a first login, once no other account record holds its verified account with its client.
+fn add_account_record(locks: &ServiceLocks, fs: &impl StoreFs, identity: Arc<VaultIdentity>, new: NewAccount) -> AccountWritten {
+    let (client, verified) = (new.account.client(), new.account.account().clone());
+    let record = NewRecord {
+        name: new.name.clone(),
+        material: CredentialMaterial::OAuthAccount(new.account),
+        origins: new.origins,
+    };
+    let committed = |record_id, durable| AccountWritten::Committed {
+        record_id,
+        outcome: LoginOutcome::Added,
+        durable,
+    };
+    match add_record(locks, fs, identity, record, |vault| {
+        account_free(vault, &new.name, client, &verified)
+    }) {
+        Written::Added(record_id) => committed(record_id, true),
+        Written::AddedUncertain(record_id) => committed(record_id, false),
+        Written::Refused(refusal) => AccountWritten::Refused(refusal),
+    }
+}
+
+/// Replaces the account record `over` names with the login's, once [`over_checked`] passes on the vault the write goes
+/// through.
+fn replace_account_record(
+    locks: &ServiceLocks,
+    fs: &impl StoreFs,
+    identity: Arc<VaultIdentity>,
+    new: NewAccount,
+    over: &Over,
+) -> AccountWritten {
+    let mut vault = match open_vault(&locks.state, fs, identity) {
+        Ok((vault, _)) => vault,
+        Err(error) => return AccountWritten::Refused(VaultChangeRefusal::Failed(error.to_string())),
+    };
+    let outcome = match over_checked(&vault, &new, over) {
+        Ok(outcome) => outcome,
+        Err(refusal) => return AccountWritten::Refused(refusal),
+    };
+    let NewAccount {
+        name, account, origins, ..
+    } = new;
+    let replaced = vault
+        .replace(&locks.state, fs, name.clone(), CredentialMaterial::OAuthAccount(account), origins)
+        .inspect_err(emit_commit_uncertain);
+    drop(vault);
+    match replaced {
+        Ok((record_id, report)) => {
+            audit_write_report(&report, &name);
+            AccountWritten::Committed {
+                record_id,
+                outcome,
+                durable: true,
             }
-            _ => None,
-        });
+        }
+        Err(VaultError::UnknownName(name)) => AccountWritten::Refused(VaultChangeRefusal::UnknownCredential(name)),
+        Err(VaultError::InvalidMaterial(error)) => AccountWritten::Refused(VaultChangeRefusal::Invalid(error.to_string())),
+        Err(VaultError::CommitUncertain(error)) => AccountWritten::Unknown(error.to_string()),
+        Err(other) => AccountWritten::Refused(VaultChangeRefusal::Failed(other.to_string())),
+    }
+}
+
+/// Checks the record under `new`'s name is still the account record `over` names, that owner presence was shown if the
+/// change needs it, and that no other account record holds `new`'s verified account with its client. Returns the
+/// outcome.
+fn over_checked(vault: &Vault, new: &NewAccount, over: &Over) -> Result<LoginOutcome, VaultChangeRefusal> {
+    let held = HeldAccount::read(vault, &new.name)
+        .filter(|held| held.record_id == over.record_id)
+        .ok_or_else(|| VaultChangeRefusal::Failed(format!("credential {} changed during the login", new.name)))?;
+    let outcome = held.outcome(&new.account, &new.origins);
+    if outcome.needs_owner_presence() && !over.presence {
+        return Err(VaultChangeRefusal::Failed(format!(
+            "the login's change to credential {} needs owner presence, which was not shown",
+            new.name
+        )));
+    }
+    account_free(vault, &new.name, new.account.client(), new.account.account())?;
+    Ok(outcome)
+}
+
+/// Refuses when an account record in `vault` other than `name` holds `verified` (by issuer and subject) with the client
+/// record `client`. A damaged record did not load, so it holds nothing here.
+fn account_free(vault: &Vault, name: &CredentialName, client: RecordId, verified: &VerifiedAccount) -> Result<(), VaultChangeRefusal> {
+    let mut others = vault.manifest().entries().values().filter(|entry| entry.name() != name);
+    let holder = others.find_map(|entry| match vault.material(entry.name()) {
+        Some(CredentialMaterial::OAuthAccount(held))
+            if held.client() == client
+                && held.account().issuer() == verified.issuer()
+                && held.account().subject() == verified.subject() =>
+        {
+            Some(entry.name().clone())
+        }
+        _ => None,
+    });
     holder.map_or(Ok(()), |holder| Err(VaultChangeRefusal::AccountTaken { holder }))
 }
 
-/// Opens the vault, checks the account record's name is free, and copies the client record out of it. The copy's
+/// Opens the vault, reads what the account record's name holds, and copies the client record out of it. The copy's
 /// secret is built straight from the vault's `&str`, so no plain `String` holds it.
 fn read_client(
     locks: &ServiceLocks,
@@ -222,9 +431,10 @@ fn read_client(
     (client, name): &(CredentialName, CredentialName),
 ) -> Result<LoginClient, LoginClientRefusal> {
     let (vault, _) = open_vault(&locks.state, fs, identity).map_err(|error| LoginClientRefusal::Failed(error.to_string()))?;
-    if vault.manifest().entries().values().any(|entry| entry.name() == name) {
-        return Err(LoginClientRefusal::NameTaken(name.clone()));
-    }
+    let listed = vault.manifest().entries().values().any(|entry| entry.name() == name);
+    let over = listed
+        .then(|| HeldAccount::read(&vault, name).ok_or_else(|| LoginClientRefusal::NotAccount(name.clone())))
+        .transpose()?;
     let record = vault.record(client).ok_or_else(|| LoginClientRefusal::Missing(client.clone()))?;
     let CredentialMaterial::OAuthClient(material) = record.material() else {
         return Err(LoginClientRefusal::NotClient(client.clone()));
@@ -236,5 +446,6 @@ fn read_client(
         record_id: record.id(),
         origins: record.origins().clone(),
         client: copy,
+        over,
     })
 }

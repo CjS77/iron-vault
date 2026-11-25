@@ -215,6 +215,7 @@ fn refused(refusal: VaultChangeRefusal) -> AdminResponse {
         | VaultChangeRefusal::AccountTaken { .. }
         | VaultChangeRefusal::InUse { .. }
         | VaultChangeRefusal::UsedByRoutes { .. }
+        | VaultChangeRefusal::ClientInUse { .. }
         | VaultChangeRefusal::NotActive(_)
         | VaultChangeRefusal::ChangeUncertain { .. } => ErrorCode::VaultWriteFailed,
     };

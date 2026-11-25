@@ -42,7 +42,8 @@ pub enum LoginOutcome {
     /// The record held the same verified account with the same client, and nothing was widened: it was replaced with no
     /// owner presence.
     SameAccount = 2,
-    /// The record held another verified account; it was replaced after owner presence.
+    /// The record held another verified account, or the same one signed in through another client record; it was replaced
+    /// after owner presence.
     AccountChanged = 3,
     /// The record gained a scope or an origin; it was replaced after owner presence.
     Widened = 4,
@@ -57,6 +58,12 @@ impl LoginOutcome {
             Self::AccountChanged => "account-changed",
             Self::Widened => "widened",
         }
+    }
+
+    /// Returns `true` when the change needs owner presence: all but a new record and the same account signed in again
+    /// ([oauth.md § Login](../../../../../design/oauth.md#login) step 6).
+    pub const fn needs_owner_presence(self) -> bool {
+        matches!(self, Self::AccountChanged | Self::Widened)
     }
 
     fn from_byte(byte: u8) -> Option<Self> {
