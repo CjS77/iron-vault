@@ -55,7 +55,7 @@ pub(super) fn take(kind: CredentialKind, rest: &mut &[u8]) -> Result<Option<OAut
         CredentialKind::Static | CredentialKind::Basic => Ok(None),
         CredentialKind::OAuthClient => Ok(Some(OAuthSummary::Client(ClientSummary {
             token_host: take_name_in::<Host>(TAG_ENTRIES, rest)?,
-            rotation: read_rotation(take_in(TAG_ENTRIES, rest, 1)?[0])?,
+            rotation: read_rotation(take_in(TAG_ENTRIES, rest, 1)?.first().copied().ok_or(INVALID_ENTRIES)?)?,
         }))),
         CredentialKind::OAuthRefresh => take_account(rest).map(|account| Some(OAuthSummary::Account(account))),
     }

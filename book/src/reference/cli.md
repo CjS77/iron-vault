@@ -119,7 +119,7 @@ Show the service, vault, approval, memory protection, host unlock outcome and cr
 iron-vault list [OPTIONS]
 ```
 
-List every credential with its kind, permitted origins and standing, never a secret. An OAuth client shows its token endpoint's host and rotation; an OAuth account shows its client, the verified account's display name and issuer, and the granted scopes. The standing is healthy, damaged with its damage, or needs login with its cause. It needs an open vault, and exits 4 while none is open.
+List every credential with its kind, permitted origins and standing, never a secret. An OAuth client shows its token endpoint's host and rotation; an OAuth account shows its client, the verified account's display name and issuer, and the granted scopes. The standing is healthy, damaged with its damage, needs login with its cause, or unusable with its cause. It needs an open vault, and exits 4 while none is open.
 
 ## `iron-vault unlock`
 
