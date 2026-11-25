@@ -20,8 +20,9 @@
 //! A marked record needs login unless its slot holds its access token back: only a failed completion write leaves the
 //! marker set while the slot holds the refresh token that replaced the record's.
 //!
-//! Record writes go through the set's [`AccountWriter`]. A set without one never writes, so it never refreshes a
-//! rotating record and keeps a refresh token a `never` provider sends in the slot only.
+//! Record writes go through the set's [`AccountWriter`]. The service gives each epoch's set one that writes into its
+//! vault. A set without one, as in tests, never writes, so it never refreshes a rotating record and keeps a refresh
+//! token a `never` provider sends in the slot only.
 //!
 //! The slots outlive a serving snapshot. The snapshot holder gives every snapshot it serves the same [`TokenSlots`],
 //! keeping only that snapshot's own account records' slots, so a reload keeps a token. When the holder ends its

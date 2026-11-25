@@ -35,7 +35,7 @@ use tokio_util::sync::{CancellationToken, WaitForCancellationFutureOwned};
 use crate::service_catalog::{ServiceCatalog, needs_login};
 use crate::service_state::{FailureReason, UnavailableReason};
 use crate::standing::{CredentialStanding, NeedsLoginCause, RecordSummary, RouteFault, RouteFaultKind, Standing};
-use crate::token_slots::TokenSlots;
+use crate::token_slots::{AccountWriter, TokenSlots};
 use crate::upstream::clients::UpstreamClients;
 
 /// The active policy, the vault's healthy records, the upstream clients and the rate limiter for one activation.
@@ -321,8 +321,9 @@ pub struct SnapshotHolder {
 struct Held {
     admission: Admission,
     epoch: CancellationToken,
-    /// The token slots of this epoch, which every snapshot it serves shares.
-    slots: Arc<TokenSlots>,
+    /// The token slots of this epoch, which every snapshot it serves shares; made at the epoch's first serve, so they
+    /// write through the writer that serve brings.
+    slots: Option<Arc<TokenSlots>>,
     /// For each snapshot served in this epoch, the signal that it has been dropped.
     served: VecDeque<oneshot::Receiver<()>>,
 }
@@ -341,7 +342,7 @@ impl SnapshotHolder {
             current: RwLock::new(Held {
                 admission: Admission::Refuse(reason),
                 epoch: CancellationToken::new(),
-                slots: Arc::new(TokenSlots::new()),
+                slots: None,
                 served: VecDeque::new(),
             }),
         }
@@ -355,9 +356,25 @@ impl SnapshotHolder {
     }
 
     /// Makes `snapshot` the one every later [`load`](Self::load) returns; requests holding the old one finish on it.
+    /// The epoch's token slots have no writer if this serve starts it, so they never refresh a rotating account.
     pub fn serve(&self, snapshot: ServingSnapshot) {
+        self.serve_in_epoch(snapshot, None);
+    }
+
+    /// [`serve`](Self::serve)s `snapshot`, and if this serve starts an epoch, gives the epoch's token slots `writer`.
+    /// A later serve in the same epoch keeps the first writer, made from the same vault identity: only a refusal that
+    /// ends the epoch can follow a change of identity.
+    pub fn serve_writing_through(&self, snapshot: ServingSnapshot, writer: Arc<dyn AccountWriter>) {
+        self.serve_in_epoch(snapshot, Some(writer));
+    }
+
+    fn serve_in_epoch(&self, snapshot: ServingSnapshot, writer: Option<Arc<dyn AccountWriter>>) {
         let mut current = self.current.write().unwrap_or_else(PoisonError::into_inner);
-        let (snapshot, dropped) = snapshot.in_epoch(&current.epoch, &current.slots);
+        let current = &mut *current;
+        let slots = current
+            .slots
+            .get_or_insert_with(|| Arc::new(writer.map_or_else(TokenSlots::new, TokenSlots::with_writer)));
+        let (snapshot, dropped) = snapshot.in_epoch(&current.epoch, slots);
         // A receiver whose sender is gone is a snapshot already dropped; forget it so the list does not grow.
         current
             .served
@@ -377,7 +394,7 @@ impl SnapshotHolder {
         } else {
             std::mem::replace(&mut current.epoch, CancellationToken::new()).cancel();
             // Closed, not only replaced: a request still running on a withdrawn snapshot must not put a token back.
-            std::mem::replace(&mut current.slots, Arc::new(TokenSlots::new())).close();
+            current.slots.take().inspect(|slots| slots.close());
             std::mem::take(&mut current.served)
         };
         current.admission = Admission::Refuse(reason);

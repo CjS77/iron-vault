@@ -3,7 +3,8 @@
 //! the checks before any notice, the consent URL, the pasted address, the token request, the account proof, and the
 //! account record written under a new name. A test provider answers for the shipped definitions' real hosts, which the
 //! login's upstream client resolves to it, and for a definition the owner wrote. No response, notice or log line may hold
-//! the code, the verifier, a token or the client secret.
+//! the code, the verifier, a token or the client secret. Last, the account a login wrote is refreshed through the
+//! service's own token slots, which write the rotated refresh token into its vault.
 
 #![cfg(target_os = "linux")]
 
@@ -25,8 +26,9 @@ use iron_vault::admin::protocol::{
 use iron_vault::admin::server::Limits;
 use iron_vault::service_context::ServiceContext;
 use iron_vault::service_state::ServiceState;
+use iron_vault::serving_snapshot::Admission;
 use iron_vault::upstream::client::UpstreamClient;
-use iron_vault_kinds::{CredentialMaterial, OAuthClient};
+use iron_vault_kinds::{CredentialMaterial, OAuthClient, RefreshMarker};
 use iron_vault_policy::{CredentialName, Port, ProviderDefinition};
 use iron_vault_store::{CredentialRecord, PermittedOrigins, RecordId, StateFileName};
 use secrecy::{ExposeSecret, SecretString};
@@ -736,4 +738,44 @@ async fn a_written_record_whose_config_check_fails_is_logged_as_a_login_not_a_re
         logs.text()
     );
     assert_no_login_secret(&logged_in, &logs, &provider);
+}
+
+#[tokio::test]
+async fn a_github_app_account_refreshes_through_the_services_token_slots() {
+    let fixture = Fixture::new().await;
+    let service = fixture.ready().await;
+    let client = enroll(&service, "github_client", ProviderDefinition::shipped("github-app").unwrap()).await;
+    let user = r#"{"login":"octocat","id":583231}"#.to_owned();
+    let provider = Provider::start(fixture.ca(), token_answer(Some(""), None), user.clone()).await;
+    let request = login("github_octocat", "github_client", &[], "api.github.com", "OctoCat");
+    run(&service, &provider, request, Some(consented)).await.result();
+    let rotated = r#"{"access_token":"ROTATED-ACCESS-9a41","expires_in":28800,"refresh_token":"ROTATED-REFRESH-5c2e"}"#;
+    let provider = Provider::start(fixture.ca(), rotated.to_owned(), user).await;
+    let Admission::Serve(snapshot) = service.holder().load() else {
+        panic!("the service is not serving");
+    };
+    let (account, client_record) = (
+        record_named(&fixture, "github_octocat").unwrap(),
+        record_named(&fixture, "github_client").unwrap(),
+    );
+    assert_eq!(client_record.id(), client);
+
+    // A rotating provider is refreshed only by a set that can write the token it retires, so a set with no writer
+    // would answer `token_unavailable` here.
+    let sender = (provider.clients)().unwrap();
+    let acquired = snapshot.token_slots().acquire(&account, &client_record, &sender).await.unwrap();
+
+    assert_eq!(acquired.token().expose_secret(), "ROTATED-ACCESS-9a41");
+    let requests = provider.requests();
+    let [refresh] = requests.as_slice() else {
+        panic!("expected one refresh request: {requests:?}");
+    };
+    assert!(refresh.head.starts_with("POST /login/oauth/access_token "), "{}", refresh.head);
+    let stored = record_named(&fixture, "github_octocat").unwrap();
+    let CredentialMaterial::OAuthAccount(stored) = stored.material() else {
+        panic!("not an account record: {:?}", stored.kind());
+    };
+    assert_eq!(stored.refresh_token().expose_secret(), "ROTATED-REFRESH-5c2e");
+    assert_eq!(stored.marker(), RefreshMarker::Clear);
+    assert_eq!(record_named(&fixture, "github_octocat").unwrap().id(), account.id());
 }

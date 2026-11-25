@@ -1968,8 +1968,8 @@ async fn reload_aborted_mid_check(fixture: &Fixture) -> (Arc<ServiceContext<Gate
         async move { service.recheck(ServiceEvent::Reload).await }
     });
     tokio::time::timeout(WAIT, reached).await.unwrap().unwrap();
-    // The context's copy, and the vault the held task opened.
-    assert_eq!(identity.strong_count(), 2);
+    // The context's copy, the epoch's account writer, and the vault the held task opened.
+    assert_eq!(identity.strong_count(), 3);
     recheck.abort();
     assert!(recheck.await.unwrap_err().is_cancelled());
     (service, identity, release)

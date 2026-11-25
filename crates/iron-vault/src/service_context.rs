@@ -35,6 +35,7 @@
 //! kept stay open, so re-entering Ready after a reload or an approval lets the requests admitted before it finish on
 //! the old snapshot ([config approval: open question 1](../../../design/config-approval.md#open-questions)).
 
+mod account_writer;
 mod approval;
 mod approver_change;
 mod approver_list;
@@ -95,6 +96,7 @@ use crate::standing::{CredentialStanding, RouteFault};
 use crate::trusted_path::ExpectedOwner;
 use crate::trusted_path_report::ServicePaths;
 use crate::unlock_handoff::HANDOFF_PATH;
+use account_writer::VaultWriter;
 use host_unlock::tries_host_unlock;
 use reminder::{ReminderSchedule, SharedSchedule, with_schedule};
 use serving::Serving;
@@ -786,6 +788,7 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
             locks: Arc::clone(&self.locks),
             holder: Arc::clone(&self.holder),
             reminders: Arc::clone(&self.reminders),
+            service_wide: Arc::clone(&self.service_wide),
         }
     }
 
@@ -908,6 +911,8 @@ struct Settler<F> {
     locks: Arc<ServiceLocks>,
     holder: Arc<SnapshotHolder>,
     reminders: SharedSchedule,
+    /// The context's service-wide lock, which the epoch's account writer tries before each refresh write.
+    service_wide: Arc<Mutex<()>>,
 }
 
 impl<F: StoreFs + Send + Sync + 'static> Settler<F> {
@@ -1005,6 +1010,7 @@ impl<F: StoreFs + Send + Sync + 'static> Settler<F> {
 
     /// Checking to Ready: the log switch when the check opened a new destination, the listener rebuild, then the
     /// snapshot, then the state. The switch comes first, so every record of the activation is in the new destination.
+    /// A refresh writes account records with the kept identity, the one the check opened the vault with.
     async fn enter_ready(
         &self,
         inner: &mut Inner,
@@ -1038,10 +1044,24 @@ impl<F: StoreFs + Send + Sync + 'static> Settler<F> {
             .for_each(|error| tracing::warn!("approved request listener not open: {error}"));
         inner.listener_failures = listener_failure::failures(&failures, config.listeners().keys());
         inner.serving = Some(serving);
-        self.holder.serve(snapshot);
+        // Every path into Checking keeps the identity first, so it is always there.
+        match inner.identity.clone() {
+            Some(identity) => self.holder.serve_writing_through(snapshot, Arc::new(self.account_writer(identity))),
+            None => self.holder.serve(snapshot),
+        }
         inner.open = Some(open);
         inner.state = ready;
         Ok(ready)
+    }
+
+    /// The writer a refresh stores account records through, into the vault `identity` opens.
+    fn account_writer(&self, identity: Arc<VaultIdentity>) -> VaultWriter<F> {
+        VaultWriter::new(
+            Arc::clone(&self.service_wide),
+            Arc::clone(&self.locks),
+            Arc::clone(&self.setup),
+            identity,
+        )
     }
 }
 

@@ -230,7 +230,7 @@ fn log_replaced(name: &CredentialName, old: &CurrentRecord, record_id: RecordId,
 
 /// Emits what a committed vault write did besides its change: the unindexed record files it removed first, a
 /// superseded record file it could not remove (the next vault write removes it), and the short secrets it stored.
-fn audit_write_report(report: &WriteReport, credential: &CredentialName) {
+pub(super) fn audit_write_report(report: &WriteReport, credential: &CredentialName) {
     report.short_secrets().iter().for_each(|short| {
         ShortSecretWritten {
             credential,
