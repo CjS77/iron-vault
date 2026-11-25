@@ -49,10 +49,14 @@ const PROVIDER_HOSTS: [&str; 4] = ["oauth2.googleapis.com", "github.com", "api.g
 struct Provider {
     upstream: MockUpstream,
     clients: ProviderClients,
+    /// The `id_token` the token answer carries, if any.
+    id_token: Option<String>,
 }
 
 impl Provider {
     async fn start(ca: &TestCa, token: String, user: String) -> Self {
+        let answer = serde_json::from_str::<serde_json::Value>(&token).ok();
+        let id_token = answer.and_then(|answer| answer["id_token"].as_str().map(str::to_owned));
         let script = Script::by_target("application/json", move |target| {
             let body = if target.starts_with("/user") { &user } else { &token };
             vec![Step::Chunk(body.clone().into_bytes())]
@@ -63,19 +67,23 @@ impl Provider {
             let hosts = PROVIDER_HOSTS.map(|host| (host, address));
             UpstreamClient::for_provider_tests_resolving(&trust, Duration::from_secs(5), &hosts)
         });
-        Self { upstream, clients }
+        Self {
+            upstream,
+            clients,
+            id_token,
+        }
     }
 
     fn requests(&self) -> Vec<RecordedRequest> {
         self.upstream.requests()
     }
 
-    /// The verifier the token request carried, so a test can check it never reached the owner or the log.
-    fn verifier(&self) -> String {
-        let token_request = self.requests().into_iter().next().expect("no token request");
+    /// The verifier the token request carried, if one was sent, so a test can check it never reached the owner or the log.
+    fn verifier(&self) -> Option<String> {
+        let token_request = self.requests().into_iter().next()?;
         let body = String::from_utf8(token_request.body).unwrap();
         let verifier = url::form_urlencoded::parse(body.as_bytes()).find(|(key, _)| key == "code_verifier");
-        verifier.expect("no code_verifier").1.into_owned()
+        Some(verifier.expect("no code_verifier").1.into_owned())
     }
 }
 
@@ -97,24 +105,29 @@ fn google_claims(email: &str, audience: &str) -> serde_json::Value {
     })
 }
 
-/// A token answer granting `scope`, with an `id_token` when one is given.
-fn token_answer(scope: &str, id_token: Option<String>) -> String {
+/// A token answer granting `scope`, or with no `scope` field when it is `None`, with an `id_token` when one is given.
+fn token_answer(scope: Option<&str>, id_token: Option<String>) -> String {
     let mut answer = serde_json::json!({
         "access_token": ACCESS_TOKEN,
         "expires_in": 3599,
         "refresh_token": REFRESH_TOKEN,
-        "scope": scope,
         "token_type": "Bearer",
     });
+    if let Some(scope) = scope {
+        answer["scope"] = scope.into();
+    }
     if let Some(id_token) = id_token {
         answer["id_token"] = id_token.into();
     }
     answer.to_string()
 }
 
+/// The scopes Google reports granting for [`GMAIL`], in order: it reports `email` as the userinfo scope.
+const GOOGLE_GRANTED: [&str; 3] = [GMAIL, "https://www.googleapis.com/auth/userinfo.email", "openid"];
+
 fn google_answer(email: &str) -> String {
     let scope = format!("{GMAIL} openid https://www.googleapis.com/auth/userinfo.email");
-    token_answer(&scope, Some(jwt(&google_claims(email, CLIENT_ID))))
+    token_answer(Some(&scope), Some(jwt(&google_claims(email, CLIENT_ID))))
 }
 
 /// A definition the owner wrote, served by the test provider on `port`, with Basic client authentication.
@@ -320,16 +333,23 @@ fn assert_account_record(fixture: &Fixture, credential: &str, client: RecordId, 
     assert_eq!(held, scopes);
 }
 
-/// The login's secrets appear nowhere the owner or the log can see.
-fn assert_no_login_secret(shown: &str, logs: &Captured, verifier: Option<&str>) {
-    let text = logs.text();
-    [CODE, ACCESS_TOKEN, REFRESH_TOKEN, CLIENT_SECRET]
+/// The login's secrets appear nowhere the owner or the log can see. The state is in the consent URL by design, so it is
+/// looked for only in the log and the response.
+fn assert_no_login_secret(logged_in: &LoggedIn, logs: &Captured, provider: &Provider) {
+    let (text, shown) = (logs.text(), logged_in.shown());
+    let fixed = [CODE, ACCESS_TOKEN, REFRESH_TOKEN, CLIENT_SECRET].map(str::to_owned);
+    fixed
         .into_iter()
-        .chain(verifier)
+        .chain(provider.verifier())
+        .chain(provider.id_token.clone())
         .for_each(|secret| {
-            assert!(!shown.contains(secret), "{secret} was shown:\n{shown}");
-            assert!(!text.contains(secret), "{secret} reached the log:\n{text}");
+            assert!(!shown.contains(&secret), "{secret} was shown:\n{shown}");
+            assert!(!text.contains(&secret), "{secret} reached the log:\n{text}");
         });
+    if let Some(state) = logged_in.consent.as_ref().map(|consent| param(consent, "state")) {
+        assert!(!text.contains(&state), "the state reached the log:\n{text}");
+        assert!(!format!("{:?}", logged_in.response).contains(&state), "{logged_in:?}");
+    }
 }
 
 /// The audit events `event` about `credential`.
@@ -394,7 +414,7 @@ async fn google_signs_in_by_its_id_token_and_writes_the_account_record() {
     ]
     .iter()
     .for_each(|field| assert!(body.contains(*field), "{body}"));
-    assert_account_record(&fixture, "gmail_naomi", client, &[GMAIL]);
+    assert_account_record(&fixture, "gmail_naomi", client, &GOOGLE_GRANTED);
     assert_eq!(
         service.state().await,
         ServiceState::Ready,
@@ -410,7 +430,7 @@ async fn google_signs_in_by_its_id_token_and_writes_the_account_record() {
         (event["client"].as_str(), event["outcome"].as_str()),
         (Some("google_client"), Some("added"))
     );
-    assert_no_login_secret(&logged_in.shown(), &logs, Some(&provider.verifier()));
+    assert_no_login_secret(&logged_in, &logs, &provider);
 }
 
 #[tokio::test]
@@ -420,7 +440,7 @@ async fn a_github_app_signs_in_by_its_account_request() {
     let service = fixture.ready().await;
     let client = enroll(&service, "github_client", ProviderDefinition::shipped("github-app").unwrap()).await;
     let user = r#"{"login":"octocat","id":583231,"name":"The Octocat"}"#.to_owned();
-    let provider = Provider::start(fixture.ca(), token_answer("", None), user).await;
+    let provider = Provider::start(fixture.ca(), token_answer(Some(""), None), user).await;
     let request = login("github_octocat", "github_client", &[], "api.github.com", "OctoCat");
 
     let logged_in = run(&service, &provider, request, Some(consented)).await;
@@ -441,7 +461,7 @@ async fn a_github_app_signs_in_by_its_account_request() {
     let bearer = format!("authorization: bearer {}", ACCESS_TOKEN.to_ascii_lowercase());
     assert!(account.head.to_ascii_lowercase().contains(&bearer), "{}", account.head);
     assert_account_record(&fixture, "github_octocat", client, &[]);
-    assert_no_login_secret(&logged_in.shown(), &logs, Some(&provider.verifier()));
+    assert_no_login_secret(&logged_in, &logs, &provider);
 }
 
 #[tokio::test]
@@ -450,7 +470,7 @@ async fn a_written_definition_sends_the_client_credentials_by_basic_authenticati
     let fixture = Fixture::new().await;
     let service = fixture.ready().await;
     let user = r#"{"id":"u-17","login":"naomi"}"#.to_owned();
-    let provider = Provider::start(fixture.ca(), token_answer("read", None), user).await;
+    let provider = Provider::start(fixture.ca(), token_answer(Some("read"), None), user).await;
     let client = enroll(&service, "acme_client", &acme_definition(provider.upstream.port())).await;
     let request = login("acme_naomi", "acme_client", &["read"], "api.acme.example", "naomi");
 
@@ -471,7 +491,7 @@ async fn a_written_definition_sends_the_client_credentials_by_basic_authenticati
         "the secret was also in the body"
     );
     assert_account_record(&fixture, "acme_naomi", client, &["read"]);
-    assert_no_login_secret(&logged_in.shown(), &logs, Some(&provider.verifier()));
+    assert_no_login_secret(&logged_in, &logs, &provider);
 }
 
 /// A login refused at the pasted address, which sends no provider request and writes nothing.
@@ -488,6 +508,7 @@ async fn refused_at_the_paste(credential: &str, paste: Paste) -> LoggedIn {
         provider.requests()
     );
     assert!(record_named(&fixture, credential).is_none());
+    assert_no_login_secret(&logged_in, &captured_logs(), &provider);
     logged_in
 }
 
@@ -500,7 +521,6 @@ async fn a_pasted_address_with_another_state_ends_the_login() {
 
     assert_eq!(logged_in.error(), ErrorCode::StateMismatch);
     assert_eq!(refusal_reason(&logs, "gmail_state"), ErrorCode::StateMismatch.name());
-    assert_no_login_secret(&logged_in.shown(), &logs, None);
 }
 
 #[tokio::test]
@@ -533,14 +553,14 @@ async fn refused_after_redemption(credential: &str, answer: String, account: &st
     assert!(record_named(&fixture, credential).is_none());
     assert!(events_for(&logs, "credential.login", credential).is_empty());
     assert_eq!(refusal_reason(&logs, credential), logged_in.error().name());
-    assert_no_login_secret(&logged_in.shown(), &logs, Some(&provider.verifier()));
+    assert_no_login_secret(&logged_in, &logs, &provider);
     logged_in
 }
 
 #[tokio::test]
 async fn an_id_token_for_another_client_is_refused() {
     let scope = format!("{GMAIL} openid");
-    let answer = token_answer(&scope, Some(jwt(&google_claims("naomi@example.com", "another-client"))));
+    let answer = token_answer(Some(&scope), Some(jwt(&google_claims("naomi@example.com", "another-client"))));
 
     let logged_in = refused_after_redemption("gmail_aud", answer, "naomi@example.com").await;
 
@@ -556,7 +576,7 @@ async fn another_account_than_the_one_asked_for_is_refused() {
 
 #[tokio::test]
 async fn a_requested_scope_left_ungranted_is_refused() {
-    let answer = token_answer("openid email", Some(jwt(&google_claims("naomi@example.com", CLIENT_ID))));
+    let answer = token_answer(Some("openid email"), Some(jwt(&google_claims("naomi@example.com", CLIENT_ID))));
 
     let logged_in = refused_after_redemption("gmail_scopes", answer, "naomi@example.com").await;
 
@@ -654,7 +674,66 @@ async fn an_account_another_record_holds_with_the_same_client_is_refused() {
 
     assert_eq!(logged_in.error(), ErrorCode::AccountTaken);
     assert!(record_named(&fixture, "gmail_second").is_none());
-    assert_account_record(&fixture, "gmail_first", client, &[GMAIL]);
+    assert_account_record(&fixture, "gmail_first", client, &GOOGLE_GRANTED);
     assert_eq!(refusal_reason(&logs, "gmail_second"), ErrorCode::AccountTaken.name());
     assert_eq!(service.state().await, ServiceState::Ready);
+}
+
+#[tokio::test]
+async fn an_answer_without_scope_grants_the_requested_scopes() {
+    let logs = captured_logs();
+    let fixture = Fixture::new().await;
+    let service = fixture.ready().await;
+    let client = enroll(&service, "google_client", ProviderDefinition::shipped("google").unwrap()).await;
+    let answer = token_answer(None, Some(jwt(&google_claims("naomi@example.com", CLIENT_ID))));
+    let provider = Provider::start(fixture.ca(), answer, String::new()).await;
+    let request = login(
+        "gmail_unscoped",
+        "google_client",
+        &[GMAIL],
+        "gmail.googleapis.com",
+        "naomi@example.com",
+    );
+
+    let logged_in = run(&service, &provider, request, Some(consented)).await;
+
+    assert!(logged_in.result().scopes.is_empty(), "{logged_in:?}");
+    assert_account_record(&fixture, "gmail_unscoped", client, &[GMAIL]);
+    assert_no_login_secret(&logged_in, &logs, &provider);
+}
+
+#[tokio::test]
+async fn a_written_record_whose_config_check_fails_is_logged_as_a_login_not_a_refusal() {
+    let logs = captured_logs();
+    let fixture = Fixture::new().await;
+    let service = fixture.ready().await;
+    let client = enroll(&service, "google_client", ProviderDefinition::shipped("google").unwrap()).await;
+    let provider = Provider::start(fixture.ca(), google_answer("naomi@example.com"), String::new()).await;
+    // The signature no longer matches, so the config check after the write fails.
+    let config = fixture.path("etc/config.toml");
+    fs::write(
+        &config,
+        format!("{}\n# edited after approval\n", fs::read_to_string(&config).unwrap()),
+    )
+    .unwrap();
+    let request = login(
+        "gmail_inactive",
+        "google_client",
+        &[GMAIL],
+        "gmail.googleapis.com",
+        "naomi@example.com",
+    );
+
+    let logged_in = run(&service, &provider, request, Some(consented)).await;
+
+    assert_eq!(logged_in.error(), ErrorCode::CommittedNotActive, "{logged_in:?}");
+    assert_ne!(service.state().await, ServiceState::Ready);
+    assert_account_record(&fixture, "gmail_inactive", client, &GOOGLE_GRANTED);
+    assert_eq!(events_for(&logs, "credential.login", "gmail_inactive").len(), 1, "{}", logs.text());
+    assert!(
+        events_for(&logs, "credential.login-refused", "gmail_inactive").is_empty(),
+        "{}",
+        logs.text()
+    );
+    assert_no_login_secret(&logged_in, &logs, &provider);
 }

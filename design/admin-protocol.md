@@ -768,7 +768,7 @@ name or a fixed byte. Errors specific to `login`:
 | `address-invalid` | the pasted address does not parse, is not at the redirect, or lacks exactly one `state` and one `code` |
 | `state-mismatch` | the pasted address's `state` is not the one the service made |
 | `consent-refused` | the pasted address carries an `error`: the owner or the provider refused consent; the message is fixed |
-| `provider-request-failed` | the token request or the account request failed, was refused, or its response did not parse; the message names the request (token or account) and the HTTP status or error kind, never a response byte |
+| `provider-request-failed` | the token request or the account request failed, was refused, or its response did not parse, or its answer has no refresh token; the message names the request (token or account) and the HTTP status or error kind, never a response byte |
 | `account-unverified` | the response does not verify an account: no `id_token`, a claim that fails a check, or no subject in the account response |
 | `account-mismatch` | the verified display name is not the requested account, ignoring ASCII case |
 | `scopes-missing` | the provider granted fewer scopes than requested; the message names the missing ones |
@@ -1092,7 +1092,7 @@ the message itself, and neither the code nor the message ever contains owner inp
 | `55` | `address-invalid` | `login`: the pasted address does not parse, is not at the redirect, or lacks exactly one `state` and one `code`; the message names the rule, never the address |
 | `56` | `state-mismatch` | `login`: the pasted address's `state` is not the one the service made; there is no second try |
 | `57` | `consent-refused` | `login`: the pasted address carries an `error`; the message is fixed and never repeats the pasted value, which is owner input |
-| `58` | `provider-request-failed` | `login`: the token request or the account request failed, was refused, or its response did not parse; the message names the request (token or account) and the HTTP status or error kind, never a response byte |
+| `58` | `provider-request-failed` | `login`: the token request or the account request failed, was refused, or its response did not parse, or its answer has no refresh token; the message names the request (token or account) and the HTTP status or error kind, never a response byte |
 | `59` | `account-unverified` | `login`: the provider's response does not verify an account ([oauth.md](oauth.md#login) step 5) |
 | `60` | `account-mismatch` | `login`: the verified display name is not the requested account, ignoring ASCII case |
 | `61` | `scopes-missing` | `login`: the provider granted fewer scopes than requested; the message names the missing ones |

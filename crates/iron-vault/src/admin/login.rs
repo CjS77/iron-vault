@@ -74,9 +74,12 @@ impl<F: StoreFs + Send + Sync + 'static> AdminHandler for Login<F> {
     }
 }
 
-/// Why a login ended without writing: the error it answers, or the exchange fault that closed it.
+/// Why a login ended without success: the error it answers, or the exchange fault that closed it.
 enum Stop {
+    /// Nothing was written.
     Refused(ErrorCode, String),
+    /// The record was committed, and `credential.login` logged, but the login did not end in Ready.
+    Written(ErrorCode, String),
     Exchange(ExchangeError),
 }
 
@@ -90,15 +93,6 @@ fn refused(code: ErrorCode, message: impl Into<String>) -> Stop {
     Stop::Refused(code, message.into())
 }
 
-/// The request's arguments, borrowed.
-struct Arguments<'a> {
-    name: &'a str,
-    client: &'a str,
-    scopes: &'a [String],
-    origins: &'a [super::protocol::RequestedOrigin],
-    account: &'a str,
-}
-
 /// What the checks before any notice established, kept across the paste prompt. Nothing here is secret.
 struct Checked {
     name: CredentialName,
@@ -110,45 +104,17 @@ struct Checked {
     account: String,
 }
 
-/// A checked login, ready to send the owner to the provider.
-struct Prepared {
-    checked: Checked,
-    verifier: PkceVerifier,
-    state: LoginState,
-    consent: Url,
-}
-
-/// A redeemed code whose account checks passed.
-struct Redeemed {
-    tokens: TokenResponse,
-    account: VerifiedAccount,
-}
-
 impl<F: StoreFs + Send + Sync + 'static> Login<F> {
     /// Runs the login and logs `credential.login-refused` when it ends without writing; the write logs its own success.
     async fn run(&self, request: AdminRequest, exchange: &mut Exchange) -> Result<AdminResponse, ExchangeError> {
-        let AdminRequest::Login {
-            name,
-            client,
-            scopes,
-            origins,
-            account,
-        } = request
-        else {
+        let AdminRequest::Login { name, client, .. } = &request else {
             return Ok(error(ErrorCode::CredentialInvalid, "the request is not `login`".to_owned()));
         };
-        let arguments = Arguments {
-            name: &name,
-            client: &client,
-            scopes: &scopes,
-            origins: &origins,
-            account: &account,
-        };
-        let ended = self.login(&arguments, exchange).await;
         let (credential, client) = (
             CredentialName::try_from(name.as_str()).ok(),
             CredentialName::try_from(client.as_str()).ok(),
         );
+        let ended = self.login(&request, exchange).await;
         let log = |reason: &str| {
             LoginRefused {
                 credential: credential.as_ref(),
@@ -163,6 +129,7 @@ impl<F: StoreFs + Send + Sync + 'static> Login<F> {
                 log(code.name());
                 Ok(error(code, message))
             }
+            Err(Stop::Written(code, message)) => Ok(error(code, message)),
             Err(Stop::Exchange(fault)) => {
                 log("cancelled");
                 Err(fault)
@@ -171,13 +138,8 @@ impl<F: StoreFs + Send + Sync + 'static> Login<F> {
     }
 
     /// The exchange, steps 1 to 6 of [oauth.md § Login](../../../../design/oauth.md#login) for a new name.
-    async fn login(&self, request: &Arguments<'_>, exchange: &mut Exchange) -> Result<AdminResponse, Stop> {
-        let Prepared {
-            checked,
-            verifier,
-            state,
-            consent,
-        } = self.prepare(request).await?;
+    async fn login(&self, request: &AdminRequest, exchange: &mut Exchange) -> Result<AdminResponse, Stop> {
+        let (checked, verifier, state, consent) = self.prepare(request).await?;
         exchange
             .notice(&format!("Open this address in a browser and consent:\n{consent}\n"))
             .await?;
@@ -185,21 +147,30 @@ impl<F: StoreFs + Send + Sync + 'static> Login<F> {
         let code = read_paste(&input, checked.redirect, &state)?;
         drop(input);
         exchange.notice("exchanging the code\n").await?;
-        let redeemed = self.redeem(&checked, &code, &verifier).await?;
+        let (tokens, material) = self.redeem(&checked, &code, &verifier).await?;
         drop((code, verifier));
-        self.write(checked, redeemed).await
+        self.write(checked, tokens, material).await
     }
 
     /// Checks the state, the arguments, the client record, the scopes and the origins, then makes the verifier, the
     /// state and the consent URL.
-    async fn prepare(&self, request: &Arguments<'_>) -> Result<Prepared, Stop> {
+    async fn prepare(&self, request: &AdminRequest) -> Result<(Checked, PkceVerifier, LoginState, Url), Stop> {
+        let AdminRequest::Login {
+            name,
+            client,
+            scopes,
+            origins,
+            account,
+        } = request
+        else {
+            return Err(refused(ErrorCode::CredentialInvalid, "the request is not `login`"));
+        };
         let state = self.service.state().await;
         if !state.admin_allows(AdminOperation::VaultChange) {
             return Err(not_ready(&format!("it is {}", state_name(state))));
         }
-        let (name, origins) =
-            checked_arguments(request.name, request.origins).map_err(|rule| refused(ErrorCode::CredentialInvalid, rule))?;
-        let client = CredentialName::try_from(request.client).map_err(|error| {
+        let (name, origins) = checked_arguments(name, origins).map_err(|rule| refused(ErrorCode::CredentialInvalid, rule))?;
+        let client = CredentialName::try_from(client.as_str()).map_err(|error| {
             refused(
                 ErrorCode::ClientInvalid,
                 format!("invalid client name: {}", name_rule(error.rule())),
@@ -207,7 +178,7 @@ impl<F: StoreFs + Send + Sync + 'static> Login<F> {
         })?;
         let read = self.client(&client, &name).await?;
         let definition = read.client.provider();
-        let scopes = checked_scopes(request.scopes, definition.scopes())?;
+        let scopes = checked_scopes(scopes, definition.scopes())?;
         checked_origins(&origins, definition)?;
         let (verifier, login_state) = random_pair()?;
         let consent = consent_url(&read.client, &scopes, &verifier, &login_state);
@@ -218,14 +189,9 @@ impl<F: StoreFs + Send + Sync + 'static> Login<F> {
             redirect: definition.redirect(),
             scopes,
             origins,
-            account: request.account.to_owned(),
+            account: account.clone(),
         };
-        Ok(Prepared {
-            checked,
-            verifier,
-            state: login_state,
-            consent,
-        })
+        Ok((checked, verifier, login_state, consent))
     }
 
     /// Reads the client record from the vault, once the account record's name is free there.
@@ -237,9 +203,15 @@ impl<F: StoreFs + Send + Sync + 'static> Login<F> {
         })
     }
 
-    /// Redeems the code and checks the account with a fresh copy of the client record. The serving snapshot's
-    /// withdrawal, on a `lock` or a failed config check, ends the login at once, dropping the copy and any token.
-    async fn redeem(&self, checked: &Checked, code: &AuthorizationCode, verifier: &PkceVerifier) -> Result<Redeemed, Stop> {
+    /// Redeems the code and checks the account with a fresh copy of the client record, returning the token answer and
+    /// the account record's material. The serving snapshot's withdrawal, on a `lock` or a failed config check, ends the
+    /// login at once, dropping the copy and any token.
+    async fn redeem(
+        &self,
+        checked: &Checked,
+        code: &AuthorizationCode,
+        verifier: &PkceVerifier,
+    ) -> Result<(TokenResponse, OAuthAccount), Stop> {
         // Taken before the read, so a lock after it is still seen.
         let withdrawn = match self.service.holder().load() {
             Admission::Serve(snapshot) => snapshot.withdrawn(),
@@ -257,31 +229,21 @@ impl<F: StoreFs + Send + Sync + 'static> Login<F> {
                 Ok(account) => account,
                 Err(stop) => return Err(abandon_grant(tokens, None, stop)),
             };
-            match accepted(&tokens, &account, checked) {
-                Ok(()) => Ok(Redeemed { tokens, account }),
-                Err(stop) => Err(abandon_grant(tokens, Some(&account), stop)),
+            match accepted(&tokens, account, checked) {
+                Ok(material) => Ok((tokens, material)),
+                Err((account, stop)) => Err(abandon_grant(tokens, Some(&account), stop)),
             }
         };
         tokio::select! {
             redeemed = work => redeemed,
+            // A withdrawal after the token answer drops the new grant here, unrevoked; K-415 decides whether to revoke it.
             () = withdrawn => Err(not_ready("it left Ready during the login")),
         }
     }
 
     /// Writes the account record, then runs the config check, and answers with the verified account.
-    async fn write(&self, checked: Checked, redeemed: Redeemed) -> Result<AdminResponse, Stop> {
-        let Redeemed { tokens, account } = redeemed;
-        let refresh_token = tokens
-            .refresh_token()
-            .ok_or_else(|| failed("token", "its answer has no refresh_token".to_owned()))?;
-        let material = OAuthAccount::new(
-            SecretString::from(refresh_token.expose_secret()),
-            checked.client_record,
-            checked.scopes,
-            account.clone(),
-            RefreshMarker::Clear,
-        )
-        .map_err(|error| failed("token", format!("its answer's refresh token breaks its rule: {error}")))?;
+    async fn write(&self, checked: Checked, tokens: TokenResponse, material: OAuthAccount) -> Result<AdminResponse, Stop> {
+        let account = material.account().clone();
         let new = NewAccount {
             name: checked.name,
             client: checked.client,
@@ -295,7 +257,7 @@ impl<F: StoreFs + Send + Sync + 'static> Login<F> {
                 scopes: reported_scopes(&tokens),
                 outcome: LoginOutcome::Added,
             })),
-            Err(refusal) if not_written(&refusal) => Err(abandon_grant(tokens, Some(&account), write_refused(refusal))),
+            Err(refusal) if abandons_grant(&refusal) => Err(abandon_grant(tokens, Some(&account), write_refused(refusal))),
             Err(refusal) => Err(write_refused(refusal)),
         }
     }
@@ -453,27 +415,37 @@ async fn verified_account(
     }
 }
 
-/// Requires the verified account to be the one asked for, every requested scope granted, and a refresh token.
-fn accepted(tokens: &TokenResponse, account: &VerifiedAccount, checked: &Checked) -> Result<(), Stop> {
+/// Requires the verified account to be the one asked for, every requested scope granted, and a refresh token, then
+/// makes the account record's material. Its scopes are those the provider reported granting, or the requested ones when
+/// it reported none ([oauth.md § Records](../../../../design/oauth.md#records)). A refusal hands the account back.
+fn accepted(tokens: &TokenResponse, account: VerifiedAccount, checked: &Checked) -> Result<OAuthAccount, (VerifiedAccount, Stop)> {
     if !account.display_name().eq_ignore_ascii_case(&checked.account) {
-        return Err(refused(
-            ErrorCode::AccountMismatch,
-            format!(
-                "the provider signed in {}, not {}; nothing was written",
-                escaped(account.display_name()),
-                escaped(&checked.account)
-            ),
-        ));
+        let message = format!(
+            "the provider signed in {}, not {}; nothing was written",
+            escaped(account.display_name()),
+            escaped(&checked.account)
+        );
+        return Err((account, refused(ErrorCode::AccountMismatch, message)));
     }
     let missing = tokens.missing_scopes(&checked.scopes);
     if !missing.is_empty() {
         let missing = missing.iter().map(|scope| scope.as_str()).collect::<Vec<_>>().join(", ");
-        return Err(refused(ErrorCode::ScopesMissing, format!("the provider did not grant {missing}")));
+        return Err((
+            account,
+            refused(ErrorCode::ScopesMissing, format!("the provider did not grant {missing}")),
+        ));
     }
-    match tokens.refresh_token() {
-        Some(_) => Ok(()),
-        None => Err(failed("token", "its answer has no refresh_token".to_owned())),
-    }
+    let Some(refresh_token) = tokens.refresh_token() else {
+        return Err((account, failed("token", "its answer has no refresh_token".to_owned())));
+    };
+    let granted = tokens.scope().unwrap_or(&checked.scopes).clone();
+    let refresh_token = SecretString::from(refresh_token.expose_secret());
+    OAuthAccount::new(refresh_token, checked.client_record, granted, account.clone(), RefreshMarker::Clear).map_err(|error| {
+        (
+            account,
+            failed("token", format!("its answer breaks an account record's rule: {error}")),
+        )
+    })
 }
 
 /// The scopes the provider reported granting, within the bounds the result can carry; none when it reported none.
@@ -483,18 +455,14 @@ fn reported_scopes(tokens: &TokenResponse) -> Vec<String> {
     fits.take(MAX_SCOPES).map(|scope| scope.as_str().to_owned()).collect()
 }
 
-/// `true` when a refused write certainly left no record, so the new grant is abandoned.
-fn not_written(refusal: &VaultChangeRefusal) -> bool {
+/// `true` when a refused write certainly left no record and no record holds the account, so the new grant is abandoned.
+/// `AccountTaken` keeps it: the grant may be the one that record's refresh token belongs to
+/// ([oauth.md § Login](../../../../design/oauth.md#login) step 7).
+fn abandons_grant(refusal: &VaultChangeRefusal) -> bool {
     use VaultChangeRefusal as R;
     matches!(
         refusal,
-        R::Busy
-            | R::WrongState(_)
-            | R::NameTaken(_)
-            | R::AccountTaken { .. }
-            | R::Invalid(_)
-            | R::Failed(_)
-            | R::Uncertain { present: Some(false) }
+        R::Busy | R::WrongState(_) | R::NameTaken(_) | R::Invalid(_) | R::Failed(_) | R::Uncertain { present: Some(false) }
     )
 }
 
@@ -516,10 +484,12 @@ fn write_refused(refusal: VaultChangeRefusal) -> Stop {
                 "the account record was written, but the config check after it failed; the service is {}",
                 state_name(*state)
             );
-            return refused(ErrorCode::CommittedNotActive, message);
+            return Stop::Written(ErrorCode::CommittedNotActive, message);
         }
         // `login` plans no change to an existing record, so it never gets `UnknownCredential`, `InUse` or `UsedByRoutes`;
         // each is still no success.
+        // Committed: `credential.login` was logged at the commit, so this is no refusal.
+        R::Uncertain { present: Some(true) } => return Stop::Written(ErrorCode::VaultWriteFailed, refusal.to_string()),
         R::Failed(_)
         | R::Uncertain { .. }
         | R::ChangeUncertain { .. }
