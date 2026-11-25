@@ -1,3 +1,10 @@
+iron-vault (0.7.0~alpha-1) unstable; urgency=medium
+
+  * Add the `iron-vault login` manual page, and document the OAuth client
+    kind in the `add`, `list` and `status` pages.
+
+ -- Iron Vault maintainers <noreply@example.invalid>  Wed, 25 Nov 2026 17:41:21 +0000
+
 iron-vault (0.6.0~alpha-1) unstable; urgency=medium
 
   * No package changes; the release also publishes the container image.

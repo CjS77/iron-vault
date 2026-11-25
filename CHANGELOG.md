@@ -1,7 +1,47 @@
 # Changelog
 
 All notable changes to Iron Vault are recorded here. Versions follow [Semantic Versioning](https://semver.org/); the
-Linux package carries the same version with `~` before the pre-release tag (`0.6.0-alpha` is `0.6.0~alpha-1`).
+Linux package carries the same version with `~` before the pre-release tag (`0.7.0-alpha` is `0.7.0~alpha-1`).
+
+## [0.7.0-alpha] - 2026-11-25
+
+### Breaking changes
+
+- **Credential records written by 0.6.0-alpha cannot be read.** Records now use payload version 2, which adds the OAuth
+  kinds, and the version 1 reader is gone.
+  - **What you see:** `unlock` succeeds, but `status` shows each credential as `damaged (unreadable)`, its routes answer
+    `503`, and the log has `vault.record-damaged` for each record.
+  - **How to recover:** run `iron-vault replace NAME` for each credential with its value. `replace` does not need the
+    old record to be readable. The vault passphrase, recovery key, approvers and approved config are unchanged.
+
+### Added
+
+- **OAuth login and refresh.** `add --kind oauth-client --provider <google|github-app|FILE>` enrols an OAuth client
+  record under a sealed provider definition. `login` signs a provider account in by paste-back: you open the consent URL
+  in any browser and paste back the address it lands on, and the service redeems the code with a PKCE verifier only it
+  holds. The refresh token stays in an encrypted account record; the service refreshes the access token itself and puts
+  it in each request on a route that names the account.
+  - Provider definitions ship for Google and GitHub Apps. Neither has had a check against the real provider yet.
+  - Concurrent requests during a refresh make one provider request. A rotating refresh token (GitHub) is written to the
+    vault before it is used, so a crash mid-rotation never loses the grant.
+  - A refused refresh puts the account in `needs login`, and its routes answer `503 credential_needs_login`.
+  - `login` again over an account record replaces its grant. A change of account or client record, or an added scope
+    or origin, needs the approval passphrase.
+  - `rm` of an account record, and a grant that a refused login leaves behind, are revoked at the provider on a best
+    effort basis.
+  - `list` and `status` show each account record's verified account, scopes, and whether it needs login.
+- `iron-vault login` manual page and [OAuth recipe](book/src/cookbook/oauth.md); the
+  [provider definition reference](book/src/reference/provider-definition.md); and a
+  [v1 acceptance index](design/v1-acceptance.md) that maps each OAuth release check to its tests.
+
+### Changed
+
+- `rm` and `replace` refuse an OAuth client record that an account record names.
+
+### Dependency updates
+
+- psl: (new) => 2.1.262
+- psl-types: (new) => 2.0.11
 
 ## [0.6.0-alpha] - 2026-11-18
 
@@ -148,6 +188,7 @@ it again.
 - sha2: (new) => 0.10.9
 - tss-esapi: (new) => 7.7.0
 
+[0.7.0-alpha]: https://github.com/CjS77/iron-vault/compare/v0.6.0-alpha...v0.7.0-alpha
 [0.6.0-alpha]: https://github.com/CjS77/iron-vault/compare/v0.5.0-alpha...v0.6.0-alpha
 [0.5.0-alpha]: https://github.com/CjS77/iron-vault/compare/v0.4.0-alpha...v0.5.0-alpha
 [0.4.0-alpha]: https://github.com/CjS77/iron-vault/compare/v0.3.0-alpha...v0.4.0-alpha
