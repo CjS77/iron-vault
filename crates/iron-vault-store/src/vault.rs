@@ -159,6 +159,17 @@ pub enum VaultError {
         /// The record ID the update names.
         id: RecordId,
     },
+    /// An update in place named an OAuth client record. Its client secret and provider definition are sealed at
+    /// enrollment, so that no later edit can send the secret, or an account's access token, anywhere the owner never
+    /// enrolled: a definition with wider `resource_hosts` but the same endpoints would pass every other check. Nothing
+    /// writes a client record after enrollment, so every update in place of one is refused, even an identical one; a
+    /// new secret or definition is a new client record, which each account signs in to again
+    /// ([oauth.md § Records](../../../design/oauth.md#records)).
+    #[error("OAuth client record {id} cannot be updated in place; enroll a new client record instead")]
+    ClientRecordInPlace {
+        /// The record ID the update names.
+        id: RecordId,
+    },
     /// The material breaks its kind's rules, so no record was built.
     #[error("the credential material is invalid: {0}")]
     InvalidMaterial(KindError),

@@ -29,7 +29,7 @@
 use std::collections::BTreeSet;
 
 use iron_vault_kinds::{CredentialMaterial, OAuthAccount};
-use iron_vault_policy::CredentialName;
+use iron_vault_policy::{CredentialKind, CredentialName};
 
 use super::{Vault, VaultError, WriteReport, approval_generations, list_state_dir, record_file, refuse_partial_restore, unindexed_files};
 use crate::ErrorKindLabel;
@@ -120,8 +120,9 @@ impl Vault {
     /// An update in place changes only the record's material. It runs unattended, so it refuses a change of ID, name,
     /// kind or permitted origins: widening origins needs owner presence
     /// ([oauth.md, owner decision 2](../../../../design/oauth.md#owner-decisions-2026-11-24)), and a change of kind goes through
-    /// `replace` or `login`. It also refuses a record ID the manifest does not list and a damaged record (only `replace`
-    /// repairs one). Every refusal comes before any file is touched. The new file takes a new digest-named name, so the
+    /// `replace` or `login`. It refuses every OAuth client record, whose provider definition is sealed at enrollment
+    /// ([`VaultError::ClientRecordInPlace`]). It also refuses a record ID the manifest does not list and a damaged record
+    /// (only `replace` repairs one). Every refusal comes before any file is touched. The new file takes a new digest-named name, so the
     /// live file stays untouched until the commit. The report names any short secret in the new record.
     pub fn update_in_place(
         &mut self,
@@ -224,8 +225,8 @@ impl Vault {
         Ok(approval.map(|(state, _)| state))
     }
 
-    /// Checks that `record` may update the record under `id` in place: the manifest lists `id`, its record is healthy,
-    /// and `record` differs from it in material only.
+    /// Checks that `record` may update the record under `id` in place: the manifest lists `id`, its record is healthy and
+    /// not an OAuth client record, and `record` differs from it in material only.
     fn check_in_place(&self, id: RecordId, record: &CredentialRecord) -> Result<(), VaultError> {
         let name = self.manifest.entries().get(&id).ok_or(VaultError::UnknownRecord(id))?.name();
         let held = self
@@ -233,6 +234,9 @@ impl Vault {
             .get(name)
             .filter(|held| held.id() == id)
             .ok_or_else(|| VaultError::RecordDamaged(name.clone()))?;
+        if held.kind() == CredentialKind::OAuthClient {
+            return Err(VaultError::ClientRecordInPlace { id });
+        }
         check_material_only(held, record)
     }
 
