@@ -329,7 +329,7 @@ The service, not the CLI, decides what to prompt for, by kind:
   every rule, the public suffix check included, before any prompt; a refusal is `credential-invalid`, naming the field
   or rule. It then sends a notice of all that the record will seal: the definition in its canonical form, which names
   every endpoint, the redirect, the `authorize_params`, the mechanisms, the resource hosts and the timing, each line
-  escaped, then the origins the client secret may be sent to. Then `Client ID for <name>`, not secret, so the CLI
+  escaped, then the record's permitted origins. Then `Client ID for <name>`, not secret, so the CLI
   echoes it, and `Client secret for <name>`, secret. Like the other kinds it needs no owner presence: a client record on
   its own reaches nothing. A committed enrollment is logged as `credential.oauth-client-added` with the token
   endpoint's host, not as `credential.added`.

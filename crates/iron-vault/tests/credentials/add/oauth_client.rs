@@ -117,7 +117,7 @@ async fn a_shipped_definition_is_shown_then_sealed_with_the_typed_client_and_its
         "OAuth client shipped_google will seal this provider definition:",
         "  token = \"https://oauth2.googleapis.com/token\"",
         "  resource_hosts = [\"gmail.googleapis.com\", \"www.googleapis.com\"]",
-        "The client secret will be sent only to accounts.google.com:443, oauth2.googleapis.com:443",
+        "Its permitted origins, the only ones the record can reach: accounts.google.com:443, oauth2.googleapis.com:443",
     ]
     .iter()
     .for_each(|line| assert!(notices.contains(line), "missing {line:?} in:\n{notices}"));

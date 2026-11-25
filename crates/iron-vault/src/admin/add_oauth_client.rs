@@ -63,7 +63,7 @@ impl Enrollment {
 
 /// What the record will seal, as the owner reads it before typing the secret: the canonical definition, which names
 /// every endpoint, the redirect, the `authorize_params`, the mechanisms, the resource hosts and the timing, then the
-/// origins the secret may reach. Each line is escaped, so a definition cannot rewrite the owner's terminal.
+/// record's permitted origins, the only ones its client ID and secret can be sent to. Each line is escaped, so a definition cannot rewrite the owner's terminal.
 fn summary(name: &CredentialName, definition: &ProviderDefinition, origins: &PermittedOrigins) -> Result<String, ProviderDefinitionError> {
     let canonical = definition.to_canonical()?;
     let lines = canonical.lines().map(|line| format!("  {}\n", escaped(line))).collect::<String>();
@@ -74,7 +74,7 @@ fn summary(name: &CredentialName, definition: &ProviderDefinition, origins: &Per
         .join(", ");
     Ok(format!(
         "OAuth client {name} will seal this provider definition:\n{lines}\
-         The client secret will be sent only to {reaches}.\n"
+         Its permitted origins, the only ones the record can reach: {reaches}.\n"
     ))
 }
 
