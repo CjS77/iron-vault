@@ -44,6 +44,8 @@ assert_not_impl_any!(crate::service_context::LoginClient: Clone, Copy, Display, 
 #[cfg(target_os = "linux")]
 assert_not_impl_any!(crate::service_context::NewAccount: Clone, Copy, Debug, Display, Serialize, Deserialize<'static>);
 #[cfg(target_os = "linux")]
+assert_not_impl_any!(crate::service_context::AbandonedGrant: Clone, Copy, Debug, Display, Serialize, Deserialize<'static>);
+#[cfg(target_os = "linux")]
 assert_not_impl_any!(crate::listener_tls::ListenerTls: Clone, Copy, Display, Serialize, Deserialize<'static>);
 #[cfg(target_os = "linux")]
 assert_not_impl_any!(crate::proxy_handler::ResponseContext: Clone, Copy, Debug, Display, Serialize, Deserialize<'static>);

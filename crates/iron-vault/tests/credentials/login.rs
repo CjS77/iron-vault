@@ -38,16 +38,16 @@ use url::Url;
 use zeroize::Zeroizing;
 
 pub(super) const CLIENT_ID: &str = "LOGIN-CLIENT-2b7e.apps.example";
-const CLIENT_SECRET: &str = "LOGIN-CLIENT-SECRET-81d3f0";
+pub(super) const CLIENT_SECRET: &str = "LOGIN-CLIENT-SECRET-81d3f0";
 const CODE: &str = "LOGIN-CODE-4c19a7";
 const ACCESS_TOKEN: &str = "LOGIN-ACCESS-e05b92";
-const REFRESH_TOKEN: &str = "LOGIN-REFRESH-73fd1c";
+pub(super) const REFRESH_TOKEN: &str = "LOGIN-REFRESH-73fd1c";
 pub(super) const GMAIL: &str = "https://www.googleapis.com/auth/gmail.readonly";
 /// The hosts the test provider answers for: the shipped definitions' endpoints, and `localhost` for a written one.
 const PROVIDER_HOSTS: [&str; 4] = ["oauth2.googleapis.com", "github.com", "api.github.com", "localhost"];
 
-/// A test provider: one TLS server for every endpoint, answering the account request with `user` and any other request
-/// with `token`.
+/// A test provider: one TLS server for every endpoint, answering the account request with `user`, the revocation request
+/// with its `revoke` answer, and any other request with `token`.
 pub(super) struct Provider {
     upstream: MockUpstream,
     clients: ProviderClients,
@@ -57,10 +57,19 @@ pub(super) struct Provider {
 
 impl Provider {
     pub(super) async fn start(ca: &TestCa, token: String, user: String) -> Self {
+        Self::start_revoking(ca, token, user, "{}".to_owned()).await
+    }
+
+    /// [`start`](Self::start), answering a revocation request with `revoke` under status 200.
+    pub(super) async fn start_revoking(ca: &TestCa, token: String, user: String, revoke: String) -> Self {
         let answer = serde_json::from_str::<serde_json::Value>(&token).ok();
         let id_token = answer.and_then(|answer| answer["id_token"].as_str().map(str::to_owned));
         let script = Script::by_target("application/json", move |target| {
-            let body = if target.starts_with("/user") { &user } else { &token };
+            let body = match target {
+                _ if target.starts_with("/user") => &user,
+                _ if target.starts_with("/revoke") => &revoke,
+                _ => &token,
+            };
             vec![Step::Chunk(body.clone().into_bytes())]
         });
         let upstream = MockUpstream::start_with(ca.server_config_for_names(&PROVIDER_HOSTS), Reply::Script(script)).await;
@@ -78,6 +87,19 @@ impl Provider {
 
     pub(super) fn requests(&self) -> Vec<RecordedRequest> {
         self.upstream.requests()
+    }
+
+    pub(super) fn clients(&self) -> ProviderClients {
+        Arc::clone(&self.clients)
+    }
+
+    /// The bodies of the revocation requests the provider received, in order.
+    pub(super) fn revocations(&self) -> Vec<String> {
+        let requests = self
+            .requests()
+            .into_iter()
+            .filter(|request| request.head.starts_with("POST /revoke "));
+        requests.map(|request| String::from_utf8(request.body).unwrap()).collect()
     }
 
     /// The verifier the token request carried, if one was sent, so a test can check it never reached the owner or the log.
@@ -127,7 +149,7 @@ pub(super) fn token_answer(scope: Option<&str>, id_token: Option<String>) -> Str
 /// The scopes Google reports granting for [`GMAIL`], in order: it reports `email` as the userinfo scope.
 pub(super) const GOOGLE_GRANTED: [&str; 3] = [GMAIL, "https://www.googleapis.com/auth/userinfo.email", "openid"];
 
-fn google_answer(email: &str) -> String {
+pub(super) fn google_answer(email: &str) -> String {
     let scope = format!("{GMAIL} openid https://www.googleapis.com/auth/userinfo.email");
     token_answer(Some(&scope), Some(jwt(&google_claims(email, CLIENT_ID))))
 }
@@ -240,7 +262,7 @@ async fn run_within(
     presence: Option<&str>,
     limits: Limits,
 ) -> LoggedIn {
-    let handlers = Handlers::for_service(service).with_login_clients(service, Arc::clone(&provider.clients));
+    let handlers = Handlers::for_service(service).with_provider_clients(service, Arc::clone(&provider.clients));
     let (path, stop) = serve_admin_with(service, handlers, limits);
     let mut stream = UnixStream::connect(path).await.unwrap();
     send(&mut stream, &Frame::Request(request)).await;
@@ -553,7 +575,8 @@ async fn a_pasted_address_with_an_error_ends_the_login() {
     assert_eq!(refusal_reason(&logs, "gmail_denied"), ErrorCode::ConsentRefused.name());
 }
 
-/// A google login whose token answer is `answer`, asking for `account`; it writes nothing.
+/// A google login whose token answer is `answer`, asking for `account`; it writes nothing, and revokes the new grant
+/// only once its account is verified.
 async fn refused_after_redemption(credential: &str, answer: String, account: &str) -> LoggedIn {
     let logs = captured_logs();
     let fixture = Fixture::new().await;
@@ -562,7 +585,9 @@ async fn refused_after_redemption(credential: &str, answer: String, account: &st
     let provider = Provider::start(fixture.ca(), answer, String::new()).await;
     let request = login(credential, "google_client", &[GMAIL], "gmail.googleapis.com", account);
     let logged_in = run(&service, &provider, request, Some(consented)).await;
-    assert_eq!(provider.requests().len(), 1, "{:?}", provider.requests());
+    let verified = logged_in.error() != ErrorCode::AccountUnverified;
+    assert_eq!(provider.requests().len(), 1 + usize::from(verified), "{:?}", provider.requests());
+    assert_eq!(provider.revocations().len(), usize::from(verified));
     assert!(record_named(&fixture, credential).is_none());
     assert!(events_for(&logs, "credential.login", credential).is_empty());
     assert_eq!(refusal_reason(&logs, credential), logged_in.error().name());

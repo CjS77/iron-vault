@@ -26,6 +26,7 @@ use thiserror::Error;
 use tokio::sync::OwnedMutexGuard;
 
 use super::super::{Inner, OwnerPresence, ServiceContext, ServiceLocks, SettleGuard, Settler, log_task_crash};
+use super::grant::{AbandonedGrant, held_grant};
 use super::{NewRecord, VaultChangePlan, VaultChangeRefusal, Written, add_record, audit_write_report, change_failed};
 use crate::admin::protocol::LoginOutcome;
 use crate::audit::AuditEvent;
@@ -156,6 +157,27 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
     /// account record's, holds there: nothing, or a healthy account record. The context mutex is held across the read,
     /// so no vault write commits halfway through it.
     pub async fn login_client(&self, client: &CredentialName, name: &CredentialName) -> Result<LoginClient, LoginClientRefusal> {
+        let names = (client.clone(), name.clone());
+        self.read_vault(move |vault| read_client(vault, &names)).await
+    }
+
+    /// Reads the OAuth client record with the ID `client` as [`login_client`](Self::login_client) does, for the
+    /// revocation of an abandoned grant, which names its client record by ID; the result's `over` is `None`.
+    pub async fn grant_client(&self, client: RecordId) -> Result<LoginClient, LoginClientRefusal> {
+        self.read_vault(move |vault| {
+            let name = vault.manifest().entries().get(&client).map(|entry| entry.name().clone());
+            let name = name.ok_or_else(|| LoginClientRefusal::Failed(format!("the vault lists no record {client}")))?;
+            client_copy(vault, &name, None)
+        })
+        .await
+    }
+
+    /// Runs `read` on a vault opened for it alone, on the blocking pool, while Ready. The context mutex is held across
+    /// the read, so no vault write commits halfway through it.
+    async fn read_vault<T: Send + 'static>(
+        &self,
+        read: impl FnOnce(&Vault) -> Result<T, LoginClientRefusal> + Send + 'static,
+    ) -> Result<T, LoginClientRefusal> {
         let inner = self.inner.lock().await;
         let Some(identity) = inner
             .identity
@@ -164,8 +186,13 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
         else {
             return Err(LoginClientRefusal::WrongState(inner.state));
         };
-        let (locks, setup, names) = (Arc::clone(&self.locks), Arc::clone(&self.setup), (client.clone(), name.clone()));
-        let read = tokio::task::spawn_blocking(move || read_client(&locks, &setup.fs, identity, &names)).await;
+        let (locks, setup) = (Arc::clone(&self.locks), Arc::clone(&self.setup));
+        let read = tokio::task::spawn_blocking(move || {
+            let (vault, _) =
+                open_vault(&locks.state, &setup.fs, identity).map_err(|error| LoginClientRefusal::Failed(error.to_string()))?;
+            read(&vault)
+        })
+        .await;
         drop(inner);
         read.unwrap_or_else(|_| Err(LoginClientRefusal::Failed("the read did not finish".to_owned())))
     }
@@ -180,14 +207,26 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
             .try_lock_owned()
             .map_err(|_| VaultChangeRefusal::Busy)?;
         let written = self.write_account(service_wide, None, new, None).await;
-        written.map(|(record_id, _)| record_id)
+        written.map(|(record_id, _, _)| record_id)
+    }
+
+    /// Whether an account record in the serving snapshot holds `account` (by issuer and subject) with the client record
+    /// `client`; `None` when the service is not serving, so it cannot tell. A grant is revoked only on `Some(false)`, as
+    /// a provider may end the whole grant with one token ([oauth.md § Login](../../../../../design/oauth.md#login) step 7).
+    pub fn holds_account(&self, client: RecordId, account: &VerifiedAccount) -> Option<bool> {
+        let Admission::Serve(snapshot) = self.holder().load() else {
+            return None;
+        };
+        let names = snapshot.record_ids();
+        let mut records = names.keys().filter_map(|name| snapshot.loaded_record(name));
+        Some(records.any(|record| holds(record, client, account)))
     }
 
     /// Returns the account record, other than `name`, that holds `account`'s verified account with its client in the
     /// serving snapshot, if any. A login over a record looks before owner presence, so the owner is not asked for a
     /// change the write would refuse; the write checks again on the vault it goes through.
     pub fn served_account_holder(&self, name: &CredentialName, account: &OAuthAccount) -> Option<CredentialName> {
-        let Admission::Serve(snapshot) = self.holder.load() else {
+        let Admission::Serve(snapshot) = self.holder().load() else {
             return None;
         };
         let names = snapshot.record_ids();
@@ -203,7 +242,7 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
         checks: Option<u64>,
         new: NewAccount,
         over: Option<Over>,
-    ) -> Result<(RecordId, LoginOutcome), VaultChangeRefusal> {
+    ) -> Result<AccountChanged, VaultChangeRefusal> {
         let inner = Arc::clone(&self.inner).lock_owned().await;
         let current = |inner: &Inner| inner.state.admin_allows(AdminOperation::VaultChange) && checks.is_none_or(|at| inner.checks == at);
         let Some(identity) = inner.identity.clone().filter(|_| current(&inner)) else {
@@ -234,14 +273,15 @@ impl<F: StoreFs + Send + Sync + 'static> VaultChangePlan<'_, F> {
     ///
     /// The write checks again, on the vault it goes through, that the record is still `replaces`, and works out the
     /// outcome from it: one that needs owner presence is refused without `proof`
-    /// ([oauth.md § Login](../../../../../design/oauth.md#login) step 6).
+    /// ([oauth.md § Login](../../../../../design/oauth.md#login) step 6). An `account-changed` write hands back the grant
+    /// of the record it replaced, for the caller to revoke (step 7).
     pub async fn change_account(
         self,
         new: NewAccount,
         replaces: RecordId,
         // Taken by value, so one proof authorizes one change.
         proof: Option<OwnerPresence>,
-    ) -> Result<(RecordId, LoginOutcome), VaultChangeRefusal> {
+    ) -> Result<AccountChanged, VaultChangeRefusal> {
         let (service, service_wide, checks, summary) = self.into_parts();
         let planned = PlannedChange::Replace {
             name: new.name.clone(),
@@ -261,6 +301,10 @@ impl<F: StoreFs + Send + Sync + 'static> VaultChangePlan<'_, F> {
     }
 }
 
+/// A login's committed write that settled in Ready: the new record's ID, how it changed the record under the name, and
+/// the grant it abandoned, if any.
+pub type AccountChanged = (RecordId, LoginOutcome, Option<AbandonedGrant>);
+
 /// The record a login replaces, as the login read it, and whether owner presence was shown for the change.
 struct Over {
     record_id: RecordId,
@@ -274,6 +318,7 @@ enum AccountWritten {
         record_id: RecordId,
         outcome: LoginOutcome,
         durable: bool,
+        abandoned: Option<AbandonedGrant>,
     },
     /// The replace may have committed; the cause says why it is not known to be durable.
     Unknown(String),
@@ -289,7 +334,7 @@ impl<F: StoreFs + Send + Sync + 'static> Settler<F> {
         identity: Arc<VaultIdentity>,
         new: NewAccount,
         over: Option<Over>,
-    ) -> Result<(RecordId, LoginOutcome), VaultChangeRefusal> {
+    ) -> Result<AccountChanged, VaultChangeRefusal> {
         let (name, client) = (new.name.clone(), new.client.clone());
         let display_name = new.account.account().display_name().to_owned();
         let committed = match self.write_account_on_blocking_pool(Arc::clone(&identity), new, over).await {
@@ -298,6 +343,7 @@ impl<F: StoreFs + Send + Sync + 'static> Settler<F> {
                 record_id,
                 outcome,
                 durable,
+                abandoned,
             } => {
                 // Logged at the commit: a config check that then fails answers `committed-not-active`, though the record is
                 // durable.
@@ -308,7 +354,7 @@ impl<F: StoreFs + Send + Sync + 'static> Settler<F> {
                     outcome,
                 }
                 .emit();
-                Ok((record_id, outcome, durable))
+                Ok((record_id, outcome, durable, abandoned))
             }
             AccountWritten::Unknown(cause) => Err(cause),
         };
@@ -317,8 +363,8 @@ impl<F: StoreFs + Send + Sync + 'static> Settler<F> {
             .await
             .unwrap_or_else(|illegal| illegal.state);
         match (committed, state) {
-            (Ok((record_id, outcome, true)), ServiceState::Ready) => Ok((record_id, outcome)),
-            (Ok((_, _, false)), _) => Err(VaultChangeRefusal::Uncertain { present: Some(true) }),
+            (Ok((record_id, outcome, true, abandoned)), ServiceState::Ready) => Ok((record_id, outcome, abandoned)),
+            (Ok((_, _, false, _)), _) => Err(VaultChangeRefusal::Uncertain { present: Some(true) }),
             (Ok(_), state) => Err(VaultChangeRefusal::NotActive(state)),
             (Err(cause), state) => Err(VaultChangeRefusal::ChangeUncertain { cause, state }),
         }
@@ -350,6 +396,7 @@ fn add_account_record(locks: &ServiceLocks, fs: &impl StoreFs, identity: Arc<Vau
         record_id,
         outcome: LoginOutcome::Added,
         durable,
+        abandoned: None,
     };
     match add_record(locks, fs, identity, record, |vault| {
         account_free(vault, &new.name, client, &verified)
@@ -377,6 +424,11 @@ fn replace_account_record(
         Ok(outcome) => outcome,
         Err(refusal) => return AccountWritten::Refused(refusal),
     };
+    // Only another account or client leaves the old grant held by no record
+    // ([oauth.md § Login](../../../../../design/oauth.md#login) step 7).
+    let abandoned = (outcome == LoginOutcome::AccountChanged)
+        .then(|| held_grant(&vault, &new.name))
+        .flatten();
     let NewAccount {
         name, account, origins, ..
     } = new;
@@ -391,6 +443,7 @@ fn replace_account_record(
                 record_id,
                 outcome,
                 durable: true,
+                abandoned,
             }
         }
         Err(error) => change_failed(error).map_or_else(AccountWritten::Unknown, AccountWritten::Refused),
@@ -430,32 +483,34 @@ fn holder_of<'r>(
     client: RecordId,
     verified: &VerifiedAccount,
 ) -> Option<CredentialName> {
-    records.find_map(|record| match record.material() {
-        CredentialMaterial::OAuthAccount(held)
-            if record.name() != name
-                && held.client() == client
-                && held.account().issuer() == verified.issuer()
-                && held.account().subject() == verified.subject() =>
-        {
-            Some(record.name().clone())
-        }
-        _ => None,
-    })
+    records
+        .find(|record| record.name() != name && holds(record, client, verified))
+        .map(|record| record.name().clone())
 }
 
-/// Opens the vault, reads what the account record's name holds, and copies the client record out of it. The copy's
-/// secret is built straight from the vault's `&str`, so no plain `String` holds it.
-fn read_client(
-    locks: &ServiceLocks,
-    fs: &impl StoreFs,
-    identity: Arc<VaultIdentity>,
-    (client, name): &(CredentialName, CredentialName),
-) -> Result<LoginClient, LoginClientRefusal> {
-    let (vault, _) = open_vault(&locks.state, fs, identity).map_err(|error| LoginClientRefusal::Failed(error.to_string()))?;
+/// Whether `record` is an account record holding `verified` (by issuer and subject) with the client record `client`.
+fn holds(record: &CredentialRecord, client: RecordId, verified: &VerifiedAccount) -> bool {
+    matches!(
+        record.material(),
+        CredentialMaterial::OAuthAccount(held)
+            if held.client() == client
+                && held.account().issuer() == verified.issuer()
+                && held.account().subject() == verified.subject()
+    )
+}
+
+/// Reads what the account record's name holds in `vault`, and copies the client record out of it.
+fn read_client(vault: &Vault, (client, name): &(CredentialName, CredentialName)) -> Result<LoginClient, LoginClientRefusal> {
     let listed = vault.manifest().entries().values().any(|entry| entry.name() == name);
     let over = listed
-        .then(|| HeldAccount::read(&vault, name).ok_or_else(|| LoginClientRefusal::NotAccount(name.clone())))
+        .then(|| HeldAccount::read(vault, name).ok_or_else(|| LoginClientRefusal::NotAccount(name.clone())))
         .transpose()?;
+    client_copy(vault, client, over)
+}
+
+/// Copies the client record `client` out of `vault`. The copy's secret is built straight from the vault's `&str`, so no
+/// plain `String` holds it.
+fn client_copy(vault: &Vault, client: &CredentialName, over: Option<HeldAccount>) -> Result<LoginClient, LoginClientRefusal> {
     let record = vault.record(client).ok_or_else(|| LoginClientRefusal::Missing(client.clone()))?;
     let CredentialMaterial::OAuthClient(material) = record.material() else {
         return Err(LoginClientRefusal::NotClient(client.clone()));

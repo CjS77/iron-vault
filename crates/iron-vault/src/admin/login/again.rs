@@ -9,7 +9,8 @@
 //!
 //! The code is spent by then. When presence is refused, or nothing is written, the new grant is abandoned only for
 //! another account or client: for the same account and client, it may be the grant the record's refresh token is part
-//! of (step 7).
+//! of (step 7). A write to another account or client abandons the old grant instead, which is revoked once the write
+//! has settled.
 
 use iron_vault_kinds::{OAuthAccount, TokenResponse, VerifiedAccount};
 use iron_vault_policy::{CredentialKind, escaped};
@@ -17,6 +18,7 @@ use iron_vault_store::StoreFs;
 
 use super::super::owner_presence::{no_presence_error, require_owner_presence};
 use super::super::protocol::{AdminResponse, ErrorCode, LoginOutcome};
+use super::super::revocation::revoke;
 use super::super::server::Exchange;
 use super::{Checked, Login, Stop, ended, logged_in, refused, write_ended};
 use crate::service_context::{HeldAccount, NewAccount, OwnerPresence, VaultChangePlan, VaultChangeRefusal};
@@ -34,6 +36,7 @@ impl<F: StoreFs + Send + Sync + 'static> Login<F> {
         held: HeldAccount,
     ) -> Result<AdminResponse, Stop> {
         let account = material.account().clone();
+        let names = checked.grant_names();
         let outcome = held.outcome(&material, &checked.origins);
         // Only another account or client leaves the new grant held by no record once nothing is written.
         let abandons = outcome == LoginOutcome::AccountChanged;
@@ -49,18 +52,25 @@ impl<F: StoreFs + Send + Sync + 'static> Login<F> {
                     ErrorCode::VaultWriteFailed,
                     format!("credential {} changed during the login; nothing was written", checked.name),
                 );
-                return Err(ended(tokens, &account, abandons, stop));
+                return Err(ended(tokens, &account, names, abandons, stop));
             }
-            Err(refusal) => return Err(write_ended(refusal, tokens, &account, abandons)),
+            Err(refusal) => return Err(write_ended(refusal, tokens, &account, names, abandons)),
         };
         // Looked at before presence, so the owner is never asked for a write that `account-taken` would refuse.
         if let Some(holder) = self.service.served_account_holder(&checked.name, &material) {
-            return Err(write_ended(VaultChangeRefusal::AccountTaken { holder }, tokens, &account, abandons));
+            return Err(write_ended(
+                VaultChangeRefusal::AccountTaken { holder },
+                tokens,
+                &account,
+                names,
+                abandons,
+            ));
         }
         let proof = match outcome.needs_owner_presence() {
-            true => match presence(exchange, &plan, &held, &checked, &material).await? {
-                Ok(proof) => Some(proof),
-                Err(stop) => return Err(ended(tokens, &account, abandons, stop)),
+            // A prompt the owner left unanswered ends the login as a refusal does.
+            true => match presence(exchange, &plan, &held, &checked, &material).await {
+                Ok(Ok(proof)) => Some(proof),
+                Ok(Err(stop)) | Err(stop) => return Err(ended(tokens, &account, names, abandons, stop)),
             },
             false => None,
         };
@@ -70,10 +80,15 @@ impl<F: StoreFs + Send + Sync + 'static> Login<F> {
             account: material,
             origins: checked.origins,
         };
-        // K-415 revokes the old grant once a login to another account or client commits.
         match plan.change_account(new, held.record_id, proof).await {
-            Ok((_, outcome)) => Ok(logged_in(&account, &tokens, outcome)),
-            Err(refusal) => Err(write_ended(refusal, tokens, &account, abandons)),
+            Ok((_, outcome, abandoned)) => {
+                // Revoked after the config check, so a slow provider never holds the service-wide lock.
+                if let Some(old) = abandoned {
+                    revoke(&self.service, &self.clients, exchange, old).await;
+                }
+                Ok(logged_in(&account, &tokens, outcome))
+            }
+            Err(refusal) => Err(write_ended(refusal, tokens, &account, names, abandons)),
         }
     }
 }

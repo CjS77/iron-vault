@@ -114,15 +114,16 @@ impl Handlers {
         .with(AdminCommand::Reset, Reset::new(Arc::clone(service), drain))
     }
 
-    /// Registers `login` for `service` with its provider requests sent through the clients `clients` builds, so a test
+    /// Registers `login` and `rm` for `service` with their provider requests sent through the clients `clients` builds, so a test
     /// can trust a test CA and resolve a shipped definition's endpoints to a test provider.
     #[cfg(any(test, feature = "test-support"))]
-    pub fn with_login_clients<F: StoreFs + Send + Sync + 'static>(
+    pub fn with_provider_clients<F: StoreFs + Send + Sync + 'static>(
         self,
         service: &Arc<ServiceContext<F>>,
         clients: ProviderClients,
     ) -> Self {
-        self.with(AdminCommand::Login, Login::with_clients(Arc::clone(service), clients))
+        self.with(AdminCommand::Login, Login::with_clients(Arc::clone(service), Arc::clone(&clients)))
+            .with(AdminCommand::Rm, Rm::with_clients(Arc::clone(service), clients))
     }
 
     /// Registers `handler` for `command`, replacing any handler it had.

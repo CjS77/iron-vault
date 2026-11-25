@@ -37,6 +37,7 @@ use tokio::sync::OwnedMutexGuard;
 use super::super::{
     ApproverSecret, Inner, OpenVault, OwnerPresence, PresenceRefusal, ServiceContext, ServiceLocks, SettleGuard, Settler, log_task_crash,
 };
+use super::grant::{AbandonedGrant, held_grant};
 use super::{VaultChangeRefusal, audit_write_report, change_failed, log_committed};
 use crate::audit::corruption::open_vault;
 use crate::audit::vault::emit_commit_uncertain;
@@ -102,7 +103,8 @@ impl Write {
 
 /// What the write left on disk, from the blocking task.
 enum Written {
-    Committed(CredentialChanged),
+    /// Committed, with the grant of the account record an `rm` removed.
+    Committed(CredentialChanged, Option<AbandonedGrant>),
     /// It may have committed; the cause says why it is not known to be durable.
     Uncertain(String),
     /// Nothing changed.
@@ -225,6 +227,21 @@ impl<'a, F: StoreFs + Send + Sync + 'static> VaultChangePlan<'a, F> {
         // Taken by value, so one proof authorizes one change.
         _proof: OwnerPresence,
     ) -> Result<CredentialChanged, VaultChangeRefusal> {
+        self.commit(material).await.map(|(changed, _)| changed)
+    }
+
+    /// Writes the planned removal as [`change_credential`](Self::change_credential) does, and hands back the grant of
+    /// the OAuth account record it removed, for the caller to revoke once the change has settled in Ready
+    /// ([oauth.md § Removal](../../../../../design/oauth.md#removal)). Any other kind of record has none.
+    pub async fn remove_credential(
+        self,
+        // Taken by value, so one proof authorizes one change.
+        _proof: OwnerPresence,
+    ) -> Result<Option<AbandonedGrant>, VaultChangeRefusal> {
+        self.commit(None).await.map(|(_, grant)| grant)
+    }
+
+    async fn commit(self, material: Option<CredentialMaterial>) -> Result<(CredentialChanged, Option<AbandonedGrant>), VaultChangeRefusal> {
         let Self {
             service,
             service_wide,
@@ -280,14 +297,14 @@ impl<F: StoreFs + Send + Sync + 'static> Settler<F> {
         identity: Arc<VaultIdentity>,
         write: Write,
         summary: &VaultChangeSummary,
-    ) -> Result<CredentialChanged, VaultChangeRefusal> {
+    ) -> Result<(CredentialChanged, Option<AbandonedGrant>), VaultChangeRefusal> {
         let committed = match self.write_on_blocking_pool(Arc::clone(&identity), write).await {
             Written::Refused(refusal) => return Err(refusal),
-            Written::Committed(changed) => {
+            Written::Committed(changed, grant) => {
                 // Logged at the commit: a config check that then fails answers `committed-not-active`, which carries no
                 // record ID, although the change is durable.
                 log_committed(summary, &changed);
-                Ok(changed)
+                Ok((changed, grant))
             }
             Written::Uncertain(cause) => Err(cause),
         };
@@ -333,6 +350,11 @@ fn write_record(locks: &ServiceLocks, fs: &impl StoreFs, identity: Arc<VaultIden
         Err(error) => return Written::Refused(VaultChangeRefusal::Failed(error.to_string())),
     };
     let credential = write.name().clone();
+    // Copied before the removal, from the vault the removal goes through, so it is the record removed.
+    let grant = match &write {
+        Write::Remove(name) => held_grant(&vault, name),
+        Write::Replace { .. } => None,
+    };
     let written = match write {
         Write::Remove(name) => vault
             .remove(&locks.state, fs, &name)
@@ -345,7 +367,7 @@ fn write_record(locks: &ServiceLocks, fs: &impl StoreFs, identity: Arc<VaultIden
     match written.inspect_err(emit_commit_uncertain) {
         Ok((changed, report)) => {
             audit_write_report(&report, &credential);
-            Written::Committed(changed)
+            Written::Committed(changed, grant)
         }
         Err(error) => change_failed(error).map_or_else(Written::Uncertain, Written::Refused),
     }

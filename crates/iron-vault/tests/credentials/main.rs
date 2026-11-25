@@ -16,4 +16,5 @@ mod damaged_neighbours;
 mod login;
 mod login_again;
 mod replace;
+mod revocation;
 mod rm;

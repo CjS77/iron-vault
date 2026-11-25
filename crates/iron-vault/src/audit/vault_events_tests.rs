@@ -17,6 +17,7 @@ use super::tests::{approver, assert_names_the_approver, record_of};
 use super::vault::*;
 use super::{AuditEvent, EventName, RequestId};
 use crate::admin::protocol::{AdminCommand, FrameError};
+use crate::admin::revocation::RevocationFailure;
 use crate::hardening::{LockUnavailable, MemoryProtection};
 use crate::peer::PeerIdentity;
 use crate::service_context::{DenialKind, TpmStatus, UnlockRefusal};
@@ -371,7 +372,7 @@ fn a_wrong_state_unlock_refusal_is_recorded() {
 }
 
 /// Every event of this module, for the test that no event records a constant field.
-pub(super) const NAMES: [EventName; 30] = [
+pub(super) const NAMES: [EventName; 32] = [
     AdminCommandRead::NAME,
     AdminRefused::NAME,
     VaultInitialized::NAME,
@@ -391,6 +392,8 @@ pub(super) const NAMES: [EventName; 30] = [
     RefreshFailed::NAME,
     RefreshWriteFailed::NAME,
     CredentialNeedsLogin::NAME,
+    CredentialRevoked::NAME,
+    CredentialRevokeFailed::NAME,
     ShortSecretWritten::NAME,
     CommitUncertain::NAME,
     RecordDamaged::NAME,
@@ -421,6 +424,7 @@ pub(super) fn emit_every_event() {
     }
     .emit();
     emit_refresh_events(&name);
+    emit_revocation_events(&name);
     [None, Some(PeerIdentity::for_test(1, 1, 1))].into_iter().for_each(|peer| {
         AdminRefused {
             refusal: AdminRefusal::Busy,
@@ -827,4 +831,63 @@ fn token_slot_events_name_the_records_and_fixed_labels_only() {
         record_of(needs_login, "WARN", &["credential", "client", "cause"])["cause"],
         "refused"
     );
+}
+
+/// Emits the revocation events, each optional field both set and left out.
+fn emit_revocation_events(name: &CredentialName) {
+    [Some(name), None].into_iter().for_each(|client| {
+        CredentialRevoked { credential: name, client }.emit();
+    });
+    [RevocationFailure::NotDelivered, RevocationFailure::Refused(400)]
+        .into_iter()
+        .for_each(|failure| {
+            CredentialRevokeFailed {
+                credential: name,
+                client: Some(name),
+                failure,
+            }
+            .emit();
+        });
+}
+
+#[test]
+fn revocation_events_name_the_records_and_fixed_labels_only() {
+    let (account, client): (CredentialName, CredentialName) = ("mail".parse().unwrap(), "google-client".parse().unwrap());
+    let revoked = record_of(
+        CredentialRevoked {
+            credential: &account,
+            client: Some(&client),
+        },
+        "INFO",
+        &["credential", "client"],
+    );
+    assert_eq!(
+        (revoked["credential"].as_str(), revoked["client"].as_str()),
+        (Some("mail"), Some("google-client"))
+    );
+    let unnamed = CredentialRevoked {
+        credential: &account,
+        client: None,
+    };
+    record_of(unnamed, "INFO", &["credential"]);
+    let failed = |failure| CredentialRevokeFailed {
+        credential: &account,
+        client: Some(&client),
+        failure,
+    };
+    let refused = record_of(
+        failed(RevocationFailure::Refused(400)),
+        "WARN",
+        &["credential", "client", "failure", "provider_status"],
+    );
+    assert_eq!(
+        (refused["failure"].as_str(), refused["provider_status"].as_u64()),
+        (Some("refused"), Some(400))
+    );
+    let unsent = record_of(
+        failed(RevocationFailure::NotDelivered),
+        "WARN",
+        &["credential", "client", "failure"],
+    );
+    assert_eq!(unsent["failure"], "not_delivered");
 }

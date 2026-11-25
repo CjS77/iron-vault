@@ -16,9 +16,11 @@
 //! config check opens the vault from disk.
 
 mod account;
+mod grant;
 mod plan;
 
 pub use account::{HeldAccount, LoginClient, LoginClientRefusal, NewAccount};
+pub use grant::AbandonedGrant;
 pub use plan::{CredentialChanged, CurrentRecord, VaultChangePlan};
 
 use std::sync::Arc;

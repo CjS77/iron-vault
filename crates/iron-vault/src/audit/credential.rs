@@ -8,6 +8,7 @@ use iron_vault_store::{ErrorKindLabel, RecordId};
 
 use super::{AUDIT_TARGET, AuditEvent, EventName};
 use crate::admin::protocol::LoginOutcome;
+use crate::admin::revocation::RevocationFailure;
 use crate::standing::NeedsLoginCause;
 use crate::token_slots::RefreshFailure;
 
@@ -314,6 +315,58 @@ impl AuditEvent for RefreshFailed<'_> {
             failure = self.failure.label(),
             provider_status = self.failure.provider_status().map(u64::from),
             "an access token refresh failed",
+        );
+    }
+}
+
+/// `credential.revoked`: the provider accepted the revocation of an abandoned grant
+/// ([oauth.md § Removal](../../../../design/oauth.md#removal)).
+#[derive(Debug, Clone, Copy)]
+pub struct CredentialRevoked<'a> {
+    /// The account record that held the grant, or the login that redeemed it.
+    pub credential: &'a CredentialName,
+    /// The credential name of the client record the grant was issued to, when the vault still lists it.
+    pub client: Option<&'a CredentialName>,
+}
+
+impl AuditEvent for CredentialRevoked<'_> {
+    const NAME: EventName = EventName("credential.revoked");
+
+    fn emit(&self) {
+        tracing::info!(
+            target: AUDIT_TARGET,
+            event = Self::NAME.as_str(),
+            credential = self.credential.as_str(),
+            client = self.client.map(CredentialName::as_str),
+            "an abandoned grant was revoked",
+        );
+    }
+}
+
+/// `credential.revoke-failed`: an abandoned grant's revocation was not sent or not accepted, so the owner was told to
+/// revoke it at the provider. The command that abandoned it still succeeded.
+#[derive(Debug, Clone, Copy)]
+pub struct CredentialRevokeFailed<'a> {
+    /// The account record that held the grant, or the login that redeemed it.
+    pub credential: &'a CredentialName,
+    /// The credential name of the client record the grant was issued to, when the vault still lists it.
+    pub client: Option<&'a CredentialName>,
+    /// Why it failed.
+    pub failure: RevocationFailure,
+}
+
+impl AuditEvent for CredentialRevokeFailed<'_> {
+    const NAME: EventName = EventName("credential.revoke-failed");
+
+    fn emit(&self) {
+        tracing::warn!(
+            target: AUDIT_TARGET,
+            event = Self::NAME.as_str(),
+            credential = self.credential.as_str(),
+            client = self.client.map(CredentialName::as_str),
+            failure = self.failure.label(),
+            provider_status = self.failure.provider_status().map(u64::from),
+            "an abandoned grant's revocation failed",
         );
     }
 }

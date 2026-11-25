@@ -74,6 +74,8 @@ mod replace;
 #[cfg(target_os = "linux")]
 mod reset;
 #[cfg(target_os = "linux")]
+pub mod revocation;
+#[cfg(target_os = "linux")]
 mod rm;
 #[cfg(target_os = "linux")]
 pub mod server;

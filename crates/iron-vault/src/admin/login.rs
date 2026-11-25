@@ -36,12 +36,15 @@ use super::add::{checked_arguments, name_rule};
 use super::dispatch::{AdminHandler, HandlerFuture};
 use super::principal::AdminPrincipal;
 use super::protocol::{AdminRequest, AdminResponse, ErrorCode, LoginOutcome, LoginResult, MAX_SCOPE_LEN, MAX_SCOPES, OwnerInput, Prompt};
+use super::revocation::revoke_unheld;
 use super::server::{Exchange, ExchangeError};
 use super::unlock::state_name;
 use crate::audit::AuditEvent;
 use crate::audit::credential::LoginRefused;
 use crate::clock::WallClock;
-use crate::service_context::{HeldAccount, LoginClient, LoginClientRefusal, NewAccount, ServiceContext, VaultChangeRefusal};
+use crate::service_context::{
+    AbandonedGrant, HeldAccount, LoginClient, LoginClientRefusal, NewAccount, ServiceContext, VaultChangeRefusal,
+};
 use crate::service_state::AdminOperation;
 use crate::serving_snapshot::Admission;
 use crate::upstream::client::{ClientBuildError, TransportLimits, UpstreamClient};
@@ -50,6 +53,11 @@ use crate::upstream::trust::UpstreamTrust;
 /// Builds the upstream client one login sends its provider requests with. The service builds a fresh client over the
 /// built-in roots for each login, so its connections close when the login ends.
 pub type ProviderClients = Arc<dyn Fn() -> Result<UpstreamClient, ClientBuildError> + Send + Sync>;
+
+/// Provider clients over the built-in roots, as the service sends every provider request.
+pub(super) fn built_in_clients() -> ProviderClients {
+    Arc::new(|| UpstreamClient::new(&UpstreamTrust::BuiltIn, TransportLimits::default()))
+}
 
 /// `login`'s handler, acting on the running service.
 pub(super) struct Login<F> {
@@ -60,10 +68,7 @@ pub(super) struct Login<F> {
 impl<F> Login<F> {
     /// A handler whose provider requests go over the built-in roots.
     pub(super) fn new(service: Arc<ServiceContext<F>>) -> Self {
-        Self::with_clients(
-            service,
-            Arc::new(|| UpstreamClient::new(&UpstreamTrust::BuiltIn, TransportLimits::default())),
-        )
+        Self::with_clients(service, built_in_clients())
     }
 
     /// A handler whose provider requests go through the clients `clients` builds.
@@ -86,6 +91,8 @@ enum Stop {
     /// have committed, so the login is not logged as refused.
     Written(ErrorCode, String),
     Exchange(ExchangeError),
+    /// The inner stop, after a redemption whose new grant the login abandoned and revokes before it answers.
+    Abandoned(Box<AbandonedGrant>, Box<Stop>),
 }
 
 impl From<ExchangeError> for Stop {
@@ -109,6 +116,24 @@ struct Checked {
     account: String,
 }
 
+impl Checked {
+    /// What the login's new grant belongs to, kept for its revocation after `Checked` is spent on the write.
+    fn grant_names(&self) -> GrantNames {
+        GrantNames {
+            credential: self.name.clone(),
+            client: self.client_record,
+            client_name: self.client.clone(),
+        }
+    }
+}
+
+/// The account record, and the client record by ID and name, that a login's new grant belongs to.
+struct GrantNames {
+    credential: CredentialName,
+    client: iron_vault_kinds::RecordId,
+    client_name: CredentialName,
+}
+
 impl<F: StoreFs + Send + Sync + 'static> Login<F> {
     /// Runs the login and logs `credential.login-refused` when it ends without writing; the write logs its own success.
     async fn run(&self, request: AdminRequest, exchange: &mut Exchange) -> Result<AdminResponse, ExchangeError> {
@@ -119,7 +144,13 @@ impl<F: StoreFs + Send + Sync + 'static> Login<F> {
             CredentialName::try_from(name.as_str()).ok(),
             CredentialName::try_from(client.as_str()).ok(),
         );
-        let ended = self.login(&request, exchange).await;
+        let ended = match self.login(&request, exchange).await {
+            Err(Stop::Abandoned(grant, stop)) => {
+                revoke_unheld(&self.service, &self.clients, exchange, *grant).await;
+                Err(*stop)
+            }
+            other => other,
+        };
         let log = |reason: &str| {
             LoginRefused {
                 credential: credential.as_ref(),
@@ -128,18 +159,7 @@ impl<F: StoreFs + Send + Sync + 'static> Login<F> {
             }
             .emit();
         };
-        match ended {
-            Ok(response) => Ok(response),
-            Err(Stop::Refused(code, message)) => {
-                log(code.name());
-                Ok(error(code, message))
-            }
-            Err(Stop::Written(code, message)) => Ok(error(code, message)),
-            Err(Stop::Exchange(fault)) => {
-                log("cancelled");
-                Err(fault)
-            }
-        }
+        answer(ended, &log)
     }
 
     /// The exchange, steps 1 to 6 of [oauth.md § Login](../../../../design/oauth.md#login).
@@ -236,23 +256,25 @@ impl<F: StoreFs + Send + Sync + 'static> Login<F> {
             let tokens = redeem_code(&http, &read, code, verifier).await?;
             let account = match verified_account(&http, &read, &tokens, self.service.wall_clock()).await {
                 Ok(account) => account,
-                Err(stop) => return Err(abandon_grant(tokens, None, stop)),
+                // An unverified account is never revoked: the grant may be one a record holds.
+                Err(stop) => return Err(stop),
             };
             match accepted(&tokens, account, checked) {
                 Ok(material) => Ok((tokens, material, read.over)),
-                Err((account, stop)) => Err(abandon_grant(tokens, Some(&account), stop)),
+                Err((account, stop)) => Err(abandon_grant(tokens, &account, checked.grant_names(), stop)),
             }
         };
         tokio::select! {
             redeemed = work => redeemed,
-            // A withdrawal after the token answer drops the new grant here, unrevoked; K-415 decides whether to revoke it.
+            // A withdrawal after the token answer drops the new grant here, unrevoked: once the service is not serving, it
+            // can neither read the client record nor tell whether a record holds the account.
             () = withdrawn => Err(not_ready("it left Ready during the login")),
         }
     }
 
     /// Writes the account record under a new name, then runs the config check, and answers with the verified account.
     async fn write(&self, checked: Checked, tokens: TokenResponse, material: OAuthAccount) -> Result<AdminResponse, Stop> {
-        let account = material.account().clone();
+        let (account, names) = (material.account().clone(), checked.grant_names());
         let new = NewAccount {
             name: checked.name,
             client: checked.client,
@@ -261,8 +283,26 @@ impl<F: StoreFs + Send + Sync + 'static> Login<F> {
         };
         match self.service.add_account(new).await {
             Ok(_) => Ok(logged_in(&account, &tokens, LoginOutcome::Added)),
-            Err(refusal) => Err(write_ended(refusal, tokens, &account, true)),
+            Err(refusal) => Err(write_ended(refusal, tokens, &account, names, true)),
         }
+    }
+}
+
+/// The login's answer, logging `credential.login-refused` through `log` when it ends without writing.
+fn answer(ended: Result<AdminResponse, Stop>, log: &dyn Fn(&str)) -> Result<AdminResponse, ExchangeError> {
+    match ended {
+        Ok(response) => Ok(response),
+        Err(Stop::Refused(code, message)) => {
+            log(code.name());
+            Ok(error(code, message))
+        }
+        Err(Stop::Written(code, message)) => Ok(error(code, message)),
+        Err(Stop::Exchange(fault)) => {
+            log("cancelled");
+            Err(fault)
+        }
+        // `run` has revoked the grant by now.
+        Err(Stop::Abandoned(_, stop)) => answer(Err(*stop), log),
     }
 }
 
@@ -279,25 +319,36 @@ fn logged_in(account: &VerifiedAccount, tokens: &TokenResponse, outcome: LoginOu
 /// Ends a login whose write was refused, or failed, after redemption. When `abandons` (no account record holds the new
 /// account with its client, nor will once nothing is written) and nothing was written, the new grant is abandoned;
 /// otherwise its tokens are dropped unrevoked ([oauth.md § Login](../../../../design/oauth.md#login) step 7).
-fn write_ended(refusal: VaultChangeRefusal, tokens: TokenResponse, account: &VerifiedAccount, abandons: bool) -> Stop {
+fn write_ended(refusal: VaultChangeRefusal, tokens: TokenResponse, account: &VerifiedAccount, names: GrantNames, abandons: bool) -> Stop {
     let abandons = abandons && abandons_grant(&refusal);
-    ended(tokens, account, abandons, write_refused(refusal))
+    ended(tokens, account, names, abandons, write_refused(refusal))
 }
 
 /// Ends a login that wrote nothing after redemption, abandoning the new grant when `abandons`.
-fn ended(tokens: TokenResponse, account: &VerifiedAccount, abandons: bool, stop: Stop) -> Stop {
+fn ended(tokens: TokenResponse, account: &VerifiedAccount, names: GrantNames, abandons: bool, stop: Stop) -> Stop {
     match abandons {
-        true => abandon_grant(tokens, Some(account), stop),
+        true => abandon_grant(tokens, account, names, stop),
         false => stop,
     }
 }
 
-/// Where the new grant of a login that ends after redemption is revoked, once revocation exists
-/// ([oauth.md § Login](../../../../design/oauth.md#login) step 7): only when `account` is verified and no account record
-/// holds it with this client. Until then the tokens are dropped unrevoked, their buffers cleared. Returns `stop`.
-fn abandon_grant(tokens: TokenResponse, account: Option<&VerifiedAccount>, stop: Stop) -> Stop {
-    let _unrevoked = (tokens, account);
-    stop
+/// Hands the new grant of a login that ends after redemption, with `account` verified, to `run` to revoke before it
+/// answers `stop` ([oauth.md § Login](../../../../design/oauth.md#login) step 7). `run` revokes it only when no account
+/// record holds the account with this client. An answer with no refresh token has no grant to revoke; the tokens are
+/// dropped, their buffers cleared.
+fn abandon_grant(tokens: TokenResponse, account: &VerifiedAccount, names: GrantNames, stop: Stop) -> Stop {
+    let Some(refresh_token) = tokens.refresh_token() else {
+        return stop;
+    };
+    let grant = AbandonedGrant {
+        credential: names.credential,
+        client: names.client,
+        client_name: Some(names.client_name),
+        account: account.clone(),
+        // Copied straight from the answer's `SecretString`, so no plain `String` holds it.
+        refresh_token: SecretString::from(refresh_token.expose_secret()),
+    };
+    Stop::Abandoned(Box::new(grant), Box::new(stop))
 }
 
 /// Reads the scopes and applies the definition's `scopes` rule.

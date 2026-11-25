@@ -7,6 +7,9 @@
 //! held through the notice, the passphrase prompt and the write. The service describes the removal in a notice, and the
 //! owner proves presence by typing an approver's approval passphrase or TPM approval PIN after reading it.
 //!
+//! Removing an OAuth account record abandons its grant, which is revoked, best effort, once the removal has settled in
+//! Ready, with the refresh token the write copied out of the record ([oauth.md § Removal](../../../../design/oauth.md#removal)).
+//!
 //! [s6]: ../../../../design/iron-vault-specification.md#6-credential-records-and-configuration
 //! [s16]: ../../../../design/iron-vault-specification.md#16-administration-recovery-and-migration
 
@@ -17,9 +20,11 @@ use iron_vault_store::StoreFs;
 
 use super::add::name_rule;
 use super::dispatch::{AdminHandler, HandlerFuture};
+use super::login::{ProviderClients, built_in_clients};
 use super::owner_presence::{no_presence, require_owner_presence};
 use super::principal::AdminPrincipal;
 use super::protocol::{AdminRequest, AdminResponse, ErrorCode};
+use super::revocation::revoke;
 use super::server::{Exchange, ExchangeError};
 use super::unlock::state_name;
 use crate::service_context::{OwnerPresence, ServiceContext, VaultChangePlan, VaultChangeRefusal};
@@ -29,11 +34,18 @@ use crate::vault_change_check::PlannedChange;
 /// `rm`'s handler, acting on the running service.
 pub(super) struct Rm<F> {
     service: Arc<ServiceContext<F>>,
+    clients: ProviderClients,
 }
 
 impl<F> Rm<F> {
+    /// A handler whose revocation requests go over the built-in roots.
     pub(super) fn new(service: Arc<ServiceContext<F>>) -> Self {
-        Self { service }
+        Self::with_clients(service, built_in_clients())
+    }
+
+    /// A handler whose revocation requests go through the clients `clients` builds.
+    pub(super) fn with_clients(service: Arc<ServiceContext<F>>, clients: ProviderClients) -> Self {
+        Self { service, clients }
     }
 }
 
@@ -67,18 +79,24 @@ impl<F: StoreFs + Send + Sync + 'static> Rm<F> {
         };
         exchange.notice(&plan.summary().to_string()).await?;
         match require_owner_presence(exchange, &plan).await? {
-            Ok(proof) => Ok(remove(plan, proof).await),
+            Ok(proof) => Ok(self.remove(exchange, plan, proof).await),
             Err(none) => Ok(no_presence("rm", none)),
         }
     }
-}
 
-/// Writes the removal and settles the config check, then answers once it ends.
-/// The service context logs `credential.removed` at the commit.
-async fn remove<F: StoreFs + Send + Sync + 'static>(plan: VaultChangePlan<'_, F>, proof: OwnerPresence) -> AdminResponse {
-    match plan.change_credential(None, proof).await {
-        Ok(_) => AdminResponse::Success,
-        Err(refusal) => refused(refusal),
+    /// Writes the removal and settles the config check, then revokes the grant of an account record it removed and
+    /// answers. The service context logs `credential.removed` at the commit.
+    async fn remove(&self, exchange: &mut Exchange, plan: VaultChangePlan<'_, F>, proof: OwnerPresence) -> AdminResponse {
+        match plan.remove_credential(proof).await {
+            Ok(grant) => {
+                // After the plan is spent, so the revocation holds no lock while it waits on the provider.
+                if let Some(grant) = grant {
+                    revoke(&self.service, &self.clients, exchange, grant).await;
+                }
+                AdminResponse::Success
+            }
+            Err(refusal) => refused(refusal),
+        }
     }
 }
 
