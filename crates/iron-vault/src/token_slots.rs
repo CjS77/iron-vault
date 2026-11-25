@@ -8,7 +8,8 @@
 //!
 //! ```text
 //! acquire(account, client)
-//!   │ the slot needs login ─────────────────────────────────── NeedsLogin(cause)
+//!   │ the record or its slot needs login ───────────────────── NeedsLogin(cause)
+//!   │ the set is closed ────────────────────────────────────── TokenUnavailable
 //!   │ rotation = "always": no rotation transaction yet ─────── TokenUnavailable
 //!   │ a token with more than the refresh margin left ───────── that token
 //!   │ the last attempt started within the minimum retry interval ── a still-valid token, else TokenUnavailable
@@ -18,7 +19,9 @@
 //! The slots outlive a serving snapshot. The snapshot holder gives every snapshot it serves the same [`TokenSlots`],
 //! keeping only that snapshot's own account records' slots, so a reload keeps a token. When the holder ends its
 //! withdrawal epoch (a lock, a failed config check, Unavailable) it closes the set: every slot is dropped, and a request
-//! still running on a withdrawn snapshot cannot put one back.
+//! still running on a withdrawn snapshot cannot put one back, nor use a token a refresh brings after the close.
+//!
+//! The needs-login cause a slot learns is in memory only; `status` and `list` do not show it yet (K-416).
 
 mod refresh;
 #[cfg(test)]
@@ -41,6 +44,7 @@ use tokio::time::Instant;
 
 use crate::audit::AuditEvent;
 use crate::audit::credential::{CredentialNeedsLogin, RefreshFailed, Refreshed};
+use crate::service_catalog::needs_login;
 use crate::standing::NeedsLoginCause;
 use refresh::NewTokens;
 
@@ -57,6 +61,10 @@ pub struct TokenSlots {
 #[derive(Default)]
 struct Slots {
     by_record: BTreeMap<RecordId, Arc<TokenSlot>>,
+    /// The records the last [`retain`](TokenSlots::retain) kept, the only ones a slot may be created for; `None` until
+    /// the first, as for a set no holder serves. So a request still running on a snapshot from before a reload cannot
+    /// make a slot again for a record the reload pruned.
+    retained: Option<BTreeSet<RecordId>>,
     /// Set once the epoch ends; a closed set holds no slot and creates none.
     closed: bool,
 }
@@ -138,8 +146,9 @@ impl TokenSlots {
     /// Returns an access token for the account record `account`, whose client record is `client`, refreshing it
     /// through `provider` when the slot holds none worth using.
     ///
-    /// Refused with [`AcquireRefusal::TokenUnavailable`] when `account` is not an account record of `client`, or the
-    /// set is closed.
+    /// Refused with [`AcquireRefusal::NeedsLogin`] when the record's refresh marker is set or its slot learnt that the
+    /// provider refused its refresh token, and with [`AcquireRefusal::TokenUnavailable`] when `account` is not an account
+    /// record of `client`, the set is closed, or the record is not one the last [`retain`](Self::retain) kept.
     pub async fn acquire(
         &self,
         account: &CredentialRecord,
@@ -147,8 +156,15 @@ impl TokenSlots {
         provider: &impl ProviderSender,
     ) -> Result<AcquiredToken, AcquireRefusal> {
         let pair = OAuthPair::of(account, client).ok_or(AcquireRefusal::TokenUnavailable)?;
+        if let Some(cause) = needs_login(account) {
+            return Err(AcquireRefusal::NeedsLogin(cause));
+        }
         let slot = self.slot(account.id())?;
         let mut state = slot.state.lock().await;
+        // The set may have closed while this acquire waited for the slot, behind a refresh or not.
+        if self.is_closed() {
+            return Err(AcquireRefusal::TokenUnavailable);
+        }
         if let Some(cause) = slot.needs_login.get() {
             return Err(AcquireRefusal::NeedsLogin(*cause));
         }
@@ -165,7 +181,14 @@ impl TokenSlots {
             return state.valid(now).ok_or(AcquireRefusal::TokenUnavailable);
         }
         state.last_attempt = Some(now);
-        self.refresh(&slot, &mut state, &pair, provider, now).await
+        let refreshed = self.refresh(&slot, &mut state, &pair, provider, now).await;
+        // A lock during the refresh must leave no token usable: neither in the slot, which waiters still reach, nor here.
+        if self.is_closed() {
+            state.token = None;
+            state.refresh_token = None;
+            return Err(AcquireRefusal::TokenUnavailable);
+        }
+        refreshed
     }
 
     /// Drops the access token of the record `record` if, and only if, the slot still holds `generation`. Returns `true`
@@ -189,7 +212,9 @@ impl TokenSlots {
 
     /// Keeps only the slots of the records in `records`: a new snapshot's healthy account records.
     pub fn retain(&self, records: &BTreeSet<RecordId>) {
-        self.lock().by_record.retain(|record, _| records.contains(record));
+        let mut slots = self.lock();
+        slots.by_record.retain(|record, _| records.contains(record));
+        slots.retained = Some(records.clone());
     }
 
     /// Drops every slot and refuses to create another, at the end of a withdrawal epoch.
@@ -202,12 +227,17 @@ impl TokenSlots {
     /// The slot of `record`, created if the set has none for it yet.
     fn slot(&self, record: RecordId) -> Result<Arc<TokenSlot>, AcquireRefusal> {
         let mut slots = self.lock();
-        if slots.closed {
+        let pruned = slots.retained.as_ref().is_some_and(|retained| !retained.contains(&record));
+        if slots.closed || pruned {
             return Err(AcquireRefusal::TokenUnavailable);
         }
         Ok(Arc::clone(
             slots.by_record.entry(record).or_insert_with(|| Arc::new(TokenSlot::new())),
         ))
+    }
+
+    fn is_closed(&self) -> bool {
+        self.lock().closed
     }
 
     fn existing(&self, record: RecordId) -> Option<Arc<TokenSlot>> {
@@ -259,6 +289,7 @@ impl TokenSlots {
         let generation = self.next_generation();
         state.token = Some(HeldToken {
             token: Arc::clone(&token),
+            // `expires_in` is at most 366 days, so this cannot overflow; if it did, the token would expire at once.
             expires: started.checked_add(tokens.lifetime).unwrap_or(started),
             lifetime: tokens.lifetime,
             generation,

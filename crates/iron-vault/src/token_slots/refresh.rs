@@ -87,11 +87,14 @@ impl RefreshFailure {
 
     /// Sorts a failed exchange by what it says about delivery.
     fn of_exchange(error: ProviderError) -> Self {
-        match (error, error.failure()) {
-            (ProviderError::ServerError(status), _) => Self::ServerError(status.as_u16()),
-            (_, ProviderFailure::NotDelivered) => Self::NotDelivered,
-            (_, ProviderFailure::Unparseable) => Self::Unparseable(None),
-            (_, ProviderFailure::MaybeDelivered | ProviderFailure::ServerError) => Self::MaybeDelivered,
+        if let ProviderError::ServerError(status) = error {
+            return Self::ServerError(status.as_u16());
+        }
+        match error.failure() {
+            ProviderFailure::NotDelivered => Self::NotDelivered,
+            ProviderFailure::Unparseable => Self::Unparseable(None),
+            // Only `ProviderError::ServerError` fails as `ServerError`, and it returned above with its status.
+            ProviderFailure::MaybeDelivered | ProviderFailure::ServerError => Self::MaybeDelivered,
         }
     }
 

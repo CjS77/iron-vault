@@ -502,7 +502,7 @@ present shows whether the handler had run.
 
 | Refusal | Status | Code |
 |---|---|---|
-| `NeedsLogin(_)`: the record's token slot learnt that the provider refused its refresh token | 503 | `credential_needs_login` |
+| `NeedsLogin(_)`: the record's refresh marker is set, or its token slot learnt that the provider refused its refresh token | 503 | `credential_needs_login` |
 | `TokenUnavailable`: no usable access token, and none can be had now | 503 | `token_unavailable` |
 
 Every `service_defect` is also a [`request.defect`](#request-defect) audit event.

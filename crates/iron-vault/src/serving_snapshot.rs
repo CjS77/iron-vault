@@ -159,11 +159,9 @@ impl ServingSnapshot {
         ServiceCatalog::new(&self.vault).usable(credential)
     }
 
-    /// Returns why the record named `credential` needs login, as the record states it or as its token slot learnt it, or
-    /// `None` when it does not, or did not load.
+    /// Returns why the record named `credential` needs login, or `None` when it does not, or did not load.
     pub fn needs_login(&self, credential: &CredentialName) -> Option<NeedsLoginCause> {
-        let record = self.vault.record(credential)?;
-        needs_login(record).or_else(|| self.slots.needs_login(record.id()))
+        self.vault.record(credential).and_then(needs_login)
     }
 
     /// Returns the token slots that requests on this snapshot acquire access tokens from.
@@ -202,37 +200,6 @@ impl ServingSnapshot {
                 unavailable_routes: self.unavailable_routes_of(name),
                 summary: self.vault.record(name).map(summary_of),
             })
-            .collect()
-    }
-
-    /// Returns `standings`, the ones the config check found, with each healthy credential whose token slot has learnt
-    /// that it needs login shown as needing login, and every route that names it as unavailable through it: those
-    /// routes answer `503` until a new login.
-    pub fn with_slot_standings(&self, standings: Vec<CredentialStanding>) -> Vec<CredentialStanding> {
-        standings.into_iter().map(|standing| self.with_slot_standing(standing)).collect()
-    }
-
-    fn with_slot_standing(&self, standing: CredentialStanding) -> CredentialStanding {
-        let cause = self
-            .vault
-            .record(&standing.name)
-            .and_then(|record| self.slots.needs_login(record.id()));
-        match (standing.standing, cause) {
-            (Standing::Healthy, Some(cause)) => CredentialStanding {
-                standing: Standing::NeedsLogin(cause),
-                unavailable_routes: self.routes_naming(&standing.name),
-                ..standing
-            },
-            _ => standing,
-        }
-    }
-
-    /// Lists the routes whose credential is `credential`, in name order.
-    fn routes_naming(&self, credential: &CredentialName) -> Vec<RouteName> {
-        let routes = self.policy.config().routes().iter();
-        routes
-            .filter(|(_, config)| config.credential() == credential)
-            .map(|(route, _)| route.clone())
             .collect()
     }
 

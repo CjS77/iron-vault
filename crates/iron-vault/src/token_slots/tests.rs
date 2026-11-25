@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
 
 use http::StatusCode;
 use iron_vault_kinds::{OAuthClient, RefreshMarker};
-use iron_vault_policy::{CheckedProviderRequest, CredentialName, Port};
+use iron_vault_policy::{CheckedProviderRequest, Port};
 use iron_vault_store::{OsFs, PermittedOrigins, Source, StateDirLock, Vault, VaultIdentity};
 use secrecy::ExposeSecret;
 
@@ -15,7 +15,6 @@ use crate::service_catalog::tests::account;
 use crate::service_state::UnavailableReason;
 use crate::serving_snapshot::tests::{Scratch, parts, policy};
 use crate::serving_snapshot::{Admission, ServingSnapshot, SnapshotHolder};
-use crate::standing::Standing;
 use crate::upstream::provider::{ProviderError, ProviderResponse};
 
 /// The client record ID the account material from [`account`] names.
@@ -259,6 +258,24 @@ async fn a_refresh_token_the_provider_sends_is_kept_in_memory_and_warned_about()
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_record_with_its_refresh_marker_set_needs_login_without_a_refresh() {
+    let (slots, client) = (TokenSlots::new(), client_record("google"));
+    let material = account(RefreshMarker::Set);
+    let account = CredentialRecord::new(
+        ACCOUNT.parse().unwrap(),
+        "mail".parse().unwrap(),
+        material,
+        mail_origins(),
+        Source::DirectEntry,
+    );
+    let provider = Provider::answering([]);
+
+    let refusal = slots.acquire(&account.unwrap(), &client, &provider).await.unwrap_err();
+    assert_eq!(refusal, AcquireRefusal::NeedsLogin(NeedsLoginCause::Uncertain));
+    assert_eq!(provider.calls(), 0);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_rotating_provider_is_unavailable_until_the_rotation_transaction() {
     let (slots, account, client) = (TokenSlots::new(), account_record(), client_record("github-app"));
     let provider = Provider::answering([]);
@@ -381,8 +398,9 @@ async fn a_reload_without_the_record_drops_its_slot() {
     let fixture = Fixture::new();
     let holder = SnapshotHolder::new(fixture.snapshot());
     let provider = Provider::answering([token("ya29.first")]);
-    let record = served(&holder).record(&"mail".parse().unwrap()).unwrap().id();
-    acquire(&served(&holder), &provider).await.unwrap();
+    let before = served(&holder);
+    let record = before.record(&"mail".parse().unwrap()).unwrap().id();
+    acquire(&before, &provider).await.unwrap();
 
     let without = Scratch::new();
     let lock = StateDirLock::acquire(&without.0).unwrap();
@@ -402,23 +420,29 @@ async fn a_reload_without_the_record_drops_its_slot() {
     holder.serve(ServingSnapshot::new(policy, vault, clients, limiter).unwrap());
 
     assert!(served(&holder).token_slots().existing(record).is_none());
+    let unavailable = AcquireRefusal::TokenUnavailable;
+    assert_eq!(acquire(&before, &Provider::answering([])).await.unwrap_err(), unavailable);
+    assert!(served(&holder).token_slots().existing(record).is_none());
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_refused_refresh_token_shows_in_the_credential_standings() {
+async fn a_lock_during_a_refresh_leaves_no_token_usable() {
     let fixture = Fixture::new();
     let holder = SnapshotHolder::new(fixture.snapshot());
-    let (_, report) = Vault::open(&fixture.lock, &OsFs, VaultIdentity::from_secret(IDENTITY)).unwrap();
+    let provider = Provider::answering([token("ya29.first")]);
     let snapshot = served(&holder);
-    let mail: CredentialName = "mail".parse().unwrap();
-    let healthy = snapshot.credential_standings(&report);
-    assert!(healthy.iter().all(|standing| standing.standing == Standing::Healthy));
+    let lock = async {
+        tokio::time::sleep(provider.delay / 2).await;
+        assert_eq!(provider.calls(), 1, "the refresh is in flight");
+        let _ = holder.refuse(UnavailableReason::Locked);
+    };
 
-    acquire(&snapshot, &Provider::answering([invalid_grant()])).await.unwrap_err();
+    let (in_flight, waiter, ()) = tokio::join!(acquire(&snapshot, &provider), acquire(&snapshot, &provider), lock);
 
-    let standings = snapshot.with_slot_standings(healthy);
-    let standing = |name: &CredentialName| standings.iter().find(|standing| standing.name == *name).unwrap().standing;
-    assert_eq!(standing(&mail), Standing::NeedsLogin(NeedsLoginCause::Refused));
-    assert_eq!(standing(&"key".parse().unwrap()), Standing::Healthy);
-    assert_eq!(snapshot.needs_login(&mail), Some(NeedsLoginCause::Refused));
+    assert_eq!(in_flight.unwrap_err(), AcquireRefusal::TokenUnavailable);
+    assert_eq!(waiter.unwrap_err(), AcquireRefusal::TokenUnavailable);
+    assert_eq!(provider.calls(), 1);
+    let record = snapshot.record(&"mail".parse().unwrap()).unwrap().id();
+    assert!(snapshot.token_slots().existing(record).is_none());
+    assert!(snapshot.token_slots().is_closed());
 }
