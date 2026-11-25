@@ -232,7 +232,7 @@ the response. A refusal before the route's credential is added sends nothing ups
 | `429` | `too many requests`, with `Retry-After` in whole seconds | `rate_limited` |
 | `500` | `internal error` | `service_defect` |
 | `502` | `bad gateway` | `upstream_connect`, `upstream_tls`, `upstream_protocol`, `upstream_body`, `unsupported_coding`, `redirect_refused` |
-| `503` | the unavailable reason (`locked`, `policy invalid`, `checking` or `recovery needed`), or `service unavailable` | `locked`, `policy_invalid`, `checking`, `recovery_needed`, `withdrawn`, `route_unavailable`, `credential_unavailable`, `credential_needs_login`, `credential_unusable` |
+| `503` | the unavailable reason (`locked`, `policy invalid`, `checking` or `recovery needed`), or `service unavailable` | `locked`, `policy_invalid`, `checking`, `recovery_needed`, `withdrawn`, `route_unavailable`, `credential_unavailable`, `credential_needs_login`, `token_unavailable`, `credential_unusable` |
 | `504` | `gateway timeout` | `upstream_timeout` |
 
 ### 400: the request is malformed
@@ -258,6 +258,10 @@ the response. A refusal before the route's credential is added sends nothing ups
 | `403` `method_not_allowed` | The route's `methods` do not allow this method. | Widen `methods`, or call it differently. See [Widen or narrow a route](../cookbook/change-route.md). |
 | `403` `path_not_allowed` | The route's `paths` do not match. Patterns match the path after the route prefix, as the provider documents it, without the upstream's base path. | Check `paths` against the path you call after the prefix; leave the upstream's base path out. |
 | `404` `no_route` | No route has this prefix. Every caller gets the same answer, so it reveals nothing about other callers' routes. | Check the prefix in the URL. |
+
+An upstream's own `401` is relayed as it came, with `outcome` `success` and no `reason`. On a route that names an OAuth
+account, Iron Vault also drops the access token that request carried, so the next request refreshes it once the
+provider's minimum retry interval has passed. It never sends the request again.
 
 ### 413, 408 and 429: limits
 
@@ -301,8 +305,9 @@ When the service is Ready but this request cannot be served, the body is `servic
 | `reason` | Meaning | What to do |
 |---|---|---|
 | `route_unavailable` | The route cannot serve: its pinned CA did not load, or it has no upstream client. | `status` lists route faults; the log has `route.pinned-ca-unavailable`. |
-| `credential_unavailable` | The route's credential record is damaged. Other routes keep working. | `status` shows the credential as damaged; repair it with `replace`. |
+| `credential_unavailable` | The route's credential record is damaged, or the OAuth client record an OAuth account names is missing or damaged. Other routes keep working. | `status` shows the credential as damaged; repair it with `replace`. |
 | `credential_needs_login` | The route's OAuth account needs a new login. Other routes keep working. | `status` shows the credential as needing login, with its cause; sign in again. |
+| `token_unavailable` | The route's OAuth account has no access token now: the last refresh failed, or an upstream `401` dropped the token, and the next refresh waits for the provider's minimum retry interval. | Retry after the provider's minimum retry interval: 60 s for Google, 300 s for a GitHub App. If it persists, `credential.refresh-failed` in the log says why. |
 | `credential_unusable` | The record loaded but its kind could not produce the request's credential. | Replace the credential with one of the right kind. |
 | `withdrawn` | The policy changed while the request waited, and its snapshot was withdrawn. | Retry. |
 

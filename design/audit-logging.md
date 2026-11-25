@@ -493,12 +493,14 @@ present shows whether the handler had run.
 | `Charge(Limited)` | 429 | `rate_limited` |
 | `NoHealthyRecord` | 503 | `credential_unavailable` |
 | `NeedsLogin` | 503 | `credential_needs_login` |
+| `TokenUnavailable` | 503 | `token_unavailable` |
 | `Kind(_)` | 503 | `credential_unusable` |
 | `Assemble(ForeignMarker)` | 400 | `foreign_marker` |
 | `Assemble(MalformedMarker)` | 400 | `malformed_marker` |
 | `Charge(UnknownRoute \| NotGranted)`, `Assemble(NonAsciiSlotValue \| HeaderValue \| Header \| Target)`, `FinalCheck(_)` | 500 | `service_defect` |
 
-**Acquiring an access token** (`AcquireRefusal`, for a route that names an OAuth account record; [oauth.md](oauth.md#failures)):
+**Acquiring an access token** (`AcquireRefusal`, for a route that names an OAuth account record; [oauth.md](oauth.md#failures)).
+The pipeline turns each into the `PipelineRefusal` of the same name, which carries the route and credential:
 
 | Refusal | Status | Code |
 |---|---|---|
@@ -608,8 +610,8 @@ version from its own step, before it signs, rather than only in the result of th
 
 Fields named in [Shared field names](#shared-field-names) have the types given there, and the others are typed in
 [Event fields](#event-fields). "Not yet emitted" marks an event whose operation does not exist yet; its ticket emits it
-with these fields. OAuth's events and its request reason code `token_unavailable` are listed in
-[oauth.md](oauth.md#audit-events) and join this catalogue with the tickets that emit them.
+with these fields. OAuth's events are listed in [oauth.md](oauth.md#audit-events) and join this catalogue with the
+tickets that emit them.
 
 **Service and lock state:**
 

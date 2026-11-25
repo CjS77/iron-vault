@@ -139,11 +139,20 @@ A reserved version is never a completed approval: look for `config.approval-comp
 | `credential.replaced` | INFO | A `replace` committed | `credential`, `old_record_id`, `record_id`, `kind`, `origins`; `old_kind` and `old_origins` when the old record was healthy |
 | `credential.removed` | INFO | An `rm` committed | `credential`, `record_id` |
 | `credential.short-secret` | WARN | A record just written has a short secret, which the scrubber may also match in innocent text | `credential`, `secret_field`, `len` |
+| `credential.refreshed` | INFO, or WARN when `rotated` | A refresh put a new access token in an OAuth account's token slot. WARN when the provider also sent a new refresh token | `credential`, `client`, `rotated` |
+| `credential.refresh-failed` | WARN | A refresh gave no access token, and the account does not need login. The next refresh is tried after the provider's minimum retry interval | `credential`, `client`, `failure`; `provider_status` when the provider answered |
+| `credential.needs-login` | WARN | An OAuth account needs a new login | `credential`, `client`, `cause` |
 | `vault.unindexed-removed` | WARN | A vault write first removed a record file the manifest does not list | `file` |
 | `vault.superseded-left` | WARN | A write committed but could not remove the file it replaced; the next write removes it | `file`, `error_kind` |
 | `vault.commit-uncertain` | ERROR | A state file was replaced but the directory fsync failed, so the change may not survive power loss | `file`, `error_kind` |
 
 `kind` is `static` or `basic`. `origins` lists `https://host:port` values.
+
+For the OAuth events, `credential` is the account and `client` is the OAuth client record it names. `failure` is
+`request_check` (the request broke the provider definition, so nothing was sent), `not_delivered`, `maybe_delivered`,
+`server_error`, `unparseable` or `provider_error` (the provider refused with another error code, such as
+`invalid_client`). `cause` is `refused` (the provider refused the refresh token) or `uncertain` (a rotating refresh may
+have reached the provider). No event carries a token, the client secret or the provider's answer.
 
 ### Corruption
 
