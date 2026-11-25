@@ -10,6 +10,7 @@ use crate::common;
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
+use std::time::Duration;
 
 use common::approval_harness::{
     APPROVAL_PASSPHRASE, Fixture, WRONG_PASSPHRASE, captured_logs, converse, error_code, identity, send, serve_admin,
@@ -354,4 +355,35 @@ async fn rm_and_replace_refuse_a_client_record_an_account_record_that_needs_logi
     );
 
     assert_client_in_use(&fixture, &service, client, CREDENTIAL).await;
+}
+
+/// Waits for the admin handlers to drop their references to `service`, then drops it without a `stop`, as an in-process
+/// restart does.
+async fn drop_unstopped(service: Arc<ServiceContext>) {
+    let mut service = service;
+    for _ in 0..500 {
+        match Arc::try_unwrap(service) {
+            Ok(owned) => return drop(owned),
+            Err(shared) => {
+                service = shared;
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }
+    }
+    panic!("something still holds the service");
+}
+
+#[tokio::test]
+async fn a_ready_service_dropped_with_an_account_record_releases_its_state_lock() {
+    let fixture = Fixture::new().await;
+    let (service, _) = signed_in(&fixture, "gmail_dropped", &[]).await;
+    assert_eq!(service.state().await, ServiceState::Ready);
+
+    drop_unstopped(service).await;
+    // No await between the drop and the restart: the request listeners' task, which still holds the snapshot holder,
+    // gets no chance to end, so only the drop itself can have released the lock.
+    let restarted = fixture.start().await;
+
+    assert_eq!(restarted.state().await, ServiceState::Ready);
+    assert!(record_named(&fixture, "gmail_dropped").is_some());
 }

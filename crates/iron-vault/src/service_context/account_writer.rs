@@ -20,8 +20,9 @@ use crate::token_slots::{AccountWriter, WriteFailed, WriteFuture};
 
 /// Writes account records into the service's vault under its service-wide lock.
 ///
-/// It keeps a reference to the vault identity, so the token slots that own it must be closed when the epoch ends,
-/// which the snapshot holder does, or the identity outlives a lock. No `Clone` and no `Debug`, as it is secret-bearing
+/// It keeps references to the vault identity and the service's locks, so the token slots that own it must be closed when
+/// the epoch ends, which the snapshot holder does, or the identity outlives a lock. A dropped service context ends the
+/// epoch too, or the locks and the identity would outlive the service. No `Clone` and no `Debug`, as it is secret-bearing
 /// ([secret handling](../../../../design/secret-handling.md)).
 pub(crate) struct VaultWriter<F> {
     service_wide: Arc<Mutex<()>>,

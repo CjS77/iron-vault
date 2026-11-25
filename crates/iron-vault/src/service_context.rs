@@ -320,6 +320,15 @@ pub struct ServiceContext<F = OsFs> {
     unseal_failure_owner: ExpectedOwner,
 }
 
+/// Withdraws the holder's epoch, as [`stop`](ServiceContext::stop) does, for a context dropped without one. The request
+/// listeners' task and its connections share the holder and end only on their next poll, so without this the epoch's
+/// token slots would keep the account writer, and with it the service's locks and the vault identity, past the service.
+impl<F> Drop for ServiceContext<F> {
+    fn drop(&mut self) {
+        self.holder.refuse(UnavailableReason::Locked);
+    }
+}
+
 /// What the context keeps of an open vault beside the snapshot. They are one value, so a lock, a stop or a failed check
 /// drops the approval state and the credential report together, and neither can outlive the other.
 #[derive(Debug)]
