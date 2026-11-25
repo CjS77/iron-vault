@@ -7,6 +7,7 @@ use iron_vault_policy::{CredentialKind, CredentialName, Host, Port};
 use iron_vault_store::{ErrorKindLabel, RecordId};
 
 use super::{AUDIT_TARGET, AuditEvent, EventName};
+use crate::admin::protocol::LoginOutcome;
 use crate::standing::NeedsLoginCause;
 use crate::token_slots::RefreshFailure;
 
@@ -76,6 +77,63 @@ impl AuditEvent for OAuthClientAdded<'_> {
             credential = self.credential.as_str(),
             token_host = self.token_host.to_string().as_str(),
             "OAuth client enrolled; login can sign accounts in with it",
+        );
+    }
+}
+
+/// `credential.login`: a `login` committed its account record ([oauth.md § Audit events](../../../../design/oauth.md#audit-events)).
+/// It names the verified account's display name, which the provider proved; no token, code or verifier is logged.
+#[derive(Debug, Clone, Copy)]
+pub struct LoginAdded<'a> {
+    /// The account record's configured name.
+    pub credential: &'a CredentialName,
+    /// The OAuth client record's configured name.
+    pub client: &'a CredentialName,
+    /// The verified account's display name: Google's `email`, GitHub's `login`.
+    pub display_name: &'a str,
+    /// How the write changed the record under the name.
+    pub outcome: LoginOutcome,
+}
+
+impl AuditEvent for LoginAdded<'_> {
+    const NAME: EventName = EventName("credential.login");
+
+    fn emit(&self) {
+        tracing::info!(
+            target: AUDIT_TARGET,
+            event = Self::NAME.as_str(),
+            credential = self.credential.as_str(),
+            client = self.client.as_str(),
+            display_name = self.display_name,
+            outcome = self.outcome.name(),
+            "login signed an account in and wrote its record",
+        );
+    }
+}
+
+/// `credential.login-refused`: a `login` ended without writing. The reason is the error code it answered, or `cancelled`
+/// when the exchange ended at a prompt or notice with no answer. A name that broke its rule is not logged.
+#[derive(Debug, Clone, Copy)]
+pub struct LoginRefused<'a> {
+    /// The account record's name, when it follows the name rule.
+    pub credential: Option<&'a CredentialName>,
+    /// The client record's name, when it follows the name rule.
+    pub client: Option<&'a CredentialName>,
+    /// Why the login ended: an admin error code's name, or `cancelled`.
+    pub reason: &'a str,
+}
+
+impl AuditEvent for LoginRefused<'_> {
+    const NAME: EventName = EventName("credential.login-refused");
+
+    fn emit(&self) {
+        tracing::warn!(
+            target: AUDIT_TARGET,
+            event = Self::NAME.as_str(),
+            credential = self.credential.map(CredentialName::as_str),
+            client = self.client.map(CredentialName::as_str),
+            reason = self.reason,
+            "login ended without writing a record",
         );
     }
 }

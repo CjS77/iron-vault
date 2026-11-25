@@ -118,7 +118,9 @@ pub use recovery::{RecoveryProof, RecoveryRefusal};
 pub use reset::{PlannedVault, ResetOutcome, ResetPlan, ResetRefusal, failure_step};
 pub use tpm_helper::TpmStatus;
 pub use tpm_signer::TpmSigner;
-pub use vault_change::{CredentialChanged, CurrentRecord, VaultChangePlan, VaultChangeRefusal};
+pub use vault_change::{
+    CredentialChanged, CurrentRecord, LoginClient, LoginClientRefusal, NewAccount, VaultChangePlan, VaultChangeRefusal,
+};
 
 /// Why an unlock left the service where it was. No variant holds passphrase text.
 #[derive(Debug, thiserror::Error)]
@@ -731,6 +733,11 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
     pub async fn advance_check_generation(&self) {
         let mut inner = self.inner.lock().await;
         inner.checks = inner.checks.wrapping_add(1);
+    }
+
+    /// Returns the wall clock the service reads the time from, which a test can set through [`with_clock`](Self::with_clock).
+    pub fn wall_clock(&self) -> &dyn WallClock {
+        &*self.clock
     }
 
     /// Returns the holder every request's admission is loaded from.

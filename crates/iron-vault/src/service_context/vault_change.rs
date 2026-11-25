@@ -15,15 +15,17 @@
 //! refuses a route whose credential the manifest lacked, so no active route can use the new record, and the next
 //! config check opens the vault from disk.
 
+mod account;
 mod plan;
 
+pub use account::{LoginClient, LoginClientRefusal, NewAccount};
 pub use plan::{CredentialChanged, CurrentRecord, VaultChangePlan};
 
 use std::sync::Arc;
 
 use iron_vault_kinds::CredentialMaterial;
 use iron_vault_policy::{CredentialKind, CredentialName, RouteName};
-use iron_vault_store::{PermittedOrigins, RecordId, StoreFs, VaultError, VaultIdentity, WriteReport};
+use iron_vault_store::{PermittedOrigins, RecordId, StoreFs, Vault, VaultError, VaultIdentity, WriteReport};
 
 use super::{Inner, ServiceContext, ServiceLocks};
 use crate::audit::AuditEvent;
@@ -48,6 +50,13 @@ pub enum VaultChangeRefusal {
     /// The manifest already lists the name, healthy or damaged.
     #[error("credential {0} already exists, healthy or damaged; `add` never overwrites")]
     NameTaken(CredentialName),
+    /// A `login`'s verified account and client already belong to the account record `holder`, so a second record would
+    /// share its grant ([oauth.md § Login](../../../../design/oauth.md#login) step 6).
+    #[error("credential {holder} already holds this verified account with this client")]
+    AccountTaken {
+        /// The account record that holds the account.
+        holder: CredentialName,
+    },
     /// The manifest does not list the name that `replace` or `rm` changes.
     #[error("credential {0} does not exist")]
     UnknownCredential(CredentialName),
@@ -152,7 +161,7 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
         origins: PermittedOrigins,
     ) -> Written {
         let (locks, setup) = (Arc::clone(&self.locks), Arc::clone(&self.setup));
-        tokio::task::spawn_blocking(move || add_record(&locks, &setup.fs, identity, name, material, origins))
+        tokio::task::spawn_blocking(move || add_record(&locks, &setup.fs, identity, NewRecord { name, material, origins }, |_| Ok(())))
             .await
             .unwrap_or(Written::Refused(VaultChangeRefusal::Uncertain { present: None }))
     }
@@ -236,19 +245,30 @@ fn audit_write_report(report: &WriteReport, credential: &CredentialName) {
     }
 }
 
-/// Adds the record through a vault opened for this write alone.
+/// A record to add: its name, material and permitted origins.
+struct NewRecord {
+    name: CredentialName,
+    material: CredentialMaterial,
+    origins: PermittedOrigins,
+}
+
+/// Adds the record through a vault opened for this write alone, once `precheck` passes on that vault. The precheck sees
+/// the vault the write goes through, under the service-wide lock, so what it finds stays true until the commit.
 fn add_record(
     locks: &ServiceLocks,
     fs: &impl StoreFs,
     identity: Arc<VaultIdentity>,
-    name: CredentialName,
-    material: CredentialMaterial,
-    origins: PermittedOrigins,
+    record: NewRecord,
+    precheck: impl FnOnce(&Vault) -> Result<(), VaultChangeRefusal>,
 ) -> Written {
+    let NewRecord { name, material, origins } = record;
     let mut vault = match open_vault(&locks.state, fs, Arc::clone(&identity)) {
         Ok((vault, _)) => vault,
         Err(error) => return Written::Refused(VaultChangeRefusal::Failed(error.to_string())),
     };
+    if let Err(refusal) = precheck(&vault) {
+        return Written::Refused(refusal);
+    }
     let added = vault
         .add(&locks.state, fs, name.clone(), material, origins)
         .inspect_err(emit_commit_uncertain);

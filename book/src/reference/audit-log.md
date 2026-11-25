@@ -134,6 +134,8 @@ A reserved version is never a completed approval: look for `config.approval-comp
 |---|---|---|---|
 | `credential.added` | INFO | An `add` committed, of any kind but an OAuth client | `credential`, `record_id`, `kind`, `origins` |
 | `credential.oauth-client-added` | INFO | An `add --kind oauth-client` committed | `credential`, `token_host` |
+| `credential.login` | INFO | A `login` wrote its account record; a config check that then fails is reported separately | `credential`, `client`, `display_name` (the verified account), `outcome` (`added`) |
+| `credential.login-refused` | WARN | A `login` ended without writing | `credential` and `client` when they are valid names, `reason`: the error code's name, or `cancelled` when the connection closed or the paste prompt timed out |
 | `credential.replaced` | INFO | A `replace` committed | `credential`, `old_record_id`, `record_id`, `kind`, `origins`; `old_kind` and `old_origins` when the old record was healthy |
 | `credential.removed` | INFO | An `rm` committed | `credential`, `record_id` |
 | `credential.short-secret` | WARN | A record just written has a short secret, which the scrubber may also match in innocent text | `credential`, `secret_field`, `len` |

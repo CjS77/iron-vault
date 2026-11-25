@@ -97,6 +97,7 @@ fn refused(refusal: VaultChangeRefusal) -> AdminResponse {
         VaultChangeRefusal::NotActive(_) => ErrorCode::CommittedNotActive,
         // `add` alone refuses a name that exists or reports its own uncertain commit.
         VaultChangeRefusal::NameTaken(_)
+        | VaultChangeRefusal::AccountTaken { .. }
         | VaultChangeRefusal::Failed(_)
         | VaultChangeRefusal::Uncertain { .. }
         | VaultChangeRefusal::ChangeUncertain { .. } => ErrorCode::VaultWriteFailed,

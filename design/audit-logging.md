@@ -683,6 +683,8 @@ built from configured names. When the approval moves the log destination, the su
 |---|---|---|---|
 | `credential.added` | INFO | an `add` committed, of any kind but `oauth_client` | `credential`, `record_id`, `kind`, `origins` |
 | `credential.oauth-client-added` | INFO | an `add --kind oauth-client` committed | `credential`, `token_host` |
+| `credential.login` | INFO | a `login` committed its account record, logged at the commit, before the config check | `credential`, `client`, `display_name`, `outcome` |
+| `credential.login-refused` | WARN | a `login` ended without writing | `credential`, `client` (each when it parses), `reason`: the error code's name, or `cancelled` when the exchange closed |
 | `credential.replaced` | INFO | a `replace` committed | `credential`, `old_record_id`, `record_id`, `kind`, `origins`; `old_kind`, `old_origins` for a healthy old record |
 | `credential.removed` | INFO | an `rm` committed | `credential`, `record_id` |
 | `credential.short-secret` | WARN | a record just written has a short secret | `credential`, `secret_field`, `len` |

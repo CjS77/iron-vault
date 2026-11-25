@@ -35,6 +35,10 @@ assert_not_impl_any!(crate::token_slots::TokenSlots: Clone, Copy, Display, Seria
 assert_not_impl_any!(crate::token_slots::TokenSlot: Clone, Copy, Display, Serialize, Deserialize<'static>);
 assert_not_impl_any!(crate::token_slots::AcquiredToken: Clone, Copy, Display, Serialize, Deserialize<'static>);
 #[cfg(target_os = "linux")]
+assert_not_impl_any!(crate::service_context::LoginClient: Clone, Copy, Display, Serialize, Deserialize<'static>);
+#[cfg(target_os = "linux")]
+assert_not_impl_any!(crate::service_context::NewAccount: Clone, Copy, Debug, Display, Serialize, Deserialize<'static>);
+#[cfg(target_os = "linux")]
 assert_not_impl_any!(crate::listener_tls::ListenerTls: Clone, Copy, Display, Serialize, Deserialize<'static>);
 #[cfg(target_os = "linux")]
 assert_not_impl_any!(crate::proxy_handler::ResponseContext: Clone, Copy, Debug, Display, Serialize, Deserialize<'static>);
@@ -129,4 +133,23 @@ fn provider_response_debug_hides_the_body() {
     let response = crate::upstream::provider::ProviderResponse::of(reqwest::StatusCode::OK, MARKER.as_bytes());
     assert_eq!(response.body(), MARKER.as_bytes());
     assert_hides_marker(&response);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn login_client_debug_hides_the_client_secret() {
+    use iron_vault_kinds::{OAuthClient, RecordId};
+    use iron_vault_policy::ProviderDefinition;
+    use iron_vault_store::PermittedOrigins;
+
+    let definition = ProviderDefinition::from_toml(ProviderDefinition::shipped("google").unwrap()).unwrap();
+    let origins = PermittedOrigins::new(definition.endpoint_origins()).unwrap();
+    let client = OAuthClient::new("client-id".to_owned(), MARKER.into(), definition).unwrap();
+    let read = crate::service_context::LoginClient {
+        record_id: RecordId::new_random(),
+        origins,
+        client,
+    };
+
+    assert_hides_marker(&read);
 }
