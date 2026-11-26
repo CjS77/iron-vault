@@ -115,6 +115,22 @@ fn basic_records_round_trip() {
 }
 
 #[test]
+fn version_1_static_and_basic_payloads_decode_to_the_records_of_their_version_2_encodings() {
+    [static_record(), basic_record()].iter().for_each(|record| {
+        let v2 = encode(record).unwrap();
+        let mut v1 = v2.clone();
+        v1[4] = 1;
+        assert_eq!(*encode_v1_for_tests(record).unwrap(), *v1);
+        assert_eq!(decode_versioned(&v2).unwrap().1, PayloadVersion::V2);
+        let (decoded, version) = decode_versioned(&v1).unwrap();
+        assert_eq!(version, PayloadVersion::V1);
+        // A record has one encoding, so equal re-encodings mean an equal ID, name, material, origins and source.
+        assert_eq!(*encode(&decoded).unwrap(), *v2);
+        assert_eq!(*encode(&decode(&v1).unwrap()).unwrap(), *v2);
+    });
+}
+
+#[test]
 fn encoding_is_deterministic_and_independent_of_insertion_order() {
     let key = || CredentialMaterial::Static { key: "k".into() };
     let forward = record(key(), &[("a.example", 443), ("b.example", 443), ("a.example", 8443)]);
@@ -160,7 +176,7 @@ fn wrong_magic_and_other_versions_are_rejected() {
     let mut bad_magic = Payload::valid();
     bad_magic.0[0] = b'X';
     assert_eq!(bad_magic.decode().err(), Some(RecordError::BadMagic));
-    [1, 3].into_iter().for_each(|version| {
+    [0, 3].into_iter().for_each(|version| {
         let mut other = Payload::valid();
         other.0[4] = version;
         assert_eq!(other.decode().err(), Some(RecordError::UnknownVersion(version)));

@@ -29,11 +29,15 @@
 
 mod create;
 mod load;
+#[cfg(any(test, feature = "test-support"))]
+mod payload_v1_fixture;
 mod report;
 #[cfg(test)]
 mod restore_tests;
 #[cfg(test)]
 pub(crate) mod tests;
+#[cfg(test)]
+mod upgrade_tests;
 mod write;
 #[cfg(test)]
 mod write_oauth_tests;
@@ -172,6 +176,10 @@ pub enum VaultError {
         /// The kind of the record held under it.
         kind: CredentialKind,
     },
+    /// A record upgrade named a record that was not read as record payload version 1 when the vault opened, or that
+    /// has been upgraded since: only a record the open listed is rewritten, so no other write runs unattended this way.
+    #[error("credential record {0} was not read as record payload version 1, so it takes no record upgrade")]
+    NotUpgradable(RecordId),
     /// The material breaks its kind's rules, so no record was built.
     #[error("the credential material is invalid: {0}")]
     InvalidMaterial(KindError),
@@ -256,6 +264,8 @@ pub struct Vault {
     identity: Arc<VaultIdentity>,
     manifest: VaultManifest,
     healthy: BTreeMap<CredentialName, CredentialRecord>,
+    /// The healthy records read as payload version 1 and not yet upgraded; only these may take a record upgrade.
+    to_upgrade: BTreeSet<RecordId>,
 }
 
 impl Vault {
@@ -274,6 +284,9 @@ impl Vault {
     /// An approval state the manifest does not yet record, left by a crash inside [`Vault::create_approval_state`], is
     /// a valid pair: the open succeeds, flags it in the [`OpenReport`], and writes nothing.
     ///
+    /// A record read as payload version 1 is healthy, and the [`OpenReport`] lists it for a record upgrade, which the
+    /// caller runs with [`Vault::upgrade_record`]; the open itself writes nothing.
+    ///
     /// `identity` may be shared with its other holders; the vault keeps its reference until it is dropped.
     pub fn open(
         lock: &StateDirLock,
@@ -285,9 +298,14 @@ impl Vault {
         let manifest = read_manifest(lock, fs, &identity, &files)?;
         let approval = approval_generations(lock, fs, &identity, &manifest)?;
         refuse_partial_restore(&manifest, approval)?;
-        let (healthy, damaged) = load::load_records(lock, fs, &identity, &manifest);
+        let load::Loaded {
+            healthy,
+            damaged,
+            to_upgrade,
+        } = load::load_records(lock, fs, &identity, &manifest);
         let unindexed = unindexed_files(&manifest, &files);
         let unrecorded = approval.is_some() && manifest.peer_generation().is_none();
+        let report = OpenReport::new(damaged, unindexed, unrecorded).with_records_to_upgrade(to_upgrade.clone());
         let dir = lock.dir().to_path_buf();
         Ok((
             Vault {
@@ -295,8 +313,9 @@ impl Vault {
                 identity,
                 manifest,
                 healthy,
+                to_upgrade,
             },
-            OpenReport::new(damaged, unindexed, unrecorded),
+            report,
         ))
     }
 

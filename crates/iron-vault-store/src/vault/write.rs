@@ -3,7 +3,8 @@
 //! ([spec §6](../../../../design/iron-vault-specification.md#6-credential-records-and-configuration),
 //! [spec §12](../../../../design/iron-vault-specification.md#12-configuration-approval-and-reload),
 //! [spec §13](../../../../design/iron-vault-specification.md#13-vault-structure-and-durable-writes)). The service runs
-//! them for `add`, `replace`, `rm` and `init`, and updates a record in place when a refresh stores its new state.
+//! them for `add`, `replace`, `rm` and `init`, updates a record in place when a refresh stores its new state, and rewrites
+//! a record read as payload version 1 in a record upgrade.
 //!
 //! Every write runs the same steps ([storage formats, "Writes"](../../../../design/storage-formats.md#writes)):
 //!
@@ -35,15 +36,15 @@ use super::{Vault, VaultError, WriteReport, approval_generations, list_state_dir
 use crate::ErrorKindLabel;
 use crate::{
     ApprovalState, CredentialRecord, DigestPrefix, MAX_MANIFEST_LEN, ManifestEntry, PermittedOrigins, PinnedApprover, RecordId, Source,
-    StateDirLock, StateFileName, StateGeneration, StoreFs, VaultIdentity, VaultManifest, WriteError, WriteStep, durable_remove,
+    StateDirLock, StateFileName, StateGeneration, StoreFs, VaultIdentity, VaultManifest, WriteError, WriteStep, decode, durable_remove,
     durable_replace, encode, open_manifest, read_state_file, record_digest, seal, seal_manifest,
 };
 
 /// A record, the sealed bytes of its file, which its manifest entry's digest covers, and the file's name.
-struct SealedRecord {
-    record: CredentialRecord,
-    bytes: Vec<u8>,
-    file: StateFileName,
+pub(super) struct SealedRecord {
+    pub(super) record: CredentialRecord,
+    pub(super) bytes: Vec<u8>,
+    pub(super) file: StateFileName,
 }
 
 /// One write with its work that needs no file write done: the record to write, the record it supersedes and the
@@ -136,6 +137,23 @@ impl Vault {
         self.check_in_place(id, &record)?;
         let name = record.name().clone();
         self.write(lock, fs, self.prepare(lock, fs, Some(name), Some(record), Some(id))?)
+    }
+
+    /// Rewrites the record under `id`, read as record payload version 1 when the vault opened, as version 2: a
+    /// [record upgrade](../../../../design/glossary.md#terms). The record keeps its record ID, name, kind, material and
+    /// permitted origins, so its routes and token slot stay with it.
+    ///
+    /// It runs unattended and needs no owner presence, since it re-encodes the record it decoded and widens nothing. So
+    /// it refuses a record ID the manifest does not list ([`VaultError::UnknownRecord`]) and any record the open did not
+    /// list for an upgrade, or that is already upgraded ([`VaultError::NotUpgradable`]), before any file is touched. It
+    /// writes as every write does: a new digest-named file, the manifest commit, then removal of the version 1 file.
+    pub fn upgrade_record(&mut self, lock: &StateDirLock, fs: &impl StoreFs, id: RecordId) -> Result<WriteReport, VaultError> {
+        self.ensure_same_dir(lock)?;
+        let record = self.record_to_upgrade(id)?;
+        let name = record.name().clone();
+        let report = self.write(lock, fs, self.prepare(lock, fs, Some(name), Some(record), Some(id))?)?;
+        self.to_upgrade.remove(&id);
+        Ok(report)
     }
 
     /// Removes the record named `name`, healthy or damaged: commits a manifest without it, then removes its file.
@@ -241,6 +259,18 @@ impl Vault {
         check_material_only(held, record)
     }
 
+    /// Returns a copy of the healthy record under `id` that the open listed for a record upgrade. The copy goes through
+    /// the record's own encoding, as the material has no `Clone`, so the held record keeps serving if the write fails.
+    fn record_to_upgrade(&self, id: RecordId) -> Result<CredentialRecord, VaultError> {
+        let name = self.manifest.entries().get(&id).ok_or(VaultError::UnknownRecord(id))?.name();
+        let held = self
+            .healthy
+            .get(name)
+            .filter(|held| held.id() == id && self.to_upgrade.contains(&id))
+            .ok_or(VaultError::NotUpgradable(id))?;
+        decode(&encode(held).map_err(VaultError::Encode)?).map_err(VaultError::Encode)
+    }
+
     /// Returns the record ID the manifest lists under `name`, whether its record is healthy or damaged.
     pub(super) fn record_id_of(&self, name: &CredentialName) -> Option<RecordId> {
         self.manifest
@@ -250,8 +280,8 @@ impl Vault {
             .map(|(id, _)| *id)
     }
 
-    /// Checks that the manifest on disk is the one in memory and reads the approval state's state generation, then
-    /// seals the new record and builds and seals the next manifest. Writes no file.
+    /// Seals the new record, checks that the manifest on disk is the one in memory and reads the approval state's state
+    /// generation, then builds and seals the next manifest. Writes no file.
     ///
     /// `new` may keep `old`'s record ID: its file gets a new name all the same, from its own digest.
     pub(super) fn prepare(
@@ -262,9 +292,21 @@ impl Vault {
         new: Option<CredentialRecord>,
         old: Option<RecordId>,
     ) -> Result<Prepared, VaultError> {
+        let new = new.map(|record| seal_record(&self.identity, record)).transpose()?;
+        self.prepare_sealed(lock, fs, name, new, old)
+    }
+
+    /// Runs [`prepare`](Self::prepare) for a record already sealed.
+    pub(super) fn prepare_sealed(
+        &self,
+        lock: &StateDirLock,
+        fs: &impl StoreFs,
+        name: Option<CredentialName>,
+        new: Option<SealedRecord>,
+        old: Option<RecordId>,
+    ) -> Result<Prepared, VaultError> {
         self.ensure_disk_manifest_matches(lock, fs)?;
         let approval_generation = self.approval_generation(lock, fs)?;
-        let new = new.map(|record| seal_record(&self.identity, record)).transpose()?;
         let mut entries = self.manifest.entries().clone();
         let old = old.and_then(|old| entries.remove(&old).map(|entry| record_file(&old, &entry)));
         // If the digest prefixes of a same-ID rewrite collide (about 2^-64), the new file takes the old file's name;

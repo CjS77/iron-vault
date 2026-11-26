@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Loading the record files the manifest lists, each classified against its manifest entry as healthy or damaged.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 
 use iron_vault_policy::CredentialName;
 
 use super::{DamagedRecord, RecordDamage, record_file};
+use crate::record::{PayloadVersion, decode_versioned};
 use crate::{
-    CredentialRecord, ErrorKindLabel, ManifestEntry, ReadError, RecordId, StateDirLock, StoreFs, VaultIdentity, VaultManifest, decode,
-    open, read_state_file, record_digest,
+    CredentialRecord, ErrorKindLabel, ManifestEntry, ReadError, RecordId, StateDirLock, StoreFs, VaultIdentity, VaultManifest, open,
+    read_state_file, record_digest,
 };
 
 /// The largest record file accepted, in bytes on disk. A longer file is damaged and is never read in full.
@@ -43,21 +44,33 @@ impl Damage {
     }
 }
 
-/// Loads every record `manifest` lists, returning the healthy records by name and the facts of the damaged ones.
-pub(super) fn load_records(
-    lock: &StateDirLock,
-    fs: &impl StoreFs,
-    identity: &VaultIdentity,
-    manifest: &VaultManifest,
-) -> (BTreeMap<CredentialName, CredentialRecord>, Vec<DamagedRecord>) {
+/// What loading the listed records found.
+#[derive(Default)]
+pub(super) struct Loaded {
+    /// The healthy records, by name.
+    pub(super) healthy: BTreeMap<CredentialName, CredentialRecord>,
+    /// The facts of each damaged record.
+    pub(super) damaged: Vec<DamagedRecord>,
+    /// The healthy records read as payload version 1, which a record upgrade rewrites.
+    pub(super) to_upgrade: BTreeSet<RecordId>,
+}
+
+/// Loads every record `manifest` lists, returning the healthy records by name, the facts of the damaged ones, and the
+/// healthy ones read as payload version 1.
+pub(super) fn load_records(lock: &StateDirLock, fs: &impl StoreFs, identity: &VaultIdentity, manifest: &VaultManifest) -> Loaded {
     let outcomes = manifest
         .entries()
         .iter()
         .map(|(id, entry)| (*id, entry, load_record(lock, fs, identity, *id, entry)));
-    outcomes.fold((BTreeMap::new(), Vec::new()), |(mut healthy, mut damaged), (id, entry, outcome)| {
+    outcomes.fold(Loaded::default(), |mut loaded, (id, entry, outcome)| {
         match outcome {
-            Ok(record) => _ = healthy.insert(entry.name().clone(), record),
-            Err(Damage { damage, error_kind }) => damaged.push(DamagedRecord {
+            Ok((record, version)) => {
+                if version == PayloadVersion::V1 {
+                    loaded.to_upgrade.insert(id);
+                }
+                loaded.healthy.insert(entry.name().clone(), record);
+            }
+            Err(Damage { damage, error_kind }) => loaded.damaged.push(DamagedRecord {
                 credential: entry.name().clone(),
                 record_id: id,
                 file: record_file(&id, entry),
@@ -65,7 +78,7 @@ pub(super) fn load_records(
                 error_kind,
             }),
         }
-        (healthy, damaged)
+        loaded
     })
 }
 
@@ -84,15 +97,15 @@ fn load_record(
     identity: &VaultIdentity,
     id: RecordId,
     entry: &ManifestEntry,
-) -> Result<CredentialRecord, Damage> {
+) -> Result<(CredentialRecord, PayloadVersion), Damage> {
     let bytes = read_state_file(lock, fs, &record_file(&id, entry), MAX_RECORD_FILE_LEN).map_err(read_damage)?;
     if record_digest(&bytes) != *entry.file_digest() {
         return Err(Damage::new(RecordDamage::Substituted));
     }
     let payload = open(identity, &bytes, MAX_RECORD_PLAINTEXT).map_err(|_| Damage::new(RecordDamage::Unreadable))?;
-    let record = decode(&payload).map_err(|_| Damage::new(RecordDamage::Unreadable))?;
+    let (record, version) = decode_versioned(&payload).map_err(|_| Damage::new(RecordDamage::Unreadable))?;
     match record.id() == id && record.name() == entry.name() {
-        true => Ok(record),
+        true => Ok((record, version)),
         false => Err(Damage::new(RecordDamage::Substituted)),
     }
 }

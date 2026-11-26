@@ -60,6 +60,18 @@ fn gmail_account(marker: RefreshMarker) -> CredentialRecord {
     account_record("1//rt-QZJW", &[GMAIL, "openid"], marker, origins([("gmail.googleapis.com", 443)]))
 }
 
+#[test]
+fn a_version_1_payload_with_an_oauth_tag_is_refused() {
+    let client = client_record(google(), "client-id.apps.googleusercontent.com", "GOCSPX-QZJW");
+    [(client, TAG_OAUTH_CLIENT), (gmail_account(RefreshMarker::Clear), TAG_OAUTH_REFRESH)]
+        .iter()
+        .for_each(|(record, tag)| {
+            let mut v1 = encode(record).unwrap();
+            v1[4] = 1;
+            assert_eq!(decode(&v1).err(), Some(RecordError::UnknownMaterialTag(*tag)));
+        });
+}
+
 fn client_bytes() -> Vec<u8> {
     CLIENT.parse::<RecordId>().unwrap().as_bytes().to_vec()
 }
