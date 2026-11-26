@@ -22,10 +22,10 @@ use std::sync::Arc;
 
 use common::approval_harness::{
     APPROVAL_PASSPHRASE, Answer, Captured, Exchanged, Fixture, WRONG_PASSPHRASE, approve_request, captured_logs, converse,
-    converse_switching, error_code, identity, read_frame, send, serve_admin, spawn_admin,
+    converse_switching, error_code, identity, read_frame, send, serve_admin, spawn_admin, spawn_owner_admin,
 };
 use common::recipient_harness;
-use common::tpm_helper::{Script, Stub, serve_real, serve_stub};
+use common::tpm_helper::{Script, Stub, serve_real, serve_real_as, serve_stub};
 use iron_vault::admin::protocol::{AdminRequest, AdminResponse, ErrorCode, Frame, RequestedOrigin, RequestedSignerKind};
 use iron_vault::deployment::DeploymentProfile;
 use iron_vault::hardening::MemoryProtection;
@@ -988,4 +988,118 @@ async fn the_real_lockout_reserve_withholds_the_try_and_a_software_approver_stil
     );
     let (_, tcti) = real_helper();
     set_dictionary_attack(&tcti, 32, 600);
+}
+
+// ---- The Container profile: the host's helper on a bind-mounted socket --------------------------------------------------------
+
+/// Where the stand-in socket stands in the fixture: the host's `/run/iron-vault-tpm`, bind-mounted read-only into the
+/// container at the same path, holds `signer.sock` (`design/docker-compose.md`, "Approval signing").
+fn mounted_socket(fixture: &Fixture) -> PathBuf {
+    let dir = fixture.path("iron-vault-tpm");
+    fs::create_dir_all(&dir).unwrap();
+    dir.join("signer.sock")
+}
+
+/// A Container service in Ready, offered the `tpm` kind through the helper socket at `socket`. It finds no unlock handoff, so
+/// it starts Locked and is then unlocked; its admin socket admits the test's own account in root's place.
+async fn ready_in_container(fixture: &Fixture, socket: &Path) -> (Arc<ServiceContext>, PathBuf, tokio::sync::oneshot::Sender<()>) {
+    let log = LogSwitch::stdout_for_tests(invoking_user().unwrap()).unwrap();
+    let service = fixture.start_as(OsFs, log, DeploymentProfile::Container, MemoryProtection::Locked);
+    let service = Arc::new(service.with_tpm_socket(socket.to_owned()));
+    assert_eq!(service.unlock_at_start(&fixture.path("no-handoff")).await, ServiceState::Locked);
+    service.enter_checking(identity()).await.unwrap();
+    let (path, stop, _) = spawn_owner_admin(&service);
+    (service, path, stop)
+}
+
+/// A container enrolls a TPM approver and approves a config with it, the TPM key signing the approval.
+async fn assert_container_enrolls_and_approves(fixture: &Fixture, path: &Path) {
+    let tpm = enrolled(&enroll(path, [PIN, PIN]).await);
+    assert_eq!(blob_files(fixture), [format!("approver-{tpm}.tpm")]);
+
+    let approved = approve_config(path, &fixture.config("rates"), &via_tpm(PIN)).await;
+
+    assert_eq!(approved_version(&approved), 2);
+    assert_signed_by_tpm(fixture, tpm);
+}
+
+#[tokio::test]
+async fn a_container_enrolls_a_tpm_approver_and_approves_through_the_host_helper() {
+    let fixture = Fixture::new().await;
+    let socket = mounted_socket(&fixture);
+    let stub = serve_stub(&socket, Script::default());
+    let (_service, path, _stop) = ready_in_container(&fixture, &socket).await;
+
+    assert_container_enrolls_and_approves(&fixture, &path).await;
+
+    assert_eq!(stub.calls(), ["create", "sign", "sign", "sign"]);
+    assert_eq!(stub.signed_magics(), [PRESENCE, PRESENCE, APPROVAL]);
+}
+
+#[tokio::test]
+#[ignore = "needs swtpm named by IRON_VAULT_SWTPM and the helper built with --features tpm"]
+async fn the_real_helper_serves_a_container_against_swtpm() {
+    let fixture = Fixture::new().await;
+    let socket = mounted_socket(&fixture);
+    let (binary, tcti) = real_helper();
+    set_dictionary_attack(&tcti, 32, 600);
+    serve_real(&socket, binary, tcti);
+    let (_service, path, _stop) = ready_in_container(&fixture, &socket).await;
+
+    assert_container_enrolls_and_approves(&fixture, &path).await;
+}
+
+/// The helper answers only the uid `--peer-user` names, the container service's uid as the host sees it; a container running
+/// as any other uid is refused before its request is read, and enrolls nothing.
+#[tokio::test]
+#[ignore = "needs the helper built with --features tpm"]
+async fn the_real_helper_refuses_a_container_running_as_another_uid() {
+    let fixture = Fixture::new().await;
+    let socket = mounted_socket(&fixture);
+    let (binary, _) = real_helper();
+    // The peer check comes before the TPM is opened, so no emulator is needed.
+    serve_real_as(&socket, binary, "device:/dev/null".to_owned(), "root");
+    let (_service, path, _stop) = ready_in_container(&fixture, &socket).await;
+
+    let refused = enroll(&path, [PIN, PIN]).await;
+
+    assert_eq!(error_code(&refused.response), ErrorCode::ApproverKindUnavailable, "{refused:?}");
+    assert!(error_message(&refused).contains("unavailable"), "{refused:?}");
+    assert_eq!((pinned_kinds(&fixture), blob_files(&fixture)), (vec![SignerKind::Software], vec![]));
+}
+
+/// Through the mounted socket, the helper signs no message but the three payloads: anything else is `07`, refused message.
+#[tokio::test]
+#[ignore = "needs swtpm named by IRON_VAULT_SWTPM and the helper built with --features tpm"]
+async fn the_real_helper_refuses_a_message_that_is_none_of_the_three_payloads() {
+    use iron_vault_tpm_protocol::{Request, SignRequest, TpmApprovalPin, TpmAuthValue};
+    use std::io::Write;
+    let fixture = Fixture::new().await;
+    let socket = mounted_socket(&fixture);
+    let (binary, tcti) = real_helper();
+    set_dictionary_attack(&tcti, 32, 600);
+    serve_real(&socket, binary, tcti);
+    let ask = |request: Request| {
+        let mut stream = std::os::unix::net::UnixStream::connect(&socket).unwrap();
+        stream.write_all(&request.encode().unwrap()).unwrap();
+        Response::decode(&iron_vault_tpm_protocol::read_frame(&mut stream).unwrap()).unwrap()
+    };
+    let auth = TpmAuthValue::derive(&[9; 16], &TpmApprovalPin::new(PIN.to_owned()));
+    let Response::Created { key, public_key } = ask(Request::Create { auth: auth.clone() }) else {
+        panic!("the helper created no key");
+    };
+
+    let answers: Vec<_> = [b"any digest".to_vec(), [b"IVXX".as_slice(), &[1; 85]].concat()]
+        .into_iter()
+        .map(|message| {
+            ask(Request::Sign(SignRequest {
+                auth: auth.clone(),
+                key: key.clone(),
+                pinned_key: public_key,
+                message,
+            }))
+        })
+        .collect();
+
+    assert_eq!(answers, [Response::RefusedMessage, Response::RefusedMessage]);
 }

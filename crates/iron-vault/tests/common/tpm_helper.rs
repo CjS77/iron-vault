@@ -165,8 +165,13 @@ fn signed(key: &SigningKey, message: &[u8]) -> Response {
 /// Serves the real helper binary at `binary` on a socket at `path`, one instance per connection, against the emulator
 /// `tcti` names. The helper accepts the current account as its peer.
 pub fn serve_real(path: &Path, binary: PathBuf, tcti: String) {
+    serve_real_as(path, binary, tcti, &current_user());
+}
+
+/// [`serve_real`], with the helper answering only the account `peer_user`, as `--peer-user` tells it.
+pub fn serve_real_as(path: &Path, binary: PathBuf, tcti: String, peer_user: &str) {
     let listener = UnixListener::bind(path).unwrap();
-    let user = current_user();
+    let user = peer_user.to_owned();
     thread::spawn(move || {
         listener.incoming().flatten().for_each(|stream| {
             let input = OwnedFd::from(stream.try_clone().unwrap());

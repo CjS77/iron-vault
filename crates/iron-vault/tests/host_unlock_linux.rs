@@ -859,8 +859,8 @@ fn sorted_names(fixture: &Fixture) -> Vec<String> {
     names
 }
 
-/// A service that reached Ready by the host unlock handoff offers no `tpm` approver kind: no TPM signing helper socket
-/// exists for it, and a container never has one. The refusal comes before any prompt and changes nothing.
+/// A service that reached Ready by the host unlock handoff offers no `tpm` approver kind while no TPM signing helper socket
+/// exists for it. The refusal comes before any prompt and changes nothing.
 async fn the_tpm_approver_kind_is_unavailable_without_a_helper(profile: DeploymentProfile) {
     let fixture = Fixture::new().await;
     let (secret, _) = with_host_key(&fixture);

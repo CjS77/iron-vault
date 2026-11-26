@@ -18,14 +18,15 @@ use iron_vault_tpm_protocol::{
     PUBLIC_KEY_LEN, Request, Response, SIGNATURE_LEN, SignRequest, TpmApprovalPin, TpmAuthValue, TpmKeyBlob, read_frame,
 };
 
-/// The path of the helper's socket in a protected install; the helper is offered only while it exists.
+/// The path of the helper's socket in a protected install, and in a container, where the host's socket directory is
+/// bind-mounted read-only at the same path; the helper is offered only while it exists.
 pub(super) const SIGNER_SOCKET: &str = "/run/iron-vault-tpm/signer.sock";
 
 /// Returns the helper socket a service of `profile` offers the `tpm` kind through, or `None` for a profile with no
-/// helper. Only a protected install runs the helper: a development install has no TPM-bound key to protect, and a
-/// container has no TPM device.
+/// helper. A protected install and a container both reach the helper the host runs; a development install has no
+/// TPM-bound key to protect.
 pub(super) fn offered_socket(profile: DeploymentProfile) -> Option<PathBuf> {
-    (profile == DeploymentProfile::Protected).then(|| PathBuf::from(SIGNER_SOCKET))
+    matches!(profile, DeploymentProfile::Protected | DeploymentProfile::Container).then(|| PathBuf::from(SIGNER_SOCKET))
 }
 
 /// How long the service waits for the helper before it reads silence as the helper being unavailable.
@@ -229,9 +230,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_a_protected_install_offers_the_helper_socket() {
+    fn a_protected_install_and_a_container_offer_the_helper_socket() {
         assert_eq!(offered_socket(DeploymentProfile::Development), None);
-        assert_eq!(offered_socket(DeploymentProfile::Container), None);
+        assert_eq!(offered_socket(DeploymentProfile::Container), Some(PathBuf::from(SIGNER_SOCKET)));
         assert_eq!(offered_socket(DeploymentProfile::Protected), Some(PathBuf::from(SIGNER_SOCKET)));
     }
 }

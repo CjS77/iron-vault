@@ -105,7 +105,9 @@ impl<F: StoreFs + Send + Sync + 'static> ApproverAdd<F> {
             RequestedSignerKind::Software => Ok((label, NewSigner::Software)),
             RequestedSignerKind::Tpm => match self.service.tpm_helper_socket() {
                 Some(socket) => Ok((label, NewSigner::Tpm { socket })),
-                None => Err(unavailable("(it needs a protected install whose TPM signing helper socket exists)")),
+                None => Err(unavailable(
+                    "(it needs a protected or container install whose TPM signing helper socket exists)",
+                )),
             },
             RequestedSignerKind::Hardware => Err(unavailable("yet")),
         }

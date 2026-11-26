@@ -449,8 +449,8 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
         self
     }
 
-    /// Returns the TPM signing helper's socket when this install offers the `tpm` approver kind: a `Protected` profile,
-    /// or a test's socket, whose helper socket exists. Otherwise `None`.
+    /// Returns the TPM signing helper's socket when this install offers the `tpm` approver kind: a `Protected` or
+    /// `Container` profile, or a test's socket, whose helper socket exists. Otherwise `None`.
     pub fn tpm_helper_socket(&self) -> Option<PathBuf> {
         self.tpm_socket.clone().filter(|socket| socket.exists())
     }
