@@ -1,7 +1,7 @@
 /* ==========================================================================
    IronVault. landing page
    Layout: a dark forge band (lockup, thesis, request path) over a theme-aware
-   page of three feature panels, the security boundary, and two install paths.
+   page of three feature panels, the security boundary, the .deb download and other install paths.
    Every colour and face comes from ../assets/ironvault.css.
    ========================================================================== */
 
@@ -272,8 +272,14 @@ body::before {
 .bound li strong { color: var(--iv-text); font-weight: 600; }
 
 /* ---- Install ------------------------------------------------------------- */
+.install-main { grid-template-rows: none; max-width: 760px; }
+.download { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; }
+.btn-download { min-height: 54px; padding: 0 24px; font-size: var(--iv-text-md); }
+.btn-sub { font-family: var(--iv-font-mono); font-weight: 400; font-size: var(--iv-text-xs); opacity: .85; }
+.download-notes { font-size: var(--iv-text-sm); color: var(--iv-text); }
+.installs-title { margin: 56px 0 24px; }
 .installs { display: grid; gap: 32px; grid-template-columns: minmax(0, 1fr); }
-@media (min-width: 960px) { .installs { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (min-width: 960px) { .installs { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 .install { display: grid; grid-template-rows: auto auto 1fr auto; gap: 16px; min-width: 0; }
 .install-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px; }
 .install p { margin: 0; color: var(--iv-text-muted); }

@@ -57,7 +57,15 @@
                         Iron Vault adds the real key on the way out, over verified TLS, and returns the result.
                     </p>
                     <div class="cta-row">
-                        <a class="btn btn-primary" href="#install">Install Iron Vault</a>
+                        <!-- Pinned to the current release; scripts/check-site-version.sh fails until a version bump updates it. -->
+                        <a class="btn btn-primary" href="https://github.com/CjS77/iron-vault/releases/download/v0.7.0-alpha/iron-vault_0.7.0.alpha-1_amd64.deb">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                     stroke-linejoin="round" aria-hidden="true">
+                    <path d="M12 3v12"></path>
+                    <polyline points="7 10 12 15 17 10"></polyline>
+                    <path d="M4 17v3h16v-3"></path>
+                </svg>
+                            Download v0.7.0-alpha <span class="btn-sub">.deb</span></a>
                         <a class="btn btn-ghost" href="manual/">Read the manual</a>
                     </div>
                     <p class="status"><span class="pill">v0.7.0-alpha</span><span><strong>Linux only, in progress.</strong> The proxy works end to end in development mode. The protected install hasn't had a release check yet, so don't trust it with real secrets.</span>
@@ -256,33 +264,63 @@ routes = ["venice-dev"]</pre>
         <div class="wrap">
             <div class="section-head">
                 <p class="label">Installation</p>
-                <h2 id="install-title">Two ways to install<span class="dot" aria-hidden="true"></span></h2>
-                <p>Try it as your own user in development mode, or install the protected service from a Debian package.</p>
+                <h2 id="install-title">Install the Debian package<span class="dot" aria-hidden="true"></span></h2>
+                <p>The protected service runs as the <code>iron-vault</code> system account, with the vault in
+                    <code>/var/lib/iron-vault</code>, out of reach of ordinary accounts. You administer it with <code>sudo</code>.</p>
             </div>
 
-            <div class="installs">
-              <div class="install">
-                <div class="install-head"><h3>Protected Linux</h3><span class="tag">production mode</span></div>
-                <p>Runs as the <code>iron-vault</code> system account, with the vault in <code>/var/lib/iron-vault</code>, out of reach
-                  of ordinary accounts. You administer it with <code>sudo</code>.</p>
+            <div class="install install-main">
+                <div class="download">
+                    <!-- Pinned to the current release; scripts/check-site-version.sh fails until a version bump updates it. -->
+                    <a class="btn btn-primary btn-download" href="https://github.com/CjS77/iron-vault/releases/download/v0.7.0-alpha/iron-vault_0.7.0.alpha-1_amd64.deb">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                     stroke-linejoin="round" aria-hidden="true">
+                    <path d="M12 3v12"></path>
+                    <polyline points="7 10 12 15 17 10"></polyline>
+                    <path d="M4 17v3h16v-3"></path>
+                </svg>
+                        Download v0.7.0-alpha <span class="btn-sub">.deb · amd64</span></a>
+                    <a class="download-notes" href="https://github.com/CjS77/iron-vault/releases">All releases and changelogs</a>
+                </div>
                 <div class="code">
-                  <div class="code-bar"><span>bash</span>
-                    <button class="copy" type="button" data-copy="c-deb">Copy</button>
-                  </div>
-                  <pre id="c-deb">sudo apt install libtss2-dev pkg-config lintian   <span class="c"># once</span>
-cargo install cargo-deb --locked   <span class="c"># once</span>
-scripts/build-deb.sh
-sudo apt install ./target/debian/iron-vault_*.deb
-sudo iron-vault init
+                    <div class="code-bar"><span>bash</span>
+                        <button class="copy" type="button" data-copy="c-deb">Copy</button>
+                    </div>
+                    <pre id="c-deb">sudo apt install ./iron-vault_0.7.0.alpha-1_amd64.deb
+sudo iron-vault init     <span class="c"># two passphrases, one recovery key</span>
 sudo iron-vault unlock</pre>
                 </div>
                 <p class="note">Harden <code>sudo</code> and encrypt swap and hibernation storage first. Iron Vault is still in
-                  <strong>alpha</strong> mode. Keep backups of all keys and critical data.
-                  <a href="manual/installation/linux-install.html">Installation guide</a>
-                </p>
-              </div>
-              <div class="install">
-                    <div class="install-head"><h3>Development mode</h3><span class="tag">For testing and development</span></div>
+                    <strong>alpha</strong>, and the package hasn't had a release check on a real machine yet. Keep backups of all keys
+                    and critical data. <a href="manual/installation/linux-install.html">Installation guide</a></p>
+            </div>
+
+            <h3 class="installs-title">Other ways to install</h3>
+            <div class="installs">
+                <div class="install">
+                    <div class="install-head"><h3>Build the package</h3><span class="tag">from source</span></div>
+                    <p>Builds the same <code>.deb</code> from a checkout, with the TPM signing helper.</p>
+                    <div class="code">
+                        <div class="code-bar"><span>bash</span>
+                            <button class="copy" type="button" data-copy="c-src">Copy</button>
+                        </div>
+                        <pre id="c-src">sudo apt install libtss2-dev pkg-config lintian   <span class="c"># once</span>
+cargo install cargo-deb --locked   <span class="c"># once</span>
+scripts/build-deb.sh
+sudo apt install ./target/debian/iron-vault_*.deb</pre>
+                    </div>
+                    <p class="note"><a href="manual/installation/linux-install.html#install">Building the package</a></p>
+                </div>
+                <div class="install">
+                    <div class="install-head"><h3>Docker Compose</h3><span class="tag">servers</span></div>
+                    <p>The service in a container, with one isolated network and TLS listener per caller container, and a host unlock
+                        that opens the vault at startup from a TPM-sealed identity. Each release publishes its image to
+                        <code>ghcr.io/cjs77/iron-vault</code>.</p>
+                    <p class="note">The Compose profile hasn't had a release check on a real machine yet.
+                        <a href="manual/installation/compose-install.html">Compose install guide</a></p>
+                </div>
+                <div class="install">
+                    <div class="install-head"><h3>Development mode</h3><span class="tag">testing</span></div>
                     <p>Runs as your own user, with files in your XDG directories. Callers, routes, TLS, scrubbing, encryption and approvals
                         all work as normal.</p>
                     <div class="code">
@@ -293,21 +331,20 @@ sudo iron-vault unlock</pre>
 cd iron-vault
 cargo install --path crates/iron-vault --features dev-mode \
   --root ~/.local/iron-vault-dev
+chmod -R go-w ~/.local/iron-vault-dev
 export PATH="$HOME/.local/iron-vault-dev/bin:$PATH"
-chmod -R g-w ~/.local/iron-vault-dev
 
 iron-vault serve --log-to-stdout   <span class="c"># in its own terminal</span>
-iron-vault init                    <span class="c"># two passphrases, one recovery key</span>
-iron-vault unlock
-iron-vault status                  <span class="c"># service: ready</span></pre>
+iron-vault init
+iron-vault unlock</pre>
                     </div>
-                    <p class="note">Development mode gives <strong>no isolation from malware running as you</strong>. It is for trying Iron
-                        Vault and for development. <a href="manual/installation/development-mode.html">Full tutorial</a></p>
+                    <p class="note">Development mode gives <strong>no isolation from malware running as you</strong>.
+                        <a href="manual/installation/development-mode.html">Full tutorial</a></p>
                 </div>
             </div>
 
-            <p class="reqs">Requires Linux, Rust 1.98 (pinned in <code>rust-toolchain.toml</code>), and for the tutorial <code>curl</code>
-                and <code>jq</code>. macOS and Windows services are on the <a href="manual/cookbook/roadmap/index.html">roadmap</a>.</p>
+            <p class="reqs">The package is for Linux on amd64. Building from source needs Rust 1.98 (pinned in <code>rust-toolchain.toml</code>), and the
+                tutorial needs <code>curl</code> and <code>jq</code>. macOS and Windows services are on the <a href="manual/cookbook/roadmap/index.html">roadmap</a>.</p>
         </div>
     </section>
 
