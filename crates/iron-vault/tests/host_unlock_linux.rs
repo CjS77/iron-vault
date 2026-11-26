@@ -893,6 +893,21 @@ async fn the_tpm_approver_kind_is_unavailable_without_a_helper(profile: Deployme
     assert_eq!((exchanged.prompts.len(), sorted_names(&fixture)), (0, before));
 }
 
+/// A Protected fixture service looks for the TPM signing helper at the fixture's own path, never the system-wide one, so
+/// [`the_tpm_approver_kind_is_unavailable_without_a_helper`] holds on a host with the protected service installed, and
+/// a socket at that path is seen: the case's refusal is for want of a helper, not for want of looking.
+#[tokio::test]
+async fn a_protected_service_looks_for_the_helper_at_the_fixture_path() {
+    let _turn = TURN.lock().await;
+    let fixture = Fixture::new().await;
+    let service = service_on(&fixture, DeploymentProfile::Protected);
+    assert_eq!(service.tpm_helper_socket(), None);
+
+    fs::write(fixture.helper_socket(), "").unwrap();
+
+    assert_eq!(service.tpm_helper_socket(), Some(fixture.helper_socket()));
+}
+
 /// The admin server of `service` on its runtime directory, with the test's own account as the admin principal whatever
 /// the service's profile, since the Container profile admits root only.
 fn serve_admin_as_owner<F: StoreFs + Send + Sync + 'static>(

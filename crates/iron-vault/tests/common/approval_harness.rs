@@ -396,7 +396,28 @@ rate_limit = {{ requests = 100000, per_seconds = 1, burst = 100000 }}
             },
             log,
         };
-        ServiceContext::start(locks, setup, &provisional, PassedSockets::default()).unwrap()
+        let service = ServiceContext::start(locks, setup, &provisional, PassedSockets::default()).unwrap();
+        self.with_own_helper(service, profile)
+    }
+
+    /// The path a Protected fixture service looks for the TPM signing helper's socket at; nothing is there unless a test
+    /// puts it there.
+    pub fn helper_socket(&self) -> PathBuf {
+        self.path(HELPER_SOCKET)
+    }
+
+    /// Points a Protected `service` at [`helper_socket`](Self::helper_socket), not the system-wide socket: a host with
+    /// the protected service installed keeps its helper's socket there, and would offer the `tpm` kind to every fixture.
+    /// Other profiles offer no helper, so they are left as production starts them.
+    fn with_own_helper<F: StoreFs + Send + Sync + 'static>(
+        &self,
+        service: ServiceContext<F>,
+        profile: DeploymentProfile,
+    ) -> ServiceContext<F> {
+        match profile {
+            DeploymentProfile::Protected => service.with_tpm_socket(self.helper_socket()),
+            _ => service,
+        }
     }
 
     /// [`start`](Self::start), checked to have reached Ready.
@@ -411,6 +432,9 @@ rate_limit = {{ requests = 100000, per_seconds = 1, burst = 100000 }}
         service
     }
 }
+
+/// The name of the fixture's own TPM signing helper socket, in its runtime directory.
+const HELPER_SOCKET: &str = "tpm-signer.sock";
 
 /// The uid [`Fixture::ready_with_peer`] takes as the service account's: not root, the overflow uid or any account a test
 /// runs as.
