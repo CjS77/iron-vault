@@ -565,7 +565,7 @@ portable_up() {
     PORT_LOOP=$(losetup --find --show "$PORT_IMG")
     dev=$PORT_LOOP
     if [ "$kind" != plain ]; then
-        printf 'ivcheck luks passphrase' >"$PORT_KEY"
+        (umask 077 && printf 'ivcheck luks passphrase' >"$PORT_KEY")
         cryptsetup luksFormat -q --type luks2 --pbkdf pbkdf2 --pbkdf-force-iterations 1000 --key-file "$PORT_KEY" "$PORT_LOOP"
         cryptsetup open --key-file "$PORT_KEY" "$PORT_LOOP" "$PORT_MAP"
         dev=/dev/mapper/$PORT_MAP
@@ -613,30 +613,56 @@ restore_crypttab() {
     fi
 }
 
-# portable_helper WANT: runs the helper as an unattended owner would, then clears what it sealed. WANT is a regex that a warning must
-# match in the record and the journal, or - when the helper must find no warning.
+# journal_cursor: the journal's current position, or nothing when it is empty. A cursor, not a timestamp, so a case reads only the
+# entries its own helper run wrote: a time window a second wide picks up the previous case's warnings.
+journal_cursor() {
+    journalctl -q -t iron-vault-host-unlock -n 0 --show-cursor -o cat 2>/dev/null | sed -n 's/^-- cursor: //p' | tail -n 1
+}
+
+# journal_since CURSOR [ARGS...]: the helper's journal entries after CURSOR.
+journal_since() {
+    local cursor=$1
+    shift
+    journalctl -q -t iron-vault-host-unlock -o cat ${cursor:+--after-cursor "$cursor"} "$@"
+}
+
+# portable_helper WANT: runs the helper as an unattended owner would, then clears what it sealed on every path, so a failing case
+# cannot make the next one find a sealed blob. WANT is a regex that a warning must match in the record and the journal, or - when the
+# helper must find no warning.
 portable_helper() {
-    local want=$1 since out rec=$HOST_DIR/provisioning.txt journal warned
-    since=$(date '+%F %T')
-    sleep 1
+    local rc=0
+    portable_helper_run "$1" || rc=$?
+    rm -f "$CRED" "$HOST_DIR/provisioning.txt"
+    return "$rc"
+}
+
+portable_helper_run() {
+    local want=$1 cursor out rec=$HOST_DIR/provisioning.txt journal warned
+    cursor=$(journal_cursor)
     out=$("$PROVISION" --portable --accept-no-second-secret </dev/null 2>&1) || { echo "$out"; return 1; }
-    journal=$(journalctl -q -t iron-vault-host-unlock --since "$since" -o cat)
-    warned=$(journalctl -q -t iron-vault-host-unlock -p warning --since "$since" -o cat)
+    sleep 1
+    journal=$(journal_since "$cursor")
+    warned=$(journal_since "$cursor" -p warning)
     if ! grep -q 'mode: portable' "$rec" || ! grep -q 'mode: portable' <<<"$journal"; then
         echo "the record lacks the mode: $(cat "$rec")"
         return 1
     fi
     if [ "$want" = - ]; then
         if grep -q ' warning: ' "$rec" || ! grep -q 'accepted: not needed' "$rec" || [ -n "$warned" ]; then
-            echo "unexpected warnings: $out"
+            portable_report "unexpected warnings" "$out" "$rec" "$journal" "$warned"
             return 1
         fi
     elif ! grep -q " warning: .*$want" "$rec" || ! grep -q 'accepted: flag' "$rec" || ! grep -q "$want" <<<"$warned"; then
-        echo "want a warning matching '$want' in the record and as auth.warning in the journal: $out"
+        portable_report "want a warning matching '$want' in the record and as auth.warning in the journal" "$out" "$rec" "$journal" "$warned"
         return 1
     fi
     [ -f "$CRED" ] || { echo "nothing was sealed"; return 1; }
-    rm -f "$CRED" "$rec"
+}
+
+# portable_report WHY OUT REC JOURNAL WARNED: says which condition failed, with everything it was judged on.
+portable_report() {
+    printf '%s\nhelper output:\n%s\nrecord:\n%s\njournal entries of this run:\n%s\nof them warnings:\n%s\n' \
+        "$1" "$2" "$(cat "$3" 2>/dev/null)" "$4" "$5"
 }
 
 # portable_terminal ANSWER: the helper at a pty, answering the prompt. Prints what it said.
