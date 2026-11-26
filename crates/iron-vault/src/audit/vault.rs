@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Audit events about the vault: its initialization, unlock refusals, lock drains and the facts of a write report
+//! Audit events about the vault: its initialization, unlock refusals, lock drains, record upgrades and the facts of a write report
 //! ([audit logging: catalogue, "Credentials and vault writes" and "Initialization"](../../../../design/audit-logging.md#catalogue)).
 
 // The events that name the service context's types build only where it does.
@@ -10,9 +10,13 @@ pub use service_events::{HostUnlock, InitFailed, PresenceRefused, UnlockRefused}
 
 mod reset;
 pub use reset::{ResetConfirmed, ResetFailed, VaultReset};
+mod upgrade;
+pub use upgrade::{RecordUpgradeFailed, RecordUpgraded};
 
-use iron_vault_store::{ApprovalStateError, ErrorKindLabel, RecipientRole, StateFileName, VaultError, VaultId, WriteError};
+use iron_vault_policy::CredentialName;
+use iron_vault_store::{ApprovalStateError, ErrorKindLabel, RecipientRole, StateFileName, VaultError, VaultId, WriteError, WriteReport};
 
+use super::credential::ShortSecretWritten;
 use super::{AUDIT_TARGET, AuditEvent, EventName};
 
 /// `vault.initialized`: init's last step is durable.
@@ -165,6 +169,23 @@ impl AuditEvent for CommitUncertain<'_> {
             error_kind = self.error_kind.as_str(),
             "a state file was replaced but the state directory fsync failed; the change may not survive power loss",
         );
+    }
+}
+
+/// Emits what a committed vault write did besides its change: the unindexed record files it removed first, a
+/// superseded record file it could not remove (the next vault write removes it), and the short secrets it stored.
+pub fn audit_write_report(report: &WriteReport, credential: &CredentialName) {
+    report.short_secrets().iter().for_each(|short| {
+        ShortSecretWritten {
+            credential,
+            field: short.field,
+            len: short.len,
+        }
+        .emit()
+    });
+    report.removed_unindexed().iter().for_each(|file| UnindexedRemoved { file }.emit());
+    if let Some((file, error_kind)) = report.left_unindexed().zip(report.left_unindexed_error_kind()) {
+        SupersededLeft { file, error_kind }.emit();
     }
 }
 

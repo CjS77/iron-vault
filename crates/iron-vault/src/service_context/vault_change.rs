@@ -27,13 +27,13 @@ use std::sync::Arc;
 
 use iron_vault_kinds::CredentialMaterial;
 use iron_vault_policy::{CredentialKind, CredentialName, RouteName};
-use iron_vault_store::{PermittedOrigins, RecordId, StoreFs, Vault, VaultError, VaultIdentity, WriteReport};
+use iron_vault_store::{PermittedOrigins, RecordId, StoreFs, Vault, VaultError, VaultIdentity};
 
 use super::{Inner, ServiceContext, ServiceLocks};
 use crate::audit::AuditEvent;
 use crate::audit::corruption::open_vault;
-use crate::audit::credential::{CredentialAdded, CredentialRemoved, CredentialReplaced, OAuthClientAdded, ShortSecretWritten, Stored};
-use crate::audit::vault::{SupersededLeft, UnindexedRemoved, emit_commit_uncertain};
+use crate::audit::credential::{CredentialAdded, CredentialRemoved, CredentialReplaced, OAuthClientAdded, Stored};
+use crate::audit::vault::{audit_write_report, emit_commit_uncertain};
 use crate::service_state::{AdminOperation, ServiceState};
 use crate::standing::{CredentialStanding, RecordSummary, Standing};
 use crate::vault_change_check::{AffectedRoute, PlannedChange};
@@ -238,23 +238,6 @@ fn log_replaced(name: &CredentialName, old: &CurrentRecord, record_id: RecordId,
         }),
     }
     .emit();
-}
-
-/// Emits what a committed vault write did besides its change: the unindexed record files it removed first, a
-/// superseded record file it could not remove (the next vault write removes it), and the short secrets it stored.
-pub(super) fn audit_write_report(report: &WriteReport, credential: &CredentialName) {
-    report.short_secrets().iter().for_each(|short| {
-        ShortSecretWritten {
-            credential,
-            field: short.field,
-            len: short.len,
-        }
-        .emit()
-    });
-    report.removed_unindexed().iter().for_each(|file| UnindexedRemoved { file }.emit());
-    if let Some((file, error_kind)) = report.left_unindexed().zip(report.left_unindexed_error_kind()) {
-        SupersededLeft { file, error_kind }.emit();
-    }
 }
 
 /// A record to add: its name, material and permitted origins.

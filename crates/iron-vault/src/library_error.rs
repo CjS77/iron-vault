@@ -11,6 +11,7 @@
 use std::io;
 
 pub use iron_vault_store::ErrorKindLabel;
+use iron_vault_store::VaultError;
 
 use crate::caller_token::RandomSourceError;
 use crate::upstream::transport_error::TransportError;
@@ -24,6 +25,23 @@ pub trait LibraryError {
 impl LibraryError for io::Error {
     fn kind_label(&self) -> ErrorKindLabel {
         ErrorKindLabel::of_io(self)
+    }
+}
+
+/// A vault error: the failed file operation's kind for a write, else the error's variant. Its `Display` may name a
+/// credential or a file, which the log event names in fields of its own where it needs them.
+impl LibraryError for VaultError {
+    fn kind_label(&self) -> ErrorKindLabel {
+        match self {
+            VaultError::Write(cause) | VaultError::CommitUncertain(cause) => cause.error_kind_label(),
+            VaultError::ListStateDir { kind } => ErrorKindLabel::from(*kind),
+            VaultError::NotInitialized => ErrorKindLabel::fixed("not_initialized"),
+            VaultError::SharedStateDamaged { .. } => ErrorKindLabel::fixed("shared_state_damaged"),
+            VaultError::UnknownRecord(_) => ErrorKindLabel::fixed("unknown_record"),
+            VaultError::RecordDamaged(_) => ErrorKindLabel::fixed("record_damaged"),
+            VaultError::NotUpgradable(_) => ErrorKindLabel::fixed("not_upgradable"),
+            _ => ErrorKindLabel::fixed("vault_refused"),
+        }
     }
 }
 
@@ -78,7 +96,23 @@ impl LibraryError for tokio::task::JoinError {
 
 #[cfg(test)]
 mod tests {
+    use iron_vault_store::{RecordId, WriteError};
+
     use super::*;
+
+    #[test]
+    fn a_failed_vault_write_is_labelled_by_its_file_operation() {
+        let failed = WriteError::ListStateDir {
+            kind: io::ErrorKind::StorageFull,
+        };
+        assert_eq!(VaultError::CommitUncertain(failed).kind_label().as_str(), "storage_full");
+        assert_eq!(VaultError::NotInitialized.kind_label().as_str(), "not_initialized");
+        assert_eq!(
+            VaultError::NotUpgradable(RecordId::new_random()).kind_label().as_str(),
+            "not_upgradable"
+        );
+        assert_eq!(VaultError::ReopenRequired.kind_label().as_str(), "vault_refused");
+    }
 
     #[test]
     fn an_io_error_renders_without_its_path() {

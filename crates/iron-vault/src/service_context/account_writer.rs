@@ -9,13 +9,13 @@
 
 use std::sync::Arc;
 
-use iron_vault_store::{CredentialRecord, ErrorKindLabel, StoreFs, VaultError, VaultIdentity};
+use iron_vault_store::{CredentialRecord, ErrorKindLabel, StoreFs, VaultIdentity};
 use tokio::sync::{Mutex, OwnedMutexGuard};
 
-use super::vault_change::audit_write_report;
 use super::{ServiceLocks, ServiceSetup};
 use crate::audit::corruption::open_vault;
-use crate::audit::vault::emit_commit_uncertain;
+use crate::audit::vault::{audit_write_report, emit_commit_uncertain};
+use crate::library_error::LibraryError;
 use crate::token_slots::{AccountWriter, WriteFailed, WriteFuture};
 
 /// Writes account records into the service's vault under its service-wide lock.
@@ -76,44 +76,12 @@ impl<F: StoreFs + Send + Sync + 'static> AccountWriter for VaultWriter<F> {
 
 /// Opens a fresh vault with `identity` and writes `record` over the record with its ID, logging what the write did.
 fn write(locks: &ServiceLocks, fs: &impl StoreFs, identity: Arc<VaultIdentity>, record: CredentialRecord) -> Result<(), WriteFailed> {
-    let (mut vault, _) = open_vault(&locks.state, fs, identity).map_err(|error| WriteFailed(label(&error)))?;
+    let (mut vault, _) = open_vault(&locks.state, fs, identity).map_err(|error| WriteFailed(error.kind_label()))?;
     let name = record.name().clone();
     let report = vault
         .update_in_place(&locks.state, fs, record.id(), record)
         .inspect_err(emit_commit_uncertain)
-        .map_err(|error| WriteFailed(label(&error)))?;
+        .map_err(|error| WriteFailed(error.kind_label()))?;
     audit_write_report(&report, &name);
     Ok(())
-}
-
-/// The log label of a vault error: the failed file operation's kind for a write, else the error's variant.
-fn label(error: &VaultError) -> ErrorKindLabel {
-    match error {
-        VaultError::Write(cause) | VaultError::CommitUncertain(cause) => cause.error_kind_label(),
-        VaultError::ListStateDir { kind } => ErrorKindLabel::from(*kind),
-        VaultError::NotInitialized => ErrorKindLabel::fixed("not_initialized"),
-        VaultError::SharedStateDamaged { .. } => ErrorKindLabel::fixed("shared_state_damaged"),
-        VaultError::UnknownRecord(_) => ErrorKindLabel::fixed("unknown_record"),
-        VaultError::RecordDamaged(_) => ErrorKindLabel::fixed("record_damaged"),
-        _ => ErrorKindLabel::fixed("vault_refused"),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::io;
-
-    use iron_vault_store::WriteError;
-
-    use super::*;
-
-    #[test]
-    fn a_failed_write_is_labelled_by_its_file_operation() {
-        let failed = WriteError::ListStateDir {
-            kind: io::ErrorKind::StorageFull,
-        };
-        assert_eq!(label(&VaultError::CommitUncertain(failed)).as_str(), "storage_full");
-        assert_eq!(label(&VaultError::NotInitialized).as_str(), "not_initialized");
-        assert_eq!(label(&VaultError::ReopenRequired).as_str(), "vault_refused");
-    }
 }

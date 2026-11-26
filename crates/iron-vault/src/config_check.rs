@@ -8,6 +8,7 @@
 //! ```text
 //! open_and_check(identity)
 //!   open the vault from the kept identity            CheckFailure::Vault           recovery needed
+//!   upgrade each record read as payload version 1    (never fails the check)
 //!   open the approval state                          CheckFailure::ApprovalState   recovery needed
 //!   check_config
 //!     recover the committed config and signature     CheckFailure::Recovery        recovery needed, or policy invalid
@@ -28,6 +29,7 @@
 //! [s15]: ../../../design/iron-vault-specification.md#15-service-states-and-errors
 //! [i22]: ../../../design/implementation-specification.md#22-product-decisions-and-resulting-behavior
 
+mod record_upgrade;
 #[cfg(test)]
 mod tests;
 
@@ -341,8 +343,11 @@ pub struct Checked {
     pub route_faults: Vec<RouteFault>,
 }
 
-/// Opens a new vault from `identity` and loads its approval state, then runs the config check, for a service entering
-/// Checking.
+/// Opens a new vault from `identity`, upgrades each record the open read as payload version 1, and loads its approval
+/// state, then runs the config check, for a service entering Checking.
+///
+/// A record upgrade that fails is logged and fails nothing: the record serves as version 1 until the next check tries
+/// again.
 ///
 /// Damaged shared state that keeps the vault or the approval state from opening is a check failure like any other
 /// ([`CheckFailure::Vault`], [`CheckFailure::ApprovalState`]), logged the same way. On success the vault is in the
@@ -374,7 +379,8 @@ fn open_and_run(
     upstream: &UpstreamSettings,
     held_back: BTreeSet<RecordId>,
 ) -> Result<Checked, CheckFailure> {
-    let (vault, opened) = open_vault(state_dir, fs, identity).map_err(CheckFailure::Vault)?;
+    let (mut vault, opened) = open_vault(state_dir, fs, identity).map_err(CheckFailure::Vault)?;
+    record_upgrade::upgrade_records(state_dir, fs, &mut vault, opened.records_to_upgrade());
     let approval = vault.load_approval_state(state_dir, fs).map_err(CheckFailure::ApprovalState)?;
     let snapshot = run(config_dir, fs, vault, &approval, accounts, upstream, held_back)?;
     Ok(Checked {
