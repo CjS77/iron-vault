@@ -301,7 +301,36 @@ ls -l /run/iron-vault-tpm/signer.sock     # srw------- 1 iron-vault root ...
 
 The units need no change: on this host the `iron-vault` account is uid 460, the container's, so the socket's owner
 and the helper's one permitted peer are already the service. `tpm-udev` gives the `tss` group `/dev/tpmrm0`, which the
-helper's unit adds for the helper alone. The container sees the socket at once; it needs no restart.
+helper's unit adds for the helper alone. A container whose Compose file mounts `/run/iron-vault-tpm` sees the socket at
+once; it needs no restart.
+
+**A stack set up from 0.7.0-alpha or earlier** has no such mount, and its service answers `approver add --kind tpm`
+with exit code 44 however the host is set up. Give it the mount before you enrol:
+
+1. Install this release's tmpfiles file, which adds `/run/iron-vault-tpm`, and create the directory:
+
+   ```sh
+   sudo install -m 0644 packaging/compose/host/tmpfiles.d/iron-vault-compose.conf /usr/lib/tmpfiles.d/iron-vault-compose.conf
+   sudo systemd-tmpfiles --create
+   ```
+
+2. Add the read-only bind from the reference `packaging/compose/compose.yaml` to the `iron-vault` service's `volumes:`
+   in `/etc/iron-vault-host/compose.yaml`:
+
+   ```yaml
+         - type: bind
+           source: /run/iron-vault-tpm
+           target: /run/iron-vault-tpm
+           read_only: true
+   ```
+
+3. Recreate the service. It restarts, and comes back Ready through the unlock handoff:
+
+   ```sh
+   sudo docker compose -f /etc/iron-vault-host/compose.yaml up -d
+   ```
+
+Do step 1 first: Docker refuses to start a service whose bind source is missing.
 
 ### Enrol and use it
 
@@ -491,6 +520,11 @@ sudo docker compose -f /etc/iron-vault-host/compose.yaml up -d
 The service restarts, reads the handoff and comes back Ready. The named volumes keep the vault and the config. Copy the
 new host CLI out of the image as in step 2, so it matches the service. Without a working handoff, run
 `sudo iron-vault unlock`.
+
+If you take a new reference `compose.yaml`, install the same release's tmpfiles file and run `sudo systemd-tmpfiles
+--create` first ([step 1](#1-install-the-host-files)): a bind whose source directory is missing, such as
+`/run/iron-vault-tpm` on a host set up from 0.7.0-alpha or earlier, makes Docker refuse to start the service ("bind
+source path does not exist"). The vault is unharmed; the service stays down until the directory exists.
 
 Read the release's **Breaking changes** in the changelog first. If it says the new release cannot open the old vault, as
 from 0.3.0-alpha to 0.4.0-alpha, the service comes up with `reason: recovery needed` instead of Ready: follow
