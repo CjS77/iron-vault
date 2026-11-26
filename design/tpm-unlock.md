@@ -17,8 +17,8 @@ This document introduces six terms, defined in the [glossary](glossary.md): *TPM
 ## Scope
 
 In scope: the [Linux package](linux-package.md), which runs the `Protected` deployment profile as `iron-vault.service`,
-on a machine with a TPM 2.0 and systemd as init. **v0 supports TPM unlock on Ubuntu 24.04 LTS only** (systemd 255),
-where the evidence below comes from ([Supported releases](#supported-releases)).
+on a machine with a TPM 2.0 and systemd as init. **v0 supports TPM unlock on Ubuntu 26.04 LTS** (systemd 259), where
+the release checks run, and allows it on Ubuntu 24.04 LTS (systemd 255) ([Supported releases](#supported-releases)).
 
 Out of scope:
 
@@ -75,7 +75,7 @@ What (a) costs:
 - **No TPM PIN.** A portable machine gets its second secret from full-disk encryption instead
   ([below](#portable-machines-and-the-second-secret)).
 - **One supported release in v0.** The [dictionary-attack analysis](#power-loss-and-dictionary-attack-state) reads
-  systemd 255's source, and the evidence will come from Ubuntu 24.04 ([Supported releases](#supported-releases)).
+  systemd 259's source, and the evidence will come from Ubuntu 26.04 ([Supported releases](#supported-releases)).
 - **A Secure Boot policy change ends unattended unlock** until the administrator provisions a new identity, as it does
   in the Compose profile ([below](#firmware-and-secure-boot-updates)).
 
@@ -83,7 +83,8 @@ What (a) costs:
 
 `iron-vault.service` could load the credential itself with `LoadCredentialEncrypted=`, and read it from
 `$CREDENTIALS_DIRECTORY`. It does not, for two reasons found in systemd 255
-([`exec-credential.c`](https://github.com/systemd/systemd/blob/v255/src/core/exec-credential.c)):
+([`exec-credential.c`](https://github.com/systemd/systemd/blob/v255/src/core/exec-credential.c)); the first holds in
+systemd 259 too ([`exec-credential.c`](https://github.com/systemd/systemd/blob/v259/src/core/exec-credential.c)):
 
 - **A failed decrypt fails the service's start.** systemd fails the unit when an absolute credential path cannot be
   decrypted, and does so before `ExecStart=`. After a PCR 7 change the service would never run: `Restart=on-failure`
@@ -93,17 +94,27 @@ What (a) costs:
 - **It widens the service's device policy.** With `PrivateDevices=yes`, `LoadCredentialEncrypted=` adds
   `/dev/tpmrm0 rw` to the unit's `DeviceAllow=`
   ([systemd.exec(5)](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html#Credentials)). Whether
-  the node then appears in the service's private `/dev` is not checked; the first reason decides on its own.
+  the node then appears in the service's private `/dev` is not checked; the first reason decides on its own. systemd 259
+  no longer widens it: a unit whose devices are restricted decrypts through systemd's credential IPC service instead
+  (`device_nodes_restricted`, lines 761–779, and `maybe_decrypt_and_write_credential`, lines 449–495).
 
 A separate oneshot unit fails on its own, and the service then starts without a handoff and waits Locked.
 
 ### Supported releases
 
-*Decided (owner, 2026-11-11).* v0 supports TPM unlock on **Ubuntu 24.04 LTS** (systemd 255) only. Debian 12 ships
-systemd 252, which handles the storage root key differently from 255, and has no evidence; it is added once a release
-check run on it passes. The package itself still installs on both: only TPM unlock is limited. The provisioning
-helper stops on any other release and names the supported one, so an unsupported machine waits Locked for passphrase
-`unlock` as before.
+*Decided (owner, 2026-11-26).* TPM unlock has two tiers:
+
+- **Supported: Ubuntu 26.04 LTS** (systemd 259). The release checks run here, the systemd claims in this document are
+  checked against v259, and the provisioning helper goes ahead with no notice.
+- **Allowed: Ubuntu 24.04 LTS** (systemd 255). The package installs and the service runs. The provisioning helper goes
+  ahead after one notice on stderr, `Ubuntu 24.04 LTS is allowed but not supported: TPM unlock has no release check on
+  it. Ubuntu 26.04 LTS is the supported release.` No release check runs on it; the v255 analysis in this document is
+  its basis.
+
+On any other release the helper stops, naming 26.04 as supported and 24.04 as allowed, so the machine waits Locked for
+passphrase `unlock` as before. Debian 12 ships systemd 252, which handles the storage root key differently, and has no
+evidence. The 2026-11-11 decision supported 24.04 alone; the Compose host unlock check passing on Ubuntu 26.04.1 with
+systemd 259 ([evidence](evidence/compose-unlock-check-2026-11-26.md)) moved support to 26.04.
 
 ## The recipient role
 
@@ -155,14 +166,17 @@ with the same guarantees ([docker-compose.md](docker-compose.md#provisioning-on-
 identity, the secret text exists only in a pipe, `systemd-creds encrypt --with-key=tpm2 --tpm2-pcrs=7
 --name=host-unlock` seals it to `/etc/iron-vault-host/host-unlock.cred` (root, `0600`, in a root `0700` directory), and
 the recipient key `age1…` is printed for `init --host-unlock` or `recipient add --host-unlock`. `--tpm2-pcrs=7` is
-always passed: systemd 255 binds PCR 7 by default, but current systemd binds none unless asked
-([systemd-creds(1)](https://www.freedesktop.org/software/systemd/man/latest/systemd-creds.html)). "Credential" in
+always passed: systemd 255 binds PCR 7 by default, but systemd 259 binds none unless asked
+([systemd-creds(1)](https://www.freedesktop.org/software/systemd/man/latest/systemd-creds.html); `creds.c`
+[v255](https://github.com/systemd/systemd/blob/v255/src/creds/creds.c) lines 930–931,
+[v259](https://github.com/systemd/systemd/blob/v259/src/creds/creds.c) lines 1113–1114). "Credential" in
 `systemd-creds` and `LoadCredentialEncrypted=` is systemd's word for any secret it hands a unit; it is never an Iron
 Vault credential.
 
 The package's helper adds what the Compose script lacks:
 
-- a release check: it stops on anything but Ubuntu 24.04 ([Supported releases](#supported-releases));
+- a release check: it goes ahead on Ubuntu 26.04, goes ahead after a notice on Ubuntu 24.04, and stops on anything
+  else ([Supported releases](#supported-releases));
 - one argument, required and with no default: `--server` or `--portable`. It makes the administrator choose which
   §14 condition the machine meets ([Portable machines](#portable-machines-and-the-second-secret));
 - a record of that choice ([The acceptance record](#the-acceptance-record)).
@@ -300,6 +314,18 @@ exits with `EXIT_CREDENTIALS`, the unit's result becomes `exit-code` (`service_s
 oneshot goes through `stop-sigterm` to `stop-post` (lines 3812–3818 and 2145–2146), and the `ExecStopPost=` lines run
 with no credential set-up, with `$SERVICE_RESULT` set to that result (lines 1734–1742). It also means the
 `ExecStart=` line that removes a stale file never runs on that path; the `ExecStopPost=` line writes the file again.
+
+systemd 259 reaches the same result by a different flag. There every command sets up credentials in
+[`exec-invoke.c`](https://github.com/systemd/systemd/blob/v259/src/core/exec-invoke.c) (lines 5659–5662, failing with
+`EXIT_CREDENTIALS` before it executes), but `exec_setup_credentials` does nothing unless the command has
+`EXEC_SETUP_CREDENTIALS` or `EXEC_SETUP_CREDENTIALS_FRESH`
+([`exec-credential.c`](https://github.com/systemd/systemd/blob/v259/src/core/exec-credential.c) lines 230 and
+1113–1114). In [`service.c`](https://github.com/systemd/systemd/blob/v259/src/core/service.c), `service_exec_flags`
+(lines 1678–1718) gives a credential flag to `ExecStart=` and the start phases only; `ExecStopPost=` commands, the
+first (`service_enter_stop_post`, line 2239) and every later one (`service_run_next_control`, line 2966), get none and
+get `EXEC_SETENV_RESULT`. A decrypt that fails for an absolute path is not skipped (`load_credential`, lines 647 and
+698–713, with `graceful` false). A failed oneshot `ExecStart=` still enters `stop-sigterm` (line 4223), the result is
+`exit-code` (line 4124), and `$SERVICE_RESULT` is set from it (line 1889).
 [Release check](#release-checks) 9 confirms this on a real install.
 
 When the handoff is missing, the service looks for the file: a regular file owned by root, not a symlink, means
@@ -503,12 +529,18 @@ update, could keep unattended unlock across updates. The implementation spec def
 §15: "The implementation must verify how unclean power loss affects its chosen TPM session and dictionary-attack state;
 it must not assume that repeated power loss cannot cause lockout."
 
-What the chosen adapter uses, from systemd 255's
-[`tpm2-util.c`](https://github.com/systemd/systemd/blob/v255/src/shared/tpm2-util.c):
+What the chosen adapter uses, from systemd's `tpm2-util.c`
+([v259](https://github.com/systemd/systemd/blob/v259/src/shared/tpm2-util.c), the supported release's, and
+[v255](https://github.com/systemd/systemd/blob/v255/src/shared/tpm2-util.c), the allowed release's):
 
-- The sealed object has no authorization value: it is unsealed through a policy session that checks PCR 7 alone.
-- The storage root key `systemd-creds` seals under, persistent at `0x81000001`, is created with `noDA`.
-- The parameter-encryption session is salted with that key.
+- The sealed object has no authorization value: it is unsealed through a policy session that checks PCR 7 alone. The
+  value is set only from a PIN (v259 lines 5404–5408), and `systemd-creds encrypt --with-key=tpm2` seals with no PIN,
+  no public key and no pcrlock policy ([`creds-util.c`](https://github.com/systemd/systemd/blob/v259/src/shared/creds-util.c)
+  lines 900–950). In v259 the sealed object is also `noDA` when it has no PIN (line 5385).
+- The storage root key `systemd-creds` seals under, persistent at `0x81000001`, is created with `noDA` (v259
+  `tpm2_get_srk_template`, lines 1254–1267, and `tpm2-util.h` line 24; v255 lines 1144–1157).
+- The parameter-encryption session is salted with that key (v259 `tpm2_make_encryption_session`, lines 3114–3133,
+  called from `tpm2_unseal` at line 5712; v255 lines 3120–3139 and 5531).
 
 What the TPM does with that, from the TPM 2.0 library specification (Part 1, dictionary-attack protection) and the
 reference implementation ([libtpms `SessionProcess.c`](https://github.com/stefanberger/libtpms/blob/stable-0.10/src/tpm2/SessionProcess.c)):
@@ -545,7 +577,8 @@ TPMs implement it themselves, so the release check measures it on hardware.
 SKIP line per item. It is the evidence for the implementation spec's "TPM unlock binding" and "TPM authorization and
 power failure" gates.
 
-**OS matrix:** Ubuntu 24.04 LTS (systemd 255), the one supported release. A run on Debian 12 is what would add it.
+**OS matrix:** Ubuntu 26.04 LTS (systemd 259), the supported release. Ubuntu 24.04 LTS is allowed and has no release
+check; the script refuses to run there. A passing run is what would add another release.
 
 1. `iron-vault.service` has `PrivateDevices=yes` and no TPM in `DeviceAllow=` (`systemctl show`), and its process's
    `/dev` has no `tpm*` node.
@@ -579,7 +612,7 @@ power failure" gates.
     keyscript. It gives no warning for a LUKS root opened by passphrase only, or by a TPM+PIN slot, including on LVM-on-LUKS. With
     `cryptsetup` removed it warns that it could not check. Run as `yes | helper --portable`, it stops with nothing
     sealed. Each accepted warning appears in the journal and in `provisioning.txt`.
-14. The helper stops on a release other than Ubuntu 24.04 (SKIP when none is at hand).
+14. The helper stops on a release that is neither supported nor allowed (SKIP when none is at hand).
 
 Two items need the hypervisor rather than the script, and are recorded with its output:
 
@@ -589,7 +622,7 @@ Two items need the hypervisor rather than the script, and are recorded with its 
 - **Lockout (emulated TPM only):** lockout induced with wrong authorizations on a throwaway dictionary-attack-protected
   key, then a reboot still reaches Ready with no `unlock`. This is never done on a real machine's TPM.
 
-The gate is met by a run on Ubuntu 24.04 in a VM with `swtpm` and OVMF Secure Boot, and a run on Ubuntu 24.04 on a
+The gate is met by a run on Ubuntu 26.04 in a VM with `swtpm` and OVMF Secure Boot, and a run on Ubuntu 26.04 on a
 machine with a firmware TPM for the non-destructive items and the power-loss item.
 
 ## Interactions
@@ -634,7 +667,7 @@ In order:
 6. **The release check and the manual** (done in K-325): `tpm-unlock-check.sh`, an installation guide section with the
    before-and-after update lists, a cookbook recipe replacing the roadmap one, and the one-time nature of the
    `--portable` check.
-7. **The runs:** the release check on an Ubuntu 24.04 VM and on Ubuntu 24.04 hardware.
+7. **The runs:** the release check on an Ubuntu 26.04 VM and on Ubuntu 26.04 hardware.
 
 ## Open questions
 
@@ -642,7 +675,7 @@ In order:
    ([Firmware and Secure Boot updates](#firmware-and-secure-boot-updates)).
 2. **systemd upgrades.** systemd changes how `systemd-creds` binds to the storage root key between releases. Not
    checked: whether a blob sealed under one distribution release still decrypts after an upgrade to the next.
-   *Default:* the release check covers Ubuntu 24.04 only, and the install guide tells the administrator to have the
+   *Default:* the release check covers Ubuntu 26.04 only, and the install guide tells the administrator to have the
    vault passphrase at hand for a distribution upgrade; a failure there reads `unseal_failed`, as a Secure Boot change
    does.
 3. **An owner hierarchy password.** `systemd-creds` creates its storage root key under the owner hierarchy, whose

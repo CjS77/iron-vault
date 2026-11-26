@@ -21,9 +21,9 @@ reserve*. The PIN here is always the TPM approval PIN, after §12's "approval PI
 ## Scope
 
 In scope: the [Linux package](linux-package.md), running the `Protected` deployment profile as
-`iron-vault.service`, on a machine with a TPM 2.0 exposed as `/dev/tpmrm0`. **v0 offers the TPM signer on Ubuntu
-24.04 LTS only**, the release [TPM unlock](tpm-unlock.md#supported-releases) supports, so one release check covers
-both.
+`iron-vault.service`, on a machine with a TPM 2.0 exposed as `/dev/tpmrm0`. **v0 supports the TPM signer on Ubuntu
+26.04 LTS and allows it on Ubuntu 24.04 LTS**, the same two tiers as [TPM unlock](tpm-unlock.md#supported-releases): one
+release check on 26.04 covers both, and none runs on 24.04.
 
 Out of scope:
 
@@ -583,8 +583,8 @@ in the loop. Items 7 and 10 change the dictionary-attack parameters and clear th
 sends wrong PINs from several commands at once, which exercises the socket unit's `MaxConnections=1` as the swtpm tests, which
 serialize their connections themselves, cannot. On hardware the script SKIPs items 7 and 10, and a SKIP is no evidence.
 
-The gate is met by a run with `--emulated-tpm` in an Ubuntu 24.04 VM with `swtpm` (every item except power loss), and a run on
-Ubuntu 24.04 hardware with a firmware TPM for the non-destructive items and the power-loss item.
+The gate is met by a run with `--emulated-tpm` in an Ubuntu 26.04 VM with `swtpm` (every item except power loss), and a run on
+Ubuntu 26.04 hardware with a firmware TPM for the non-destructive items and the power-loss item.
 
 Both runs passed [on 2026-11-26](evidence/tpm-approver-check-2026-11-26.md), on Ubuntu 26.04. On a Geekom A5 Pro's AMD
 firmware TPM, 15 items passed and none failed, with items 7 and 10 skipped, and three power cuts each raised the

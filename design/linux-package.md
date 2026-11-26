@@ -678,6 +678,15 @@ a tag name, so the tag is `v0.3.0-alpha` and only the package version is `0.3.0~
 and cannot say all of this, so they only narrow the tags that start a run. `scripts/check-release-tag-test.sh` tests the rule.
 The checked `.deb` is uploaded as a workflow artifact, and on a published release it is also attached to the GitHub release.
 
+The `deb` job builds on `ubuntu-24.04`, the oldest allowed release, not `ubuntu-latest`. cargo-deb's `$auto` takes each
+dependency's minimum version, glibc's among them, from the build host, so a package built on 26.04 may require a `libc6`
+newer than 24.04 has, while one built on 24.04 installs on 26.04 too. A local build follows the same rule. The
+`deb-install` job then installs the artifact with `apt-get install ./iron-vault_*.deb` in an `ubuntu:26.04` container (the
+supported release) and an `ubuntu:24.04` one (the allowed release), so apt resolves every `Depends:` from that release's
+archive, runs `iron-vault --version`, and fails when `ldd` reports a library of either binary `not found`. The container
+has no systemd as PID 1; the maintainer scripts install and enable the units without starting them. The `attach` job
+waits for `deb-install`, so a package that does not install on the supported release is never attached.
+
 The script passes `--deb-version` to `cargo deb`. cargo-deb would turn the crate version `0.2.0-alpha` into `0.2.0-alpha-1`,
 which dpkg sorts above `0.2.0-1`, so the final release would not upgrade an alpha. Debian writes a pre-release with `~`:
 `0.2.0-alpha` becomes `0.2.0~alpha-1`, which sorts below `0.2.0-1`.
