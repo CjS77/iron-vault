@@ -206,6 +206,9 @@ A `reset` writes three more, all at `WARN`:
 |---|---|---|---|
 | `recovery.checked` | INFO when the key opened the vault, WARN otherwise | `recovery check` finished | `recovery_outcome`: `opened` with `vault_id` and `recorded` (and `error_kind` when the record was not written); `failed` with `recovery_failure` (`not_a_recipient` or `identity_unverified`); `invalid`; or `unavailable` with `file` and `error_kind` |
 | `recovery.reminder` | INFO | A recovery check is due | `recovery_record` (`checked` with `last_checked`, `never_checked` with `reminders_since`, `unusable` with `error_kind`), `reminder_days`, `remediation` |
+| `vault.recovery-unlock` | INFO | A recovery unlock finished its writes, and the new vault passphrase is in force | `vault_id`, `recipient` (the new operational recipient key, which is public), `retired` (the operational recipients retired), `recorded`; `error_kind` when the recovery check record was not written |
+| `vault.recovery-unlock-refused` | WARN | A recovery unlock was refused before its first write; the service stays Locked | `refusal`: `rate_limited`, `invalid_key`, `passphrase_rejected`, `not_a_recipient`, `identity_unverified`, `not_recovery_role`, `unavailable`, `inventory_damaged` or `set_invalid`; `retry_after` (whole seconds) for `rate_limited`; `file` and `error_kind` for `unavailable`; `inventory_damage` for `inventory_damaged`. A refusal for the state, initialization or memory writes `vault.unlock-refused` instead |
+| `vault.recovery-unlock-failed` | WARN | A recovery unlock's write step failed; the service stays Locked | `step` (`open`, `enroll`, `passphrase` or `retire`), `error_kind`, `vault_passphrase` (which passphrase opens the vault now: `old`, `either` or `new`); `committed` for `enroll` and `retire` |
 
 ### Recipients
 
