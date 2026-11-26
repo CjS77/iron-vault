@@ -11,6 +11,18 @@ pub fn assert_response(actual: &AdminResponse, expected: &AdminResponse) {
         (AdminResponse::Ping { profile: a }, AdminResponse::Ping { profile: b }) => a == b,
         (AdminResponse::Unlock { owner_lock_removed: a }, AdminResponse::Unlock { owner_lock_removed: b }) => a == b,
         (AdminResponse::Lock { cleared: a, .. }, AdminResponse::Lock { cleared: b, .. }) => a == b,
+        (
+            AdminResponse::RecoveryUnlock {
+                owner_lock_removed: a,
+                vault_id: v,
+                recorded: r,
+            },
+            AdminResponse::RecoveryUnlock {
+                owner_lock_removed: b,
+                vault_id: w,
+                recorded: q,
+            },
+        ) => (a, v, r) == (b, w, q),
         (AdminResponse::Error { code: a, message: m }, AdminResponse::Error { code: b, message: n }) => a == b && m == n,
         _ => false,
     };

@@ -22,4 +22,5 @@ mod recovery_check;
 mod recovery_reminder;
 mod recovery_status;
 mod recovery_unlock;
+mod recovery_unlock_command;
 mod rewrap_stanzas;

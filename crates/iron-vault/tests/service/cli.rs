@@ -28,7 +28,7 @@ use iron_vault::path_metadata::invoking_user;
 use iron_vault::service_state::ServiceState;
 use iron_vault::standing::{CredentialStanding, RecordSummary, Standing};
 use iron_vault_policy::{CallerToken, CredentialKind, Port, TokenHash};
-use iron_vault_store::RecordId;
+use iron_vault_store::{RecordId, VaultId};
 use tokio::sync::oneshot;
 
 static NEXT: AtomicU32 = AtomicU32::new(0);
@@ -292,6 +292,54 @@ async fn status_prints_one_field_per_line_and_exits_zero_only_when_ready() {
     assert_eq!(locked.status.code(), Some(4), "stderr: {}", text(&locked.stderr));
     assert!(text(&locked.stdout).starts_with("service: locked\n"));
     assert_eq!(text(&locked.stderr), "");
+}
+
+/// A test-only `unlock --recovery` handler that answers with a fixed result's two flags, so the CLI's report of each is
+/// checked without a vault.
+struct FixedRecoveryUnlock {
+    owner_lock_removed: bool,
+    recorded: bool,
+}
+
+impl AdminHandler for FixedRecoveryUnlock {
+    fn handle<'a>(&'a self, _principal: AdminPrincipal, _request: AdminRequest, _exchange: &'a mut Exchange) -> HandlerFuture<'a> {
+        let response = AdminResponse::RecoveryUnlock {
+            owner_lock_removed: self.owner_lock_removed,
+            vault_id: VaultId::new_random(),
+            recorded: self.recorded,
+        };
+        Box::pin(async move { Ok(response) })
+    }
+}
+
+#[tokio::test]
+async fn unlock_recovery_reports_ready_and_warns_for_each_flag_that_is_0() {
+    let ready = "the vault is unlocked with the recovery key and has a new vault passphrase: the service is Ready\n";
+    let lock_kept =
+        "iron-vault: warning: the owner-lock file could not be removed, so the next start will stay Locked; see the service log\n";
+    let not_recorded = "iron-vault: warning: the key was proved, but the check time was not saved, so recovery reminders still count from \
+                        the last recorded check\n";
+    let cases = [
+        (true, true, String::new()),
+        (false, true, lock_kept.to_owned()),
+        (true, false, not_recorded.to_owned()),
+        (false, false, format!("{lock_kept}{not_recorded}")),
+    ];
+    for (owner_lock_removed, recorded, warnings) in cases {
+        let dir = TempDir::new();
+        let handler = FixedRecoveryUnlock {
+            owner_lock_removed,
+            recorded,
+        };
+        let handlers = Handlers::default().with(AdminCommand::RecoveryUnlock, handler);
+        let mut args = command_args("unlock", &dir.socket());
+        args.push("--recovery".to_owned());
+
+        let output = serve_and_run_args(&dir, invoking_user().unwrap().uid, handlers, args, Vec::new()).await;
+
+        assert_eq!(output.status.code(), Some(0), "stderr: {}", text(&output.stderr));
+        assert_eq!((text(&output.stdout), text(&output.stderr)), (ready.to_owned(), warnings));
+    }
 }
 
 /// A test-only `unlock` handler: prompts for the vault passphrase as the service does, records the value, and answers

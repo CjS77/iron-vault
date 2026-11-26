@@ -813,6 +813,43 @@ async fn get_rates(fixture: &Fixture) -> Response {
     Response::parse(&String::from_utf8(raw).unwrap())
 }
 
+/// Adds the credential `fx` and approves, as version 2, the config whose route `rates` uses it.
+async fn add_and_route(fixture: &Fixture, service: &Arc<ServiceContext>) {
+    let add = AdminRequest::Add {
+        name: "fx".to_owned(),
+        kind: CredentialKind::Static,
+        origins: vec![RequestedOrigin {
+            host: "localhost".to_owned(),
+            port: fixture.upstream.port().to_string().parse().unwrap(),
+        }],
+    };
+    let added = exchange(service, add, &[SECRET.as_bytes()]).await;
+    assert!(matches!(added.response, AdminResponse::Add { .. }), "{added:?}");
+    let config = ProposedConfig::new(fixture.config().into_bytes()).unwrap();
+    let approved = exchange(
+        service,
+        AdminRequest::ConfigApprove(config),
+        &[b"yes", APPROVAL_PASSPHRASE.as_bytes()],
+    )
+    .await;
+    assert!(
+        matches!(approved.response, AdminResponse::ConfigApprove(ref result) if result.version == 2),
+        "{approved:?}"
+    );
+}
+
+/// Answers the `rates` route's request with 200 and the secret injected, as the most recent upstream request.
+async fn assert_routed(fixture: &Fixture) {
+    assert_eq!(get_rates(fixture).await.status, 200);
+    let injected = fixture.upstream.requests().last().unwrap().headers();
+    assert!(
+        injected
+            .iter()
+            .any(|(name, value)| name.eq_ignore_ascii_case("x-api-key") && value == SECRET),
+        "{injected:?}"
+    );
+}
+
 /// The development MVP path: a fresh service is initialized, unlocked, given a credential and a route that uses it, and
 /// a caller's request reaches the upstream with the secret injected.
 #[tokio::test]
@@ -823,28 +860,7 @@ async fn init_unlock_add_and_approve_lead_to_a_request_carrying_the_secret() {
     let initialized = init(&service, &COMPLETE).await;
     initialized.vault_id();
     assert_response(&unlock(&service).await, &AdminResponse::Unlock { owner_lock_removed: true });
-
-    let add = AdminRequest::Add {
-        name: "fx".to_owned(),
-        kind: CredentialKind::Static,
-        origins: vec![RequestedOrigin {
-            host: "localhost".to_owned(),
-            port: fixture.upstream.port().to_string().parse().unwrap(),
-        }],
-    };
-    let added = exchange(&service, add, &[SECRET.as_bytes()]).await;
-    assert!(matches!(added.response, AdminResponse::Add { .. }), "{added:?}");
-    let config = ProposedConfig::new(fixture.config().into_bytes()).unwrap();
-    let approved = exchange(
-        &service,
-        AdminRequest::ConfigApprove(config),
-        &[b"yes", APPROVAL_PASSPHRASE.as_bytes()],
-    )
-    .await;
-    assert!(
-        matches!(approved.response, AdminResponse::ConfigApprove(ref result) if result.version == 2),
-        "{approved:?}"
-    );
+    add_and_route(&fixture, &service).await;
     let signature = ApprovalEnvelope::decode(&fs::read(fixture.path("etc/config.toml.sig")).unwrap()).unwrap();
     assert_eq!(
         approver_key_files(&fixture),
@@ -852,15 +868,60 @@ async fn init_unlock_add_and_approve_lead_to_a_request_carrying_the_secret() {
         "init's approver signed version 2 from its own key file"
     );
 
-    assert_eq!(get_rates(&fixture).await.status, 200);
-    let injected = fixture.upstream.requests().last().unwrap().headers();
-    assert!(
-        injected
-            .iter()
-            .any(|(name, value)| name.eq_ignore_ascii_case("x-api-key") && value == SECRET),
-        "{injected:?}"
-    );
+    assert_routed(&fixture).await;
     assert_no_secret_logged(&logs, &[initialized.recovery_key()]);
+}
+
+/// The recovery unlock release check (design/recovery-unlock.md): the owner forgets the vault passphrase of a vault that
+/// routes, `unlock --recovery` reaches Ready with a new one and the route serves; after a restart the forgotten
+/// passphrase is refused, the new one unlocks and the route still serves. No key or passphrase reaches the log or a result.
+#[tokio::test]
+async fn unlock_recovery_with_the_passphrase_forgotten_reaches_ready_and_after_a_restart_only_the_new_one_unlocks() {
+    const NEW: &str = "INIT-recovered-vault-passphrase-2c95";
+    let logs = captured_logs();
+    let fixture = Fixture::new().await;
+    let service = fixture.start();
+    let initialized = init(&service, &COMPLETE).await;
+    let key = initialized.recovery_key();
+    assert_response(&unlock(&service).await, &AdminResponse::Unlock { owner_lock_removed: true });
+    add_and_route(&fixture, &service).await;
+    assert!(exchange(&service, AdminRequest::Lock, &[]).await.reveals.is_empty());
+
+    let recovered = exchange(
+        &service,
+        AdminRequest::RecoveryUnlock,
+        &[key.as_bytes(), NEW.as_bytes(), NEW.as_bytes()],
+    )
+    .await;
+
+    assert_response(
+        &recovered.response,
+        &AdminResponse::RecoveryUnlock {
+            owner_lock_removed: true,
+            vault_id: initialized.vault_id(),
+            recorded: true,
+        },
+    );
+    assert_eq!(service.state().await, ServiceState::Ready);
+    assert_routed(&fixture).await;
+    service.stop().await;
+    drop(service);
+
+    let service = fixture.start();
+    let forgotten = exchange(&service, AdminRequest::Unlock, &[VAULT_PASSPHRASE.as_bytes()]).await;
+    assert_eq!(forgotten.error().0, ErrorCode::UnlockDenied);
+    let renewed = exchange(&service, AdminRequest::Unlock, &[NEW.as_bytes()]).await;
+    assert_response(&renewed.response, &AdminResponse::Unlock { owner_lock_removed: true });
+    assert_routed(&fixture).await;
+    let results = format!("{recovered:?}{forgotten:?}{renewed:?}");
+    [key, &key[16..], NEW, VAULT_PASSPHRASE]
+        .iter()
+        .for_each(|secret| assert!(!results.contains(secret), "a secret reached a result"));
+    let text = logs.text();
+    [&key[16..], NEW]
+        .iter()
+        .for_each(|secret| assert!(!text.contains(secret), "a secret reached the log"));
+    assert_no_secret_logged(&logs, &[key]);
 }
 
 /// A handoff that is world-readable, so opening it would end `init --host-unlock` with `init-failed` (untrusted); a
