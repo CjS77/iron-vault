@@ -16,9 +16,9 @@ run where it counts as evidence.
 | | |
 |---|---|
 | Script | `ff72f62c` (fix(release): answer the TPM signer check's prompts only when one is waiting) |
-| Package | `iron-vault` 0.7.0-alpha (the audit log's `service_version`) |
+| Package | `iron-vault` 0.7.0~alpha-1 |
 | Machine | Geekom A5 Pro (AMD Ryzen), the machine of the [Compose host unlock run](compose-unlock-check-2026-11-26.md) |
-| OS | Ubuntu 26.04 LTS; the kernel and systemd versions were not recorded |
+| OS | Ubuntu 26.04 LTS, kernel 7.0.0-44-generic, systemd 259 (259.9-0ubuntu0.1) |
 | TPM | AMD firmware TPM (fTPM), as recorded in the Compose run: `TPM2_PT_MANUFACTURER` 0x414D4400 (`AMD`), `TPM2_PT_FIRMWARE_VERSION_1` 0x30057, `TPM2_PT_FIRMWARE_VERSION_2` 0x5 |
 
 Parts 2, 3 and 4 each followed a hard power cut, with no clean shutdown.
