@@ -90,8 +90,8 @@ a step says otherwise.
 
 ### 1. Install the host files
 
-Three files make the `iron-vault` account at the fixed uid and gid 460, create the two runtime directories at each boot,
-and define the unlock handoff unit:
+Three files make the `iron-vault` account at the fixed uid and gid 460, create the three runtime directories at each
+boot, and define the unlock handoff unit:
 
 ```sh
 sudo install -m 0644 packaging/compose/host/sysusers.d/iron-vault.conf /usr/lib/sysusers.d/iron-vault.conf
@@ -263,6 +263,60 @@ curl --cacert /ca.crt -X POST https://172.30.1.2:8443/venice-chat/chat/completio
 
 Use the body your application sends. A request outside the caller's routes is refused.
 
+## Approve with a TPM PIN
+
+This is optional. A signing key that never leaves the host's TPM can approve your configs, and the changes that need
+you present, once you type its PIN. It adds an approver and replaces none. Ubuntu 24.04 LTS only, as on a protected
+install, and **it has had no release check on a real machine yet, so don't rely on it for real secrets.**
+
+The container never touches the TPM. The host runs the TPM signing helper from the Linux package, and the service
+reaches its socket through the read-only mount of `/run/iron-vault-tpm`. The helper answers only uid 460, the service
+account, and signs only an approval, a presence proof or a migration proof, never anything else.
+
+**What it does not protect.** You type the PIN at `sudo iron-vault`, and it passes through the service to the helper,
+as the approval passphrase does. The helper checks the form of what it signs, not that you saw it. A compromised
+service container that captured the PIN could sign an approval for a config you never saw, as it could with the
+approval passphrase. Showing the summary and taking the PIN on the host was considered and declined: the service
+already holds the vault and every credential ([design](../../../design/docker-compose.md#what-the-decision-accepts)).
+
+### Install the helper on the host
+
+You need the Linux package (`iron-vault_*.deb`) of the same release as the image, from the release page or built with
+`scripts/build-deb.sh`. Unpack it without installing it, because the package may not share a host with this stack,
+and install the helper, its two units and its account:
+
+```sh
+sudo apt install libtss2-esys-3.0.2-0t64 libtss2-tctildr0t64 tpm-udev
+dpkg-deb -x iron-vault_*.deb pkg
+sudo install -D -m 0755 pkg/usr/libexec/iron-vault/iron-vault-tpm-signer /usr/libexec/iron-vault/iron-vault-tpm-signer
+sudo install -m 0644 pkg/usr/lib/systemd/system/iron-vault-tpm-signer.socket \
+    pkg/usr/lib/systemd/system/iron-vault-tpm-signer@.service /etc/systemd/system/
+sudo install -m 0644 packaging/compose/host/sysusers.d/iron-vault-tpm.conf /usr/lib/sysusers.d/iron-vault-tpm.conf
+sudo systemd-sysusers
+sudo systemctl daemon-reload
+sudo systemctl enable --now iron-vault-tpm-signer.socket
+ldd /usr/libexec/iron-vault/iron-vault-tpm-signer | grep 'not found'    # prints nothing
+ls -l /run/iron-vault-tpm/signer.sock     # srw------- 1 iron-vault root ...
+```
+
+The units need no change: on this host the `iron-vault` account is uid 460, the container's, so the socket's owner
+and the helper's one permitted peer are already the service. `tpm-udev` gives the `tss` group `/dev/tpmrm0`, which the
+helper's unit adds for the helper alone. The container sees the socket at once; it needs no restart.
+
+### Enrol and use it
+
+```sh
+sudo iron-vault approver add --kind tpm --label "server TPM"
+```
+
+From here the [TPM PIN recipe](../cookbook/tpm-approval.md) applies unchanged, from its step 2: the PIN rules, the TPM's
+dictionary-attack settings, approving a config with the PIN, and what a wrong PIN costs.
+
+**Keep a software approver beside it.** The TPM keeps no copy of the PIN. A forgotten PIN, a cleared host TPM or a
+replaced board leaves the TPM approver unusable, and only another approver gets you out: enrol a new one with it, then
+`approver remove` the lost one ([recipe](../cookbook/tpm-approval.md#a-forgotten-pin-or-a-replaced-tpm)). If the lost
+TPM approver was the only one, only [`reset`](../cookbook/reset-vault.md) remains.
+
 ## Hardening checklist
 
 Tick each line against your own Compose file and host. The reference file applies every line. The reasons, and the
@@ -291,6 +345,7 @@ threats each answers, are in the [design's checklist](../../../design/docker-com
 - [ ] Named volumes `config` at `/etc/iron-vault` and `state` at `/var/lib/iron-vault`.
 - [ ] Host `/run/iron-vault` at `/run/iron-vault`, read-write.
 - [ ] Host `/run/iron-vault-unlock` at the same path, read-only, as a directory and not as a file.
+- [ ] Host `/run/iron-vault-tpm` at the same path, read-only, as a directory and not as a file.
 - [ ] Host `/etc/iron-vault-host/tls` at `/etc/iron-vault-tls`, read-only.
 - [ ] Nothing else: no home directory, no Docker socket.
 
@@ -301,8 +356,8 @@ threats each answers, are in the [design's checklist](../../../design/docker-com
 - [ ] On its own caller network only: never `egress`, never another caller's.
 - [ ] A static `ipv4_address` of its own on that network.
 - [ ] No `network_mode` of `host`, or sharing Iron Vault's.
-- [ ] No `config` or `state` volume, no `/run/iron-vault`, `/run/iron-vault-unlock` or TLS key mount, and no Docker
-  socket.
+- [ ] No `config` or `state` volume, no `/run/iron-vault`, `/run/iron-vault-unlock`, `/run/iron-vault-tpm` or TLS key
+  mount, and no Docker socket.
 - [ ] No `privileged`, `pid: host` or `ipc: host`.
 - [ ] Trusts only the CA that issued its listener's certificate.
 
@@ -374,6 +429,9 @@ only root can open it. Even a login that got through would be refused, because t
 
 The host unlock identity lives only sealed to this host's TPM. It is lost with the TPM, the motherboard, a TPM clear, or
 a change to Secure Boot's policy (PCR 7). Then the stack starts Locked, and the vault is intact.
+
+A TPM approver on the same TPM is lost with a clear or a new board too, though not with a Secure Boot change. Replace it
+through your software approver, as [Approve with a TPM PIN](#enrol-and-use-it) says.
 
 Open the vault with the vault passphrase, which `recipient add` needs. Optionally run `recovery check` to confirm the
 offline recovery key still opens it; it does not unlock the vault.
@@ -448,6 +506,16 @@ sudo docker compose -f /etc/iron-vault-host/compose.yaml down
 
 To retire the host unlock, stop and disable the handoff unit, remove the credential, then remove its recipient with
 `recipient remove` while the stack still runs. The service keeps working through the passphrase.
+
+To retire a TPM approver, `approver remove` it while the stack runs, then remove the helper:
+
+```sh
+sudo systemctl disable --now iron-vault-tpm-signer.socket
+sudo rm /etc/systemd/system/iron-vault-tpm-signer.socket /etc/systemd/system/iron-vault-tpm-signer@.service \
+    /usr/libexec/iron-vault/iron-vault-tpm-signer /usr/lib/sysusers.d/iron-vault-tpm.conf
+sudo systemctl daemon-reload
+sudo userdel iron-vault-tpm
+```
 
 To delete everything, **`down -v` deletes the vault and every stored credential, and nothing recovers them, not even the
 recovery key.**

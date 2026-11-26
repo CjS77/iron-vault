@@ -2,7 +2,7 @@
 
 *The prompts below match the code; the test suite runs the same steps against a software TPM without asserting their text.
 **This has had no release check on a real machine yet**, so don't rely on it for real secrets. Ubuntu 26.04 LTS on a protected
-install; also runs on 24.04.*
+install or a Compose host; also runs on 24.04.*
 
 Enrol a signing key held in your machine's TPM as an [approver](approval-signers.md), used once you type its PIN.
 **Keep a software approver beside it:** a forgotten PIN is recovered only through another approver. See the
@@ -10,8 +10,9 @@ Enrol a signing key held in your machine's TPM as an [approver](approval-signers
 
 ## Before you start
 
-- The package from [the Linux install guide](../installation/linux-install.md), with the service Ready and a config approved.
-  A development build never offers the TPM kind.
+- The package from [the Linux install guide](../installation/linux-install.md), or on a Compose host the helper installed as
+  [the Compose guide](../installation/compose-install.md#install-the-helper-on-the-host) says, with the service Ready and a
+  config approved. A development build never offers the TPM kind.
 - A TPM 2.0 at `/dev/tpmrm0`, readable by the `tss` group. The package pulls in `tpm-udev`, which sets that up.
 - A TPM whose dictionary-attack settings limit guessing: a lockout recovery interval of **at least 600 seconds** and a maximum
   of at least 2 failed tries. `tpm2_getcap properties-variable` shows them; with weaker settings the
