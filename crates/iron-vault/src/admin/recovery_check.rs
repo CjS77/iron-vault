@@ -23,7 +23,7 @@ use crate::audit::recovery::RecoveryChecked;
 use crate::service_context::{RecoveryProof, RecoveryRefusal, ServiceContext};
 
 /// The label of the one prompt `recovery check` sends.
-const KEY_PROMPT: &str = "Recovery key";
+pub(super) const KEY_PROMPT: &str = "Recovery key";
 
 /// The message of a key that was judged and does not open the vault; fixed, so it says nothing about why.
 const KEY_DOES_NOT_OPEN: &str = "the recovery key does not open this vault";
@@ -73,7 +73,7 @@ impl<F: StoreFs + Send + Sync + 'static> RecoveryCheck<F> {
 
 /// Parses the owner's input as a recovery key identity. Returns `None` for empty, non-UTF-8 or unparsable input. The
 /// input's buffer is cleared when it drops here, and a rejected input is not carried in the error.
-fn recovery_key(input: OwnerInput) -> Option<iron_vault_store::RecipientIdentity> {
+pub(super) fn recovery_key(input: OwnerInput) -> Option<iron_vault_store::RecipientIdentity> {
     let text = std::str::from_utf8(input.expose_secret()).ok()?;
     RecoveryKeySecret::parse(SecretString::from(text)).ok()
 }

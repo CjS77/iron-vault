@@ -103,7 +103,7 @@ fn settled(unlocked: Unlocked) -> AdminResponse {
 /// What the owner reads when a passphrase `unlock` could not remove the owner-lock file.
 const OWNER_LOCK_KEPT: &str = "; the owner-lock file could not be removed, so the next start stays Locked";
 
-fn refused(refusal: UnlockRefusal) -> AdminResponse {
+pub(super) fn refused(refusal: UnlockRefusal) -> AdminResponse {
     match refusal {
         UnlockRefusal::WrongState(state) => error(
             ErrorCode::WrongState,

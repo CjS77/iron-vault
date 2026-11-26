@@ -54,6 +54,7 @@ impl RecoveryUnlockRefused<'_> {
         ErrorKindLabel::fixed(match self.refusal {
             RecoveryUnlockRefusal::KeyRejected(error) => return error.error_kind_label(),
             RecoveryUnlockRefusal::RateLimited(_) => "rate_limited",
+            RecoveryUnlockRefusal::InvalidKey => "invalid_key",
             RecoveryUnlockRefusal::PassphraseRejected => "passphrase_rejected",
             RecoveryUnlockRefusal::NotRecoveryRole => "not_recovery_role",
             RecoveryUnlockRefusal::Unavailable(_) => "unavailable",

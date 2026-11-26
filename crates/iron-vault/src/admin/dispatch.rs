@@ -30,6 +30,7 @@ use super::recipient_add::RecipientAdd;
 use super::recipient_list::RecipientList;
 use super::recipient_remove::RecipientRemove;
 use super::recovery_check::RecoveryCheck;
+use super::recovery_unlock::RecoveryUnlock;
 use super::replace::Replace;
 use super::reset::Reset;
 use super::rm::Rm;
@@ -72,7 +73,7 @@ impl Handlers {
     }
 
     /// Registers the running service's handlers: [`standard`](Self::standard)'s, for `service`'s profile, then
-    /// `status`, `unlock`, `lock`, `config approve`, `add`, `replace`, `init`, `list`, `rm`, `recovery check`,
+    /// `status`, `unlock`, `lock`, `config approve`, `add`, `replace`, `init`, `list`, `rm`, `recovery check`, `unlock --recovery`,
     /// `recipient list`, `recipient add`, `recipient remove`, `forget-machine`, `approver list`, `approver add`,
     /// `approver remove`, `export`, `import`, `reset` and `login`. Each handler that acts on the service
     /// holds a clone of `service`.
@@ -87,6 +88,7 @@ impl Handlers {
             .with(AdminCommand::List, List::new(Arc::clone(service)))
             .with(AdminCommand::Rm, Rm::new(Arc::clone(service)))
             .with(AdminCommand::RecoveryCheck, RecoveryCheck::new(Arc::clone(service)))
+            .with(AdminCommand::RecoveryUnlock, RecoveryUnlock::new(Arc::clone(service)))
             .with(AdminCommand::RecipientList, RecipientList::new(Arc::clone(service)))
             .with(AdminCommand::RecipientAdd, RecipientAdd::new(Arc::clone(service)))
             .with(AdminCommand::RecipientRemove, RecipientRemove::new(Arc::clone(service)))

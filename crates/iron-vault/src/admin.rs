@@ -70,6 +70,8 @@ mod recipient_remove;
 #[cfg(target_os = "linux")]
 mod recovery_check;
 #[cfg(target_os = "linux")]
+mod recovery_unlock;
+#[cfg(target_os = "linux")]
 mod replace;
 #[cfg(target_os = "linux")]
 mod reset;

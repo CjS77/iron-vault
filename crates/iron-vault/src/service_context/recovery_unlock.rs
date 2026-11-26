@@ -50,6 +50,10 @@ pub enum RecoveryUnlockRefusal {
     /// A check shared with `unlock` refused: the vault is not Initialized, or memory is not locked.
     #[error(transparent)]
     Unlock(UnlockRefusal),
+    /// The text the owner typed is not a recovery key. The admin handler parses the key, so it builds this refusal; it
+    /// does not count against the recovery key attempt limit, since no key was judged.
+    #[error("the text is not an AGE-SECRET-KEY-1... recovery key")]
+    InvalidKey,
     /// The new vault passphrase is empty, so it can be neither sealed nor compared.
     #[error("the new vault passphrase is empty")]
     EmptyPassphrase,
@@ -428,6 +432,7 @@ fn finish(
 fn log_refusal(refusal: &RecoveryUnlockRefusal) {
     match refusal {
         RecoveryUnlockRefusal::RateLimited(_)
+        | RecoveryUnlockRefusal::InvalidKey
         | RecoveryUnlockRefusal::KeyRejected(_)
         | RecoveryUnlockRefusal::NotRecoveryRole
         | RecoveryUnlockRefusal::Unavailable(_)
