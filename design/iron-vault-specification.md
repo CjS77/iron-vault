@@ -943,7 +943,7 @@ release check in [implementation spec §3](implementation-specification.md#3-imp
 | `iron-vault rm <name>`                           | Require owner presence and remove the record; refused while any route uses the name                                  | v0                                        |
 | `iron-vault config approve`                      | Run the service-owned pending-config and versioned-signature transaction                                             | v0                                        |
 | `iron-vault config check <file>`                 | Offline and without root: parse and validate a config file; print `Config ok`, or the failure and a non-zero status    | v0                                        |
-| `iron-vault lock` / `unlock`                     | Clear or recover the in-memory vault identity and cached secrets                                                     | v0                                        |
+| `iron-vault lock` / `unlock`                     | Clear or recover the in-memory vault identity and cached secrets; `--recovery` opens it with the recovery key        | v0                                        |
 | `iron-vault status`                              | Report service, vault, approval version, affected credential states and listeners not open, without secrets        | v0                                        |
 | `iron-vault recovery check`                      | Prompt for the offline recovery identity and verify that it opens the current vault identity                         | v0                                        |
 | `iron-vault recipient add` / `remove`            | Require fresh existing-owner authorization; rewrap the vault identity; preserve independent recovery paths           | v0; each device backend follows its phase |
@@ -967,6 +967,12 @@ approval state. The approved config names every routed credential and its upstre
 names every credential while the vault is open. The owner's copies of both are the list to rebuild from after
 complete loss. The service keeps no separate inventory. Iron Vault is not the system of record for irreplaceable
 secrets: providers must be able to reissue enrolled credentials.
+
+`unlock --recovery` opens a Locked vault with the offline recovery key when the vault passphrase is forgotten, and
+sets a new vault passphrase in the same step, so the next start unlocks normally. The service prompts for the key and
+the new passphrase itself. A crash at any point must leave the vault opening with the recovery key, and with the old
+or the new vault passphrase. It needs no approval passphrase and changes no route policy, approver or other
+recipient; the [recovery unlock design](recovery-unlock.md) gives the write order.
 
 **Loss mitigated.** Independent recipients, recovery checks, and reminders reduce
 permanent lockout when a device fails or the owner loses an infrequently used recovery secret. They do not replace
