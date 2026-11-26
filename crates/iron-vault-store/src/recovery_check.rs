@@ -19,7 +19,7 @@ use thiserror::Error;
 
 use crate::{
     EnvelopeError, ErrorKindLabel, MAX_MANIFEST_LEN, ManifestError, ReadError, StateDirLock, StateFileName, StoreFs, VaultId,
-    open_manifest, read_identity_envelope, read_state_file, recipient::RecipientIdentity, unwrap_identity,
+    VaultIdentity, open_manifest, read_identity_envelope, read_state_file, recipient::RecipientIdentity, unwrap_identity,
 };
 
 /// A recovery key that was proved to open the vault on disk.
@@ -91,18 +91,30 @@ pub enum RecoveryCheckError {
 
 /// Proves that `recipient`, the identity parsed from the recovery key the owner typed, opens the vault on disk.
 ///
-/// Reads `identity.age`, unwraps it, then opens `manifest.age` with what it unwrapped, so the manifest's MAC is checked
-/// before anything is decrypted. Nothing is written. The caller holds the state directory lock, so both files come from
-/// one vault state. The unwrapped vault identity is dropped, and so cleared, before this returns; only the vault ID
-/// leaves.
+/// Runs [`unwrap_verified_identity`] and drops the vault identity it returns, and so clears it, before this returns;
+/// only the vault ID leaves. Nothing is written.
 ///
-/// The recipient need not be the recovery key: any enrolled recipient's identity passes. The envelope's size bound and
-/// stanza kinds are checked by [`unwrap_identity`] before any key work.
+/// The recipient need not be the recovery key: any enrolled recipient's identity passes.
 pub fn check_recovery_key(
     lock: &StateDirLock,
     fs: &impl StoreFs,
     recipient: &RecipientIdentity,
 ) -> Result<RecoveryCheck, RecoveryCheckError> {
+    unwrap_verified_identity(lock, fs, recipient).map(|(_, vault_id)| RecoveryCheck { vault_id })
+}
+
+/// Unwraps `identity.age` with `recipient` and returns the vault identity with the vault ID, once `manifest.age`'s MAC
+/// verifies with that identity.
+///
+/// A recovery unlock keeps the identity for its rewraps, where a recovery check drops it
+/// ([Store API](../../../design/recovery-unlock.md#store-api)). The manifest's MAC is checked before anything is
+/// decrypted, and nothing is written. The caller holds the state directory lock, so both files come from one vault
+/// state. The envelope's size bound and stanza kinds are checked by [`unwrap_identity`] before any key work.
+pub fn unwrap_verified_identity(
+    lock: &StateDirLock,
+    fs: &impl StoreFs,
+    recipient: &RecipientIdentity,
+) -> Result<(VaultIdentity, VaultId), RecoveryCheckError> {
     let identity_file = StateFileName::identity_envelope();
     let envelope = read_identity_envelope(lock, fs).map_err(|e| unreadable(identity_file.clone(), e))?;
     let identity = unwrap_identity(&envelope, recipient).map_err(|e| match e {
@@ -116,9 +128,7 @@ pub fn check_recovery_key(
         ManifestError::Damaged => RecoveryCheckError::IdentityNotGenuine,
         other => malformed(manifest_file, manifest_reason(&other)),
     })?;
-    Ok(RecoveryCheck {
-        vault_id: manifest.vault_id(),
-    })
+    Ok((identity, manifest.vault_id()))
 }
 
 impl RecoveryCheckError {
@@ -259,6 +269,19 @@ mod tests {
     fn the_recovery_key_opens_the_vault_and_names_it() {
         let f = fixture("rc-recovery");
         assert_eq!(f.check_without_writes(&f.recovery).unwrap().vault_id(), f.vault_id);
+    }
+
+    #[test]
+    fn the_verified_identity_is_the_one_that_opens_the_vault() {
+        let f = fixture("rc-verified");
+        let (identity, vault_id) = unwrap_verified_identity(&f.lock, &OsFs, &f.recovery).unwrap();
+        assert_eq!(vault_id, f.vault_id);
+        assert_eq!(Vault::open(&f.lock, &OsFs, identity).unwrap().0.manifest().vault_id(), f.vault_id);
+        let other = fixture("rc-verified-other");
+        assert_eq!(
+            unwrap_verified_identity(&f.lock, &OsFs, &other.recovery).map(|(_, id)| id),
+            Err(RecoveryCheckError::NotARecipient)
+        );
     }
 
     #[test]

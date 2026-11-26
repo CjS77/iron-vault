@@ -31,6 +31,7 @@ use blake2::{Blake2b256, Digest};
 use thiserror::Error;
 
 pub use change::{RecipientChange, RecipientChangeRefusal};
+pub(crate) use change::{keeping_only_operational, with_operational};
 
 use crate::mac_file::MacFileKind;
 use crate::sealed::{OpenError, SealError};

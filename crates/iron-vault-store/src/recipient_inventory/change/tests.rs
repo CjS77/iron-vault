@@ -194,3 +194,80 @@ fn an_inventory_is_checked_as_it_stands() {
         Err(RecipientChangeRefusal::NoOperational)
     );
 }
+
+fn operational_keys(inventory: &RecipientInventory) -> Vec<RecipientKey> {
+    inventory
+        .entries()
+        .filter(|entry| entry.role() == RecipientRole::Operational)
+        .map(|entry| entry.key().clone())
+        .collect()
+}
+
+#[test]
+fn a_recovery_unlock_enrolls_a_second_operational_recipient_beside_the_rest() {
+    let current = inventory(&[RecipientRole::Operational, RecipientRole::Recovery, RecipientRole::HostUnlock]);
+    let key = RecipientIdentity::generate().recipient_key();
+    let enrolled_at = UtcSecond::from_unix_seconds(1_793_959_965).unwrap();
+    let next = with_operational(&current, key.clone(), enrolled_at).unwrap();
+    let added = next.get(&key).unwrap();
+    assert_eq!((added.role(), added.label(), added.enrolled_at()), (
+        RecipientRole::Operational,
+        &RecipientLabel::new(OPERATIONAL_LABEL).unwrap(),
+        enrolled_at
+    ));
+    assert_eq!(next.entries().len(), 4);
+    assert!(current.entries().all(|entry| next.get(entry.key()) == Some(entry)));
+    assert_eq!(next.envelope_digest(), current.envelope_digest());
+}
+
+#[test]
+fn enrolling_an_operational_recipient_keeps_the_key_and_count_rules() {
+    let current = initial();
+    let recovery = key_of(&current, RecipientRole::Recovery);
+    assert_eq!(
+        with_operational(&current, recovery, UtcSecond::EPOCH),
+        Err(RecipientChangeRefusal::AlreadyEnrolled)
+    );
+    let roles: Vec<RecipientRole> = [RecipientRole::Operational, RecipientRole::Recovery]
+        .into_iter()
+        .chain(std::iter::repeat_n(RecipientRole::Added, MAX_RECIPIENTS - 2))
+        .collect();
+    let stranger = RecipientIdentity::generate().recipient_key();
+    assert_eq!(
+        with_operational(&inventory(&roles), stranger, UtcSecond::EPOCH),
+        Err(RecipientChangeRefusal::TooMany)
+    );
+}
+
+#[test]
+fn retiring_keeps_only_the_given_operational_recipient_and_every_other_role() {
+    let current = inventory(&[
+        RecipientRole::Operational,
+        RecipientRole::Operational,
+        RecipientRole::Operational,
+        RecipientRole::Recovery,
+        RecipientRole::Added,
+    ]);
+    let kept = operational_keys(&current)[1].clone();
+    let next = keeping_only_operational(&current, &kept).unwrap();
+    assert_eq!(operational_keys(&next), [kept]);
+    assert_eq!(next.entries().len(), 3);
+    assert!(next.entries().all(|entry| current.get(entry.key()) == Some(entry)));
+}
+
+#[test]
+fn retiring_around_a_key_that_is_not_operational_is_refused() {
+    let current = inventory(&[RecipientRole::Operational, RecipientRole::Operational, RecipientRole::Recovery]);
+    let recovery = key_of(&current, RecipientRole::Recovery);
+    let stranger = RecipientIdentity::generate().recipient_key();
+    [recovery, stranger].iter().for_each(|key| {
+        assert_eq!(keeping_only_operational(&current, key), Err(RecipientChangeRefusal::NotEnrolled));
+    });
+}
+
+#[test]
+fn retiring_still_needs_a_recovery_recipient() {
+    let current = inventory(&[RecipientRole::Operational, RecipientRole::Operational, RecipientRole::Added]);
+    let kept = operational_keys(&current)[0].clone();
+    assert_eq!(keeping_only_operational(&current, &kept), Err(RecipientChangeRefusal::NoRecovery));
+}

@@ -13,8 +13,8 @@ use std::collections::BTreeMap;
 
 use thiserror::Error;
 
-use super::{RecipientEntry, RecipientInventory, RecipientRole};
-use crate::{MAX_RECIPIENTS, RecipientKey};
+use super::{RecipientEntry, RecipientInventory, RecipientLabel, RecipientRole};
+use crate::{MAX_RECIPIENTS, RecipientKey, UtcSecond};
 
 /// One change to the recipient set of the identity envelope.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,12 +83,7 @@ impl RecipientChange {
         let entries = self.next_entries(&current.entries)?;
         let configured = host_unlock.filter(|key| current.get(key).is_some_and(|entry| entry.role == RecipientRole::HostUnlock));
         configured_unlock_rule(&entries, configured)?;
-        independence_rule(&entries)?;
-        Ok(RecipientInventory {
-            vault_id: current.vault_id,
-            envelope_digest: current.envelope_digest,
-            entries,
-        })
+        ruled_inventory(current, entries)
     }
 
     fn next_entries(
@@ -121,6 +116,65 @@ impl RecipientInventory {
     pub fn independence(&self) -> Result<(), RecipientChangeRefusal> {
         independence_rule(&self.entries)
     }
+}
+
+/// The label of the `operational` recipient a recovery unlock enrolls, the one `init` gives it.
+const OPERATIONAL_LABEL: &str = "vault passphrase";
+
+/// Returns `current` with a new `operational` recipient for `key`, labelled `vault passphrase` and enrolled at
+/// `enrolled_at`, if the independence rule allows it.
+///
+/// Only a recovery unlock's enroll step makes this change: the public [`RecipientChange`] refuses it with
+/// [`RecipientChangeRefusal::AddsOperational`], so no admin command can
+/// ([Store API](../../../../design/recovery-unlock.md#store-api)).
+pub(crate) fn with_operational(
+    current: &RecipientInventory,
+    key: RecipientKey,
+    enrolled_at: UtcSecond,
+) -> Result<RecipientInventory, RecipientChangeRefusal> {
+    let label = RecipientLabel(OPERATIONAL_LABEL.to_owned());
+    let mut entries = current.entries.clone();
+    match entries.insert(key.clone(), RecipientEntry::new(key, RecipientRole::Operational, label, enrolled_at)) {
+        None => ruled_inventory(current, entries),
+        Some(_) => Err(RecipientChangeRefusal::AlreadyEnrolled),
+    }
+}
+
+/// Returns `current` without every `operational` recipient but `key`'s, if the independence rule allows it. A `key`
+/// that is not enrolled as `operational` is refused as [`RecipientChangeRefusal::NotEnrolled`].
+///
+/// Only a recovery unlock's retire step makes this change: the public [`RecipientChange`] refuses it with
+/// [`RecipientChangeRefusal::RemovesOperational`]. Keeping one entry, rather than removing named ones, retires the
+/// recipients every earlier interrupted run left too ([Write order](../../../../design/recovery-unlock.md#write-order)).
+pub(crate) fn keeping_only_operational(
+    current: &RecipientInventory,
+    key: &RecipientKey,
+) -> Result<RecipientInventory, RecipientChangeRefusal> {
+    current
+        .get(key)
+        .filter(|entry| entry.role == RecipientRole::Operational)
+        .ok_or(RecipientChangeRefusal::NotEnrolled)?;
+    let entries = current
+        .entries
+        .iter()
+        .filter(|(kept, entry)| entry.role != RecipientRole::Operational || *kept == key)
+        .map(|(kept, entry)| (kept.clone(), entry.clone()))
+        .collect();
+    ruled_inventory(current, entries)
+}
+
+/// Returns the inventory of `entries`, still carrying `current`'s envelope digest, once the independence rule allows
+/// them.
+fn ruled_inventory(
+    current: &RecipientInventory,
+    entries: BTreeMap<RecipientKey, RecipientEntry>,
+) -> Result<RecipientInventory, RecipientChangeRefusal> {
+    independence_rule(&entries)?;
+    Ok(RecipientInventory {
+        vault_id: current.vault_id,
+        envelope_digest: current.envelope_digest,
+        entries,
+    })
 }
 
 /// Checks the [independence rule](../../../../design/recipients.md#independence-rule) part by part, in the order the

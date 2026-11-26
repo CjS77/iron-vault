@@ -201,10 +201,25 @@ pub fn rewrap_identity(
     change: &RecipientChange,
     prover: Option<&RecipientIdentity>,
 ) -> Result<RewrappedIdentity, RecipientChangeError> {
-    let next = change.apply(current)?;
+    rewrap_to(state, fs, vault, change.apply(current)?, prover.as_slice())
+}
+
+/// Rewraps the vault identity for `next`'s recipient set, proves the new envelope with every identity in `provers`, and
+/// writes the inventory that describes it.
+///
+/// `next` has passed the rule for its change already: [`RecipientChange::apply`] for an admin command, or the
+/// `operational` builders for a recovery unlock ([Store API](../../../design/recovery-unlock.md#store-api)).
+pub(crate) fn rewrap_to(
+    state: &StateDirLock,
+    fs: &impl StoreFs,
+    vault: &VaultIdentity,
+    next: RecipientInventory,
+    provers: &[&RecipientIdentity],
+) -> Result<RewrappedIdentity, RecipientChangeError> {
     let envelope = wrap_identity(vault, &next.recipient_set())?;
-    prover
-        .map_or(Ok(()), |prover| prove(&envelope, vault, prover))
+    provers
+        .iter()
+        .try_for_each(|prover| prove(&envelope, vault, prover))
         .map_err(RecipientChangeError::Proof)?;
     let inventory = next.describing(envelope_digest(&envelope));
     let staged = seal_recipient_inventory(vault, &inventory)?;
