@@ -155,6 +155,9 @@ pub enum AdminRequest {
     },
     /// Proves that a recovery key opens the vault; the service prompts for the key. No arguments. Command ID 12.
     RecoveryCheck,
+    /// Opens a Locked vault with a recovery key and sets a new vault passphrase in the same step; the service prompts
+    /// for the key and the new passphrase twice. No arguments. Command ID 24.
+    RecoveryUnlock,
     /// Removes a credential record after owner presence, while no route of the active config uses the name; no result.
     /// Command ID 11.
     Rm {
@@ -274,6 +277,7 @@ impl AdminRequest {
             Self::Replace { .. } => AdminCommand::Replace,
             Self::Rm { .. } => AdminCommand::Rm,
             Self::RecoveryCheck => AdminCommand::RecoveryCheck,
+            Self::RecoveryUnlock => AdminCommand::RecoveryUnlock,
             Self::RecipientList => AdminCommand::RecipientList,
             Self::RecipientAdd { .. } | Self::RecipientAddHostUnlock { .. } | Self::RecipientAddRecovery { .. } => {
                 AdminCommand::RecipientAdd
@@ -340,6 +344,8 @@ pub enum AdminCommand {
     ForgetMachine = 22,
     /// `login`.
     Login = 23,
+    /// `unlock --recovery`.
+    RecoveryUnlock = 24,
 }
 
 impl AdminCommand {
@@ -369,6 +375,7 @@ impl AdminCommand {
             Self::Reset => "reset",
             Self::ForgetMachine => "forget-machine",
             Self::Login => "login",
+            Self::RecoveryUnlock => "unlock --recovery",
         }
     }
 
@@ -399,6 +406,7 @@ impl AdminCommand {
             Self::Reset => "reset",
             Self::ForgetMachine => "forget_machine",
             Self::Login => "login",
+            Self::RecoveryUnlock => "recovery_unlock",
         }
     }
 
@@ -407,7 +415,8 @@ impl AdminCommand {
         match self {
             Self::Ping => AdminOperation::Ping,
             Self::Status | Self::List => AdminOperation::Status,
-            Self::Unlock => AdminOperation::Unlock,
+            // A recovery unlock is offered exactly where `unlock` is: Locked only.
+            Self::Unlock | Self::RecoveryUnlock => AdminOperation::Unlock,
             Self::Lock => AdminOperation::Lock,
             Self::ConfigApprove => AdminOperation::Approve,
             Self::CallerToken => AdminOperation::IssueCallerToken,
@@ -449,6 +458,7 @@ mod no_external_signatures {
             | AdminCommand::Unlock
             | AdminCommand::Lock
             | AdminCommand::RecoveryCheck
+            | AdminCommand::RecoveryUnlock
             | AdminCommand::RecipientList
             | AdminCommand::ApproverList
             | AdminCommand::Reset
@@ -467,7 +477,7 @@ mod no_external_signatures {
         }
     }
 
-    const COMMANDS: [AdminCommand; 23] = [
+    const COMMANDS: [AdminCommand; 24] = [
         AdminCommand::Ping,
         AdminCommand::ConfigApprove,
         AdminCommand::CallerToken,
@@ -491,6 +501,7 @@ mod no_external_signatures {
         AdminCommand::Reset,
         AdminCommand::ForgetMachine,
         AdminCommand::Login,
+        AdminCommand::RecoveryUnlock,
     ];
 
     #[test]
@@ -680,6 +691,17 @@ pub enum AdminResponse {
         /// `true` if and only if the owner-lock file is gone. When `false`, the next start stays Locked until another
         /// `unlock`.
         owner_lock_removed: bool,
+    },
+    /// `unlock --recovery` completed: the vault is open with the recovery key, a new vault passphrase is in force and
+    /// the service is Ready.
+    RecoveryUnlock {
+        /// `true` if and only if the owner-lock file is gone, as for [`Self::Unlock`].
+        owner_lock_removed: bool,
+        /// The ID in the manifest the recovery key opened.
+        vault_id: VaultId,
+        /// `true` if and only if the recovery check record was written. `false` means the write failed, though the key
+        /// was proved.
+        recorded: bool,
     },
     /// `list` completed.
     List {
@@ -1209,6 +1231,15 @@ pub fn encode(frame: &Frame, out: &mut Vec<u8>) -> Result<(), FrameError> {
         Frame::Response(AdminResponse::Unlock { owner_lock_removed }) => {
             put_frame(out, FrameKind::Success, &body::encode_unlock_result(*owner_lock_removed))
         }
+        Frame::Response(AdminResponse::RecoveryUnlock {
+            owner_lock_removed,
+            vault_id,
+            recorded,
+        }) => put_frame(
+            out,
+            FrameKind::Success,
+            &body::encode_recovery_unlock_result(*owner_lock_removed, *vault_id, *recorded),
+        ),
         Frame::Response(AdminResponse::List { credentials }) => {
             put_frame(out, FrameKind::Success, &body::encode_list_result(credentials.as_deref())?)
         }

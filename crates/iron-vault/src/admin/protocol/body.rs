@@ -59,6 +59,9 @@ const COMMAND_IMPORT: u16 = AdminCommand::Import as u16;
 const COMMAND_RESET: u16 = AdminCommand::Reset as u16;
 const COMMAND_FORGET_MACHINE: u16 = AdminCommand::ForgetMachine as u16;
 const COMMAND_LOGIN: u16 = AdminCommand::Login as u16;
+const COMMAND_RECOVERY_UNLOCK: u16 = AdminCommand::RecoveryUnlock as u16;
+/// The vault ID's tag in `unlock --recovery`'s result, which keeps tag 2 for `owner_lock_removed`, as `unlock`'s does.
+const TAG_RECOVERED_VAULT_ID: u16 = 3;
 const TAG_RECIPIENT: u16 = 2;
 const TAG_RECIPIENT_COUNT: u16 = 2;
 const TAG_CHECKED_AT: u16 = 3;
@@ -145,6 +148,7 @@ pub(super) fn decode_request(body: &[u8]) -> Result<AdminRequest, FrameError> {
         }
         COMMAND_EXPORT => exact(&fields, [TAG_COMMAND]).map(|_| AdminRequest::Export),
         COMMAND_RECOVERY_CHECK => exact(&fields, [TAG_COMMAND]).map(|_| AdminRequest::RecoveryCheck),
+        COMMAND_RECOVERY_UNLOCK => exact(&fields, [TAG_COMMAND]).map(|_| AdminRequest::RecoveryUnlock),
         COMMAND_RESET => exact(&fields, [TAG_COMMAND]).map(|_| AdminRequest::Reset),
         COMMAND_ADD => add::decode_add(&fields),
         COMMAND_LIST => exact(&fields, [TAG_COMMAND]).map(|_| AdminRequest::List),
@@ -373,6 +377,29 @@ fn decode_recovery_check_result(fields: &[fields::Field<'_>]) -> Result<AdminRes
     })
 }
 
+/// Encodes `unlock --recovery`'s success body: the command it answers, the owner-lock flag, the vault ID as its 16 raw
+/// bytes, then a flag set if and only if the recovery check record was written.
+pub(super) fn encode_recovery_unlock_result(owner_lock_removed: bool, vault_id: VaultId, recorded: bool) -> Vec<u8> {
+    let mut out = Vec::new();
+    fields::put(&mut out, TAG_COMMAND, &COMMAND_RECOVERY_UNLOCK.to_be_bytes());
+    fields::put(&mut out, TAG_OWNER_LOCK_REMOVED, &[u8::from(owner_lock_removed)]);
+    fields::put(&mut out, TAG_RECOVERED_VAULT_ID, vault_id.as_bytes());
+    fields::put(&mut out, TAG_RECORDED, &[u8::from(recorded)]);
+    out
+}
+
+fn decode_recovery_unlock_result(fields: &[fields::Field<'_>]) -> Result<AdminResponse, FrameError> {
+    let [_, removed, vault_id, recorded] = exact(fields, [TAG_COMMAND, TAG_OWNER_LOCK_REMOVED, TAG_RECOVERED_VAULT_ID, TAG_RECORDED])?;
+    Ok(AdminResponse::RecoveryUnlock {
+        owner_lock_removed: read_flag(TAG_OWNER_LOCK_REMOVED, removed)?,
+        vault_id: <[u8; 16]>::try_from(vault_id)
+            .ok()
+            .and_then(|bytes| VaultId::from_bytes(bytes).ok())
+            .ok_or(FrameError::InvalidValue(TAG_RECOVERED_VAULT_ID))?,
+        recorded: read_flag(TAG_RECORDED, recorded)?,
+    })
+}
+
 /// Encodes `config approve`'s success body: the command it answers, the committed version, the config digest and the headline.
 pub(super) fn encode_approval_result(result: &ApprovalResult) -> Vec<u8> {
     let mut out = Vec::new();
@@ -439,6 +466,7 @@ pub(super) fn decode_success(body: &[u8]) -> Result<AdminResponse, FrameError> {
         }
         COMMAND_INIT => decode_init_result(&fields),
         COMMAND_RECOVERY_CHECK => decode_recovery_check_result(&fields),
+        COMMAND_RECOVERY_UNLOCK => decode_recovery_unlock_result(&fields),
         COMMAND_ADD => add::decode_result(&fields).map(|record_id| AdminResponse::Add { record_id }),
         COMMAND_LIST => list::decode_result(&fields),
         COMMAND_RECIPIENT_LIST => recipient_list::decode_result(&fields),
