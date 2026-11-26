@@ -32,8 +32,11 @@ env:
   TAG: ${{ github.event.release.tag_name || github.ref_name }}
 
 jobs:
+  # Built on the oldest allowed release, Ubuntu 24.04. cargo-deb's $auto takes each dependency's minimum version, glibc's
+  # among them, from the build host, so a package built on 26.04 could require a libc6 newer than 24.04 has. A package built
+  # on 24.04 also installs on 26.04, which deb-install checks.
   deb:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -66,6 +69,31 @@ jobs:
           name: iron-vault-deb
           path: target/debian/iron-vault_*.deb
           if-no-files-found: error
+
+  # Installs the package on the supported release (26.04) and the allowed one (24.04), so apt resolves every Depends: from
+  # that release's archive and both binaries find every library they link. The container has no systemd as PID 1, so the
+  # maintainer scripts install the units without starting them.
+  deb-install:
+    needs: deb
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ['ubuntu:26.04', 'ubuntu:24.04']
+    container: ${{ matrix.image }}
+    env:
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: iron-vault-deb
+      - name: Install the package
+        run: apt-get update && apt-get install -y ./iron-vault_*.deb
+      - name: Both binaries run and find their libraries
+        run: |
+          iron-vault --version
+          ldd /usr/bin/iron-vault /usr/libexec/iron-vault/iron-vault-tpm-signer | tee ldd.txt
+          if grep -q 'not found' ldd.txt; then exit 1; fi
 
   # A separate job so that only this one holds a token that can write packages. The image is built from the container
   # Dockerfile with the docker CLI that ships on the runner, so no third-party action touches the token. It runs only for
@@ -101,10 +129,11 @@ jobs:
             "${tags[@]}" .
           docker push --all-tags "$image"
 
-  # A separate job so that only this one holds a token that can write to the repository.
+  # A separate job so that only this one holds a token that can write to the repository. It waits for deb-install, so a
+  # package that does not install on the supported release is never attached.
   attach:
     if: github.event_name == 'release'
-    needs: deb
+    needs: [deb, deb-install]
     runs-on: ubuntu-latest
     permissions:
       contents: write

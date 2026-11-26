@@ -59,7 +59,7 @@ Done in v0:
 - **Retiring a machine:** `forget-machine <age1…>` checks that a retired machine's recipient key is gone from the vault,
   warns when the recovery path is not verified, and prints the steps to delete the machine's sealed unlock credential and
   clear its TPM only if nothing else uses it. It runs nothing itself. See the [recipe](book/src/cookbook/forget-machine.md).
-- **TPM unlock (Ubuntu 24.04 only):** a protected Linux install can open its vault at boot from an identity that
+- **TPM unlock (Ubuntu 26.04; also runs on 24.04):** a protected Linux install can open its vault at boot from an identity that
   `systemd-creds` seals to the machine's TPM and Secure Boot policy, with the vault passphrase and recovery key still
   working. v0 has no TPM PIN: a laptop relies on a full-disk-encryption pre-boot secret that the provisioning helper
   checks once, and a Secure Boot update ends unattended unlock until you provision again. It has had no release check on
@@ -70,7 +70,7 @@ Done in v0:
   new machine, with a new vault passphrase and recovery key, and the source's records and approval counters unchanged.
   No plaintext secret is written on the way, and the new machine routes only after a config approval above every
   version the source reserved. See the [recipe](book/src/cookbook/move-vault.md).
-- **TPM approval signer (Ubuntu 24.04 only):** a protected Linux install can pin a TPM-resident signing key as an
+- **TPM approval signer (Ubuntu 26.04; also runs on 24.04):** a protected Linux install can pin a TPM-resident signing key as an
   approver. It signs a config approval, or proves your presence for `replace`, `rm` and the migration commands, once you
   type its PIN (at least 6 characters). A helper process of its own reaches the TPM, so the service never does, and it
   holds back half the TPM's wrong-PIN tries for other users. Keep a software approver beside it: a forgotten PIN is
@@ -137,7 +137,9 @@ must keep vault storage, unlock material, and deployment files outside ordinary 
 ## Protected installation (Linux)
 
 On Linux the `.deb` package runs Iron Vault as the `iron-vault` system service, with its vault in `/var/lib/iron-vault`
-out of reach of ordinary accounts:
+out of reach of ordinary accounts. Ubuntu 26.04 LTS is the supported release; the package also installs and runs on
+Ubuntu 24.04 LTS. Build it on the oldest release you will install it on: a package built on 24.04 installs on 26.04 too,
+but one built on 26.04 may need a newer glibc than 24.04 has.
 
 ```sh
 sudo apt install libtss2-dev pkg-config lintian   # once: the TPM signing helper links libtss2

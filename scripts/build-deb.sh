@@ -2,6 +2,10 @@
 # SPDX-License-Identifier: MPL-2.0
 # Builds the Linux package (.deb) and checks it against design/linux-package.md.
 #
+# Build on the oldest allowed release, Ubuntu 24.04. cargo-deb's $auto takes each dependency's minimum version, glibc's among
+# them, from the build host, so a package built on a newer release may not install on 24.04; one built on 24.04 installs on
+# 26.04 too. The release workflow builds on 24.04.
+#
 # Build tools (not workspace dependencies):
 #   cargo install cargo-deb --locked
 #   sudo apt install dpkg lintian        # both are required
