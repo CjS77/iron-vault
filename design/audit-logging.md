@@ -700,6 +700,8 @@ display name, issuer and subject of each verified account a route reaches, quote
 | `vault.unindexed-removed` | WARN | a vault write removed an unindexed record file first (from its write report) | `file` |
 | `vault.superseded-left` | WARN | a vault write committed but could not remove the record file it superseded (from its write report) | `file`, `error_kind` |
 | `vault.commit-uncertain` | ERROR | the vault manifest or approval state was replaced but its directory fsync failed | `file`, `error_kind` |
+| `vault.record-upgraded` | INFO | a config check's open rewrote a record read as payload version 1 as version 2 ([record upgrade](glossary.md)) | `credential`, `record_id`, `from_version` (1), `to_version` (2) |
+| `vault.record-upgrade-failed` | WARN | that record upgrade failed; the record keeps serving as version 1 and the next open tries again | `credential`, `record_id`, `error_kind` |
 
 **Corruption** (from the open report and the vault's errors):
 

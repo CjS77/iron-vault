@@ -166,9 +166,22 @@ and is never read in full.
 
 Payload version 1 held only the `static` and `basic` kinds. Version 2 adds the two OAuth kinds, whose provider
 settings and refresh state ([spec §6](iron-vault-specification.md#6-credential-records-and-configuration)) are part of
-their material. [oauth.md](oauth.md#records) settles that version 2 replaces version 1 for every kind and that the
-version 1 reader goes, since no vault is in production: a version 1 payload is refused as an unknown version. A reader
-never guesses at a version it does not know; a later layout change takes a new version byte.
+their material. [oauth.md](oauth.md#records) settles that version 2 replaces version 1 for every kind. The writer
+writes only version 2.
+
+For `static` and `basic` the two layouts are the same apart from the version byte, so the reader still reads version 1
+for those two material tags only; a version 1 payload with tag `03` or `04` is refused as an unknown material tag. A
+version 1 record loads as healthy, after the same digest, record ID and name checks as any other, and the open lists
+it. Whenever the service opens the vault for a config check (every unlock, a reload, an approval's commit), it rewrites
+each listed record as version 2: a [record upgrade](glossary.md). The upgrade keeps the record ID, name, kind,
+material and permitted origins, and runs through the same crash-safe write as every other, one manifest commit per
+record, with no owner present. A record whose upgrade fails keeps serving as version 1 and is tried again at the next
+open. `vault.record-upgraded` and `vault.record-upgrade-failed` record each result
+([audit logging](audit-logging.md#catalogue)). An import copies record files unchanged, so a bundle exported by
+0.6.0-alpha is upgraded at the first unlock on the new machine.
+
+The version 1 reader goes in a later release, which will name the last release that upgrades. A reader never guesses
+at a version it does not know; a later layout change takes a new version byte.
 
 ## MAC'd file frame
 

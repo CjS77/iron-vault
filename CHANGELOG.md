@@ -5,15 +5,6 @@ Linux package carries the same version with `~` before the pre-release tag (`0.7
 
 ## [0.7.0-alpha] - 2026-11-25
 
-### Breaking changes
-
-- **Credential records written by 0.6.0-alpha cannot be read.** Records now use payload version 2, which adds the OAuth
-  kinds, and the version 1 reader is gone.
-  - **What you see:** `unlock` succeeds, but `status` shows each credential as `damaged (unreadable)`, its routes answer
-    `503`, and the log has `vault.record-damaged` for each record.
-  - **How to recover:** run `iron-vault replace NAME` for each credential with its value. `replace` does not need the
-    old record to be readable. The vault passphrase, recovery key, approvers and approved config are unchanged.
-
 ### Added
 
 - **OAuth login and refresh.** `add --kind oauth-client --provider <google|github-app|FILE>` enrols an OAuth client
@@ -36,6 +27,9 @@ Linux package carries the same version with `~` before the pre-release tag (`0.7
 
 ### Changed
 
+- A credential record written by 0.6.0-alpha is rewritten in the new format the first time the vault opens, with no
+  owner action. The log records each as `vault.record-upgraded`; a failed rewrite is `vault.record-upgrade-failed`,
+  and the credential keeps serving until the next unlock or reload tries again.
 - `rm` and `replace` refuse an OAuth client record that an account record names.
 
 ### Dependency updates
