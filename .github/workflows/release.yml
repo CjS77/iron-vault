@@ -90,6 +90,8 @@ jobs:
       - name: Install the package
         run: apt-get update && apt-get install -y ./iron-vault_*.deb
       - name: Both binaries run and find their libraries
+        # bash runs with pipefail, so a failing ldd is not hidden by tee.
+        shell: bash
         run: |
           iron-vault --version
           ldd /usr/bin/iron-vault /usr/libexec/iron-vault/iron-vault-tpm-signer | tee ldd.txt
