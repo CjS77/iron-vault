@@ -6,6 +6,7 @@
 //! what a servable config is. The steps, and the failure and `503` category each one ends in:
 //!
 //! ```text
+//! read the host's account list, afresh             CheckFailure::Config          policy invalid
 //! open_and_check(identity)
 //!   open the vault from the kept identity            CheckFailure::Vault           recovery needed
 //!   upgrade each record read as payload version 1    (never fails the check)
@@ -49,7 +50,7 @@ use iron_vault_store::{
 use crate::audit::config::{record_recovery, record_unverified_publish};
 use crate::audit::corruption::open_vault;
 use crate::audit::{AuditEvent, CheckFailed};
-use crate::deployment::DeploymentProfile;
+use crate::deployment::{AccountsUnreadable, DeploymentProfile};
 use crate::service_catalog::ServiceCatalog;
 use crate::service_state::{FailureReason, UnavailableReason};
 use crate::serving_snapshot::{ServingSnapshot, SnapshotError};
@@ -193,6 +194,10 @@ pub enum InvalidConfig {
     /// The log destination the config chooses cannot be opened or verified.
     #[error("the log destination is unusable")]
     LogDestination(UnusableLog),
+    /// The host's account list could not be read, so no peer caller can be resolved. No earlier list stands in for
+    /// it: a stale list could resolve a deleted account to a uid since given to another.
+    #[error("the host's account list cannot be read")]
+    Accounts(AccountsUnreadable),
 }
 
 /// A log destination the config check, or `config approve`'s pre-check, refused.
@@ -266,6 +271,15 @@ impl CheckFailure {
         }
     }
 
+    /// The failure of a check that could not read the host's account list, logged as every check failure is.
+    // Only the Linux-only service context reads the account list for a check.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn accounts_unreadable(error: AccountsUnreadable) -> Self {
+        let failure = Self::Config(InvalidConfig::Accounts(error));
+        log_failure(&failure);
+        failure
+    }
+
     /// The failure of a check whose task ended without a result, logged as every check failure is.
     // Only the Linux-only service context runs a check as a task.
     #[cfg(target_os = "linux")]
@@ -287,6 +301,7 @@ impl InvalidConfig {
             Self::Clients(error) => error.to_string(),
             Self::Snapshot(error) => error.to_string(),
             Self::LogDestination(unusable) => unusable.phrase.clone(),
+            Self::Accounts(error) => format!("the host's account list cannot be read: {}", error.kind),
         }
     }
 }

@@ -30,7 +30,7 @@ use iron_vault::admin::principal::AdminPrincipals;
 use iron_vault::admin::server::{AdminServer, Limits};
 use iron_vault::admin::socket::AdminSocket;
 use iron_vault::config_check::UpstreamSettings;
-use iron_vault::deployment::{Accounts, DeploymentProfile, OVERFLOW_UID_FILE, PasswdDirectory};
+use iron_vault::deployment::{DeploymentProfile, OVERFLOW_UID_FILE, PASSWD_FILE, PasswdSource};
 use iron_vault::hardening::HardeningReport;
 use iron_vault::logging::{LogFailure, LogSwitch};
 use iron_vault::service_context::{ServiceContext, ServiceLocks, ServiceSetup};
@@ -42,7 +42,7 @@ use tokio::signal::unix::{SignalKind, signal};
 
 /// Runs the service of the installation at `paths`, logging through `log`, until it is told to stop, or until a log
 /// write fails: the service never runs without its audit log, so that stops it as SIGTERM does and then fails the run.
-pub fn run(paths: &ServicePaths, accounts: Accounts, hardening: HardeningReport, log: LogSwitch) -> anyhow::Result<()> {
+pub fn run(paths: &ServicePaths, hardening: HardeningReport, log: LogSwitch) -> anyhow::Result<()> {
     let log_failure = log.failure().clone();
     let runtime_dir = paths
         .runtime_dir
@@ -65,7 +65,7 @@ pub fn run(paths: &ServicePaths, accounts: Accounts, hardening: HardeningReport,
     let setup = ServiceSetup {
         paths: paths.clone(),
         fs: OsFs,
-        accounts: PasswdDirectory::new(accounts, paths, Path::new(OVERFLOW_UID_FILE))?,
+        accounts: PasswdSource::new(Path::new(PASSWD_FILE), paths, Path::new(OVERFLOW_UID_FILE))?,
         upstream: UpstreamSettings::new(paths.profile, paths.owner),
         hardening,
         log,

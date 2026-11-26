@@ -27,7 +27,7 @@ use iron_vault::admin::server::{AdminServer, Limits};
 use iron_vault::admin::socket::AdminSocket;
 use iron_vault::clock::{SystemClock, TestClock, WallClock};
 use iron_vault::config_check::UpstreamSettings;
-use iron_vault::deployment::{Accounts, DeploymentProfile, PasswdDirectory};
+use iron_vault::deployment::{DeploymentProfile, PasswdSource};
 use iron_vault::hardening::{CoreDumps, HardeningReport, MemoryProtection};
 use iron_vault::logging::LogSwitch;
 use iron_vault::path_metadata::invoking_user;
@@ -223,6 +223,16 @@ impl Fixture {
             .for_each(|(file, bytes)| fs::write(self.path(&format!("etc/{file}")), bytes).unwrap());
     }
 
+    /// The passwd file the service reads its accounts from at each activation.
+    pub fn passwd_file(&self) -> PathBuf {
+        self.path("passwd")
+    }
+
+    /// Replaces the service's passwd file with `passwd`; the service reads it at its next activation.
+    pub fn set_accounts(&self, passwd: &str) {
+        fs::write(self.passwd_file(), passwd).unwrap();
+    }
+
     pub fn socket(&self) -> PathBuf {
         self.path("proxy.sock")
     }
@@ -298,12 +308,15 @@ rate_limit = {{ requests = 100000, per_seconds = 1, burst = 100000 }}
 
     /// [`ready`](Self::ready), with the local account `account` standing for the test's own uid, so a peer caller naming
     /// it is recognised on the connections this test makes.
+    pub async fn ready_with_peer(&self, account: &str) -> Arc<ServiceContext> {
+        self.ready_with_accounts(&passwd_line(account, invoking_user().unwrap().uid)).await
+    }
+
+    /// [`ready`](Self::ready), with the service's passwd file ([`passwd_file`](Self::passwd_file)) holding `passwd`.
     ///
     /// A peer caller may not be the service account (spec §7), and a development service runs as the test's own uid, so
     /// the service resolves accounts as a protected install would: with the service account a uid no test runs as.
-    pub async fn ready_with_peer(&self, account: &str) -> Arc<ServiceContext> {
-        let uid = invoking_user().unwrap().uid;
-        let accounts = Accounts::parse(&format!("{account}:x:{uid}:{uid}::/:/usr/sbin/nologin"));
+    pub async fn ready_with_accounts(&self, passwd: &str) -> Arc<ServiceContext> {
         let log = LogSwitch::stdout_for_tests(invoking_user().unwrap()).unwrap();
         let profile = DeploymentProfile::Development;
         let upstream = self.upstream_settings();
@@ -312,7 +325,7 @@ rate_limit = {{ requests = 100000, per_seconds = 1, burst = 100000 }}
             log,
             profile,
             MemoryProtection::Unsupported,
-            accounts,
+            passwd,
             STAND_IN_SERVICE_UID,
             upstream,
         );
@@ -328,15 +341,7 @@ rate_limit = {{ requests = 100000, per_seconds = 1, burst = 100000 }}
         let upstream = self.upstream_settings().with_test_network(hosts, self.ca.trust());
         let owner = invoking_user().unwrap().uid;
         let profile = DeploymentProfile::Development;
-        let service = self.start_resolving(
-            OsFs,
-            log,
-            profile,
-            MemoryProtection::Unsupported,
-            Accounts::parse(""),
-            owner,
-            upstream,
-        );
+        let service = self.start_resolving(OsFs, log, profile, MemoryProtection::Unsupported, "", owner, upstream);
         let service = enter_checking(service, Arc::new(SystemClock)).await;
         assert_eq!(service.state().await, ServiceState::Ready);
         service
@@ -356,11 +361,12 @@ rate_limit = {{ requests = 100000, per_seconds = 1, burst = 100000 }}
         memory: MemoryProtection,
     ) -> ServiceContext<F> {
         let owner = invoking_user().unwrap().uid;
-        self.start_resolving(fs, log, profile, memory, Accounts::parse(""), owner, self.upstream_settings())
+        self.start_resolving(fs, log, profile, memory, "", owner, self.upstream_settings())
     }
 
-    /// [`start_as`](Self::start_as), resolving peer callers against `accounts` with `service_uid` as the service
-    /// account's uid, and building upstream clients by `upstream`. The service's files still belong to the test's own uid.
+    /// [`start_as`](Self::start_as), resolving peer callers against the passwd file, written with `passwd` first, with
+    /// `service_uid` as the service account's uid, and building upstream clients by `upstream`. The service's files still
+    /// belong to the test's own uid.
     #[allow(clippy::too_many_arguments)]
     fn start_resolving<F: StoreFs + Send + Sync + 'static>(
         &self,
@@ -368,7 +374,7 @@ rate_limit = {{ requests = 100000, per_seconds = 1, burst = 100000 }}
         log: LogSwitch,
         profile: DeploymentProfile,
         memory: MemoryProtection,
-        accounts: Accounts,
+        passwd: &str,
         service_uid: u32,
         upstream: UpstreamSettings,
     ) -> ServiceContext<F> {
@@ -381,12 +387,13 @@ rate_limit = {{ requests = 100000, per_seconds = 1, burst = 100000 }}
         };
         let locks = service_locks(&paths);
         let provisional = locks.unverified_listeners(&fs);
+        self.set_accounts(passwd);
         let account_paths = ServicePaths {
             owner: ExpectedOwner { uid: service_uid },
             ..paths.clone()
         };
         let setup = ServiceSetup {
-            accounts: PasswdDirectory::new(accounts, &account_paths, Path::new("/nonexistent")).unwrap(),
+            accounts: PasswdSource::new(&self.passwd_file(), &account_paths, Path::new("/nonexistent")).unwrap(),
             paths,
             fs,
             upstream,
@@ -436,7 +443,12 @@ rate_limit = {{ requests = 100000, per_seconds = 1, burst = 100000 }}
 /// The name of the fixture's own TPM signing helper socket, in its runtime directory.
 const HELPER_SOCKET: &str = "tpm-signer.sock";
 
-/// The uid [`Fixture::ready_with_peer`] takes as the service account's: not root, the overflow uid or any account a test
+/// The passwd line of the account `account` with `uid`, as `useradd` writes one for a service account.
+pub fn passwd_line(account: &str, uid: u32) -> String {
+    format!("{account}:x:{uid}:{uid}::/:/usr/sbin/nologin\n")
+}
+
+/// The uid [`Fixture::ready_with_accounts`] takes as the service account's: not root, the overflow uid or any account a test
 /// runs as.
 const STAND_IN_SERVICE_UID: u32 = 4_000_000_000;
 

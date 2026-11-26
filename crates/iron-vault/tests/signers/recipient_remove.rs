@@ -15,7 +15,7 @@ use std::sync::Arc;
 use common::approval_harness::{Exchanged, captured_logs, converse, error_code, mkdir, read_frame, send, spawn_admin};
 use common::proxy_harness::TempDir;
 use iron_vault::admin::protocol::{AdminRequest, AdminResponse, ErrorCode, Frame, OwnerInput};
-use iron_vault::deployment::{Accounts, DeploymentProfile, PasswdDirectory};
+use iron_vault::deployment::{DeploymentProfile, PasswdSource};
 use iron_vault::hardening::{CoreDumps, HardeningReport, MemoryProtection};
 use iron_vault::path_metadata::invoking_user;
 use iron_vault::service_context::{ServiceContext, ServiceSetup};
@@ -61,7 +61,7 @@ impl Fixture {
         let locks = common::approval_harness::service_locks(&paths);
         let provisional = locks.unverified_listeners(&OsFs);
         let setup = ServiceSetup {
-            accounts: PasswdDirectory::new(Accounts::parse(""), &paths, Path::new("/nonexistent")).unwrap(),
+            accounts: PasswdSource::new(Path::new("/dev/null"), &paths, Path::new("/nonexistent")).unwrap(),
             paths,
             fs: OsFs,
             upstream: iron_vault::config_check::UpstreamSettings::new(DeploymentProfile::Development, invoking_user().unwrap()),

@@ -129,7 +129,7 @@ fn run_service(log_to_stdout: bool) -> anyhow::Result<()> {
     #[cfg(feature = "dev-mode")]
     warn_development(&env, &accounts)?;
     let paths = ServicePaths::for_profile(DeploymentProfile::current(), &env)?;
-    serve::run(&paths, accounts, report, log)
+    serve::run(&paths, report, log)
 }
 
 /// The admin socket needs a peer-credential adapter, which only Linux has so far.

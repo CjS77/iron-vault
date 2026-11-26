@@ -17,7 +17,8 @@
 //! ```
 //!
 //! Resolution is pure: [`ServicePaths::for_profile`] takes what it needs from the process as a [`ProfileEnv`] value.
-//! Only [`ProfileEnv::from_process`], [`Accounts::read`] and [`PasswdDirectory::new`] touch the system.
+//! Only [`ProfileEnv::from_process`], [`Accounts::read_from`], [`PasswdSource::new`] and [`PasswdSource::directory`] touch
+//! the system.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -35,7 +36,7 @@ compile_error!("the `dev-mode` and `container` features select different deploym
 pub const SERVICE_ACCOUNT: &str = "iron-vault";
 
 /// Where the local accounts are listed. Package-created system accounts are always here, so no NSS lookup is needed.
-const PASSWD: &str = "/etc/passwd";
+pub const PASSWD_FILE: &str = "/etc/passwd";
 
 /// Where Linux publishes the uid it reports for a peer whose uid has no mapping in this process's user namespace.
 pub const OVERFLOW_UID_FILE: &str = "/proc/sys/kernel/overflowuid";
@@ -143,11 +144,8 @@ pub enum ProfileError {
         uid: u32,
     },
     /// The local account list could not be read.
-    #[error("cannot read {PASSWD}: {kind}")]
-    AccountsUnreadable {
-        /// The underlying error kind.
-        kind: io::ErrorKind,
-    },
+    #[error(transparent)]
+    Accounts(#[from] AccountsUnreadable),
     /// The kernel's overflow uid file exists but could not be read.
     #[error("cannot read {}: {kind}", .path.display())]
     OverflowUidUnreadable {
@@ -168,6 +166,16 @@ pub enum ProfileError {
     InvokingUser(#[from] CollectError),
 }
 
+/// The local account list could not be read.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("cannot read {}: {kind}", .path.display())]
+pub struct AccountsUnreadable {
+    /// The file, [`PASSWD_FILE`] outside tests.
+    pub path: PathBuf,
+    /// The underlying error kind.
+    pub kind: io::ErrorKind,
+}
+
 /// The local accounts, by name and uid, as `/etc/passwd` lists them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Accounts(Vec<(String, u32)>);
@@ -178,11 +186,19 @@ impl Accounts {
         Self(passwd.lines().filter_map(parse_passwd_line).collect())
     }
 
-    /// Reads and parses `/etc/passwd`.
+    /// Reads and parses [`PASSWD_FILE`].
     pub fn read() -> Result<Self, ProfileError> {
-        std::fs::read_to_string(PASSWD)
+        Ok(Self::read_from(Path::new(PASSWD_FILE))?)
+    }
+
+    /// Reads and parses the `passwd(5)` file at `path`.
+    pub fn read_from(path: &Path) -> Result<Self, AccountsUnreadable> {
+        std::fs::read_to_string(path)
             .map(|text| Self::parse(&text))
-            .map_err(|e| ProfileError::AccountsUnreadable { kind: e.kind() })
+            .map_err(|e| AccountsUnreadable {
+                path: path.to_path_buf(),
+                kind: e.kind(),
+            })
     }
 
     /// The uid of the first account named `name`.
@@ -196,8 +212,46 @@ impl Accounts {
     }
 }
 
-/// The local accounts that activation resolves peer callers against, and the account the service runs as
+/// Where activation finds the local accounts that peer callers resolve against, and the account the service runs as
 /// ([spec §7](../../../design/iron-vault-specification.md#7-caller-authentication-and-listeners)).
+///
+/// The passwd file is read afresh by [`directory`](Self::directory) at each activation (an unlock, a reload, an
+/// approval's pre-check and commit, a repair, a vault change check), so an account added or removed while the service
+/// runs counts from the next one, and a deleted account never resolves to a uid that may since have been reassigned.
+/// Only the service account's uid and the overflow uid are fixed when the service starts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PasswdSource {
+    passwd_file: PathBuf,
+    service_account_uid: u32,
+    overflow_uid: u32,
+}
+
+impl PasswdSource {
+    /// Reads accounts from `passwd_file`, with the owner of `paths` as the service account and the overflow uid read
+    /// once from `overflow_uid_file`; outside tests they are [`PASSWD_FILE`] and [`OVERFLOW_UID_FILE`].
+    ///
+    /// The owner is the account the service runs as in every profile: the `iron-vault` account in a protected install,
+    /// the invoking user in development. A missing overflow uid file, which happens only off Linux or without `/proc`,
+    /// means [`DEFAULT_OVERFLOW_UID`]. The passwd file is not read here.
+    pub fn new(passwd_file: &Path, paths: &ServicePaths, overflow_uid_file: &Path) -> Result<Self, ProfileError> {
+        Ok(Self {
+            passwd_file: passwd_file.to_path_buf(),
+            service_account_uid: paths.owner.uid,
+            overflow_uid: read_overflow_uid(overflow_uid_file)?,
+        })
+    }
+
+    /// Reads the passwd file now, for one activation. An unreadable file is an error, never an earlier list.
+    pub fn directory(&self) -> Result<PasswdDirectory, AccountsUnreadable> {
+        Accounts::read_from(&self.passwd_file).map(|accounts| PasswdDirectory {
+            accounts,
+            service_account_uid: self.service_account_uid,
+            overflow_uid: self.overflow_uid,
+        })
+    }
+}
+
+/// The local accounts one activation resolves peer callers against, as [`PasswdSource::directory`] read them.
 ///
 /// Accounts come from `/etc/passwd`, the same list the service account is found in. Package-created and `useradd`
 /// accounts are always there, so no NSS lookup is needed; an account that exists only in a directory service such as
@@ -207,22 +261,6 @@ pub struct PasswdDirectory {
     accounts: Accounts,
     service_account_uid: u32,
     overflow_uid: u32,
-}
-
-impl PasswdDirectory {
-    /// Resolves names against `accounts`, with the owner of `paths` as the service account and the overflow uid read
-    /// once from `overflow_uid_file`, which is [`OVERFLOW_UID_FILE`] outside tests.
-    ///
-    /// The owner is the account the service runs as in every profile: the `iron-vault` account in a protected install,
-    /// the invoking user in development. A missing overflow uid file, which happens only off Linux or without `/proc`,
-    /// means [`DEFAULT_OVERFLOW_UID`].
-    pub fn new(accounts: Accounts, paths: &ServicePaths, overflow_uid_file: &Path) -> Result<Self, ProfileError> {
-        Ok(Self {
-            accounts,
-            service_account_uid: paths.owner.uid,
-            overflow_uid: read_overflow_uid(overflow_uid_file)?,
-        })
-    }
 }
 
 /// The uid in `path`, or [`DEFAULT_OVERFLOW_UID`] when it does not exist.

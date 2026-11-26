@@ -16,6 +16,7 @@ mod damaged_neighbours;
 mod login;
 mod login_again;
 mod oauth_route;
+mod peer_accounts;
 mod replace;
 mod revocation;
 mod rm;

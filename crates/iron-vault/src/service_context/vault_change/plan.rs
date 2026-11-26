@@ -41,6 +41,7 @@ use super::grant::{AbandonedGrant, RefusedChange, held_grant};
 use super::{VaultChangeRefusal, audit_write_report, change_failed, log_committed};
 use crate::audit::corruption::open_vault;
 use crate::audit::vault::emit_commit_uncertain;
+use crate::deployment::AccountsUnreadable;
 use crate::service_state::{AdminOperation, ServiceEvent, ServiceState};
 use crate::serving_snapshot::{Admission, ServingSnapshot};
 use crate::standing::{CredentialStanding, RecordSummary, Standing};
@@ -132,8 +133,9 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
             let client = change.name().clone();
             return Err(VaultChangeRefusal::ClientInUse { client, account });
         }
+        let accounts = self.setup.accounts.directory().map_err(accounts_unreadable)?;
         let config = snapshot.policy().config();
-        vault_change_check(config, &*snapshot, &self.setup.accounts, &change).map_err(|routes| in_use(&change, routes))?;
+        vault_change_check(config, &*snapshot, &accounts, &change).map_err(|routes| in_use(&change, routes))?;
         Ok(VaultChangePlan {
             service: self,
             service_wide,
@@ -155,6 +157,12 @@ fn referencing_account(snapshot: &ServingSnapshot, client: RecordId) -> Option<C
             .loaded_record(name)
             .is_some_and(|record| matches!(record.material(), CredentialMaterial::OAuthAccount(account) if account.client() == client))
     })
+}
+
+/// Returns the refusal for a host account list the vault change check could not read. Nothing is written: the config
+/// check after the write would read the same file and leave the service Unavailable.
+fn accounts_unreadable(error: AccountsUnreadable) -> VaultChangeRefusal {
+    VaultChangeRefusal::Failed(format!("the host's account list cannot be read: {}", error.kind))
 }
 
 /// Returns the refusal for a failed vault change check. A removal fails only because routes use the name, so it names

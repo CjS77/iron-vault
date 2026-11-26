@@ -39,7 +39,7 @@ use common::proxy_harness::{CallerRequest, Credential, Proxy, RefusingPort, Setu
 use common::scrub_stream::url_forms;
 use iron_vault::admin::protocol::{AdminRequest, AdminResponse, Frame, OwnerInput};
 use iron_vault::config_check::UpstreamSettings;
-use iron_vault::deployment::{Accounts, DeploymentProfile, PasswdDirectory};
+use iron_vault::deployment::{DeploymentProfile, PasswdSource};
 use iron_vault::hardening::{CoreDumps, HardeningReport, MemoryProtection};
 use iron_vault::logging::{LogDir, LogFailure, LogFile, LogSwitch, subscriber_at};
 use iron_vault::path_metadata::invoking_user;
@@ -574,7 +574,7 @@ fn uninitialized_service(dir: &TempDir, ca: &TestCa) -> Arc<ServiceContext> {
     let locks = ServiceLocks::acquire(&paths).unwrap();
     let provisional = locks.unverified_listeners(&OsFs);
     let setup = ServiceSetup {
-        accounts: PasswdDirectory::new(Accounts::parse(""), &paths, Path::new("/nonexistent")).unwrap(),
+        accounts: PasswdSource::new(Path::new("/dev/null"), &paths, Path::new("/nonexistent")).unwrap(),
         paths,
         fs: OsFs,
         upstream: UpstreamSettings::new(DeploymentProfile::Development, invoking_user().unwrap()).with_pinned_trust(ca.trust()),

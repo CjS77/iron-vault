@@ -33,7 +33,7 @@ use iron_vault::admin::protocol::{
 use iron_vault::admin::server::{AdminServer, Limits};
 use iron_vault::admin::socket::AdminSocket;
 use iron_vault::config_check::UpstreamSettings;
-use iron_vault::deployment::{Accounts, DeploymentProfile, PasswdDirectory};
+use iron_vault::deployment::{DeploymentProfile, PasswdSource};
 use iron_vault::hardening::{CoreDumps, HardeningReport, MemoryProtection};
 use iron_vault::path_metadata::invoking_user;
 use iron_vault::service_context::{ServiceContext, ServiceSetup};
@@ -210,7 +210,7 @@ rate_limit = {{ requests = 100000, per_seconds = 1, burst = 100000 }}
         let locks = common::approval_harness::service_locks(&paths);
         let provisional = locks.unverified_listeners(&OsFs);
         let setup = ServiceSetup {
-            accounts: PasswdDirectory::new(Accounts::parse(""), &paths, Path::new("/nonexistent")).unwrap(),
+            accounts: PasswdSource::new(Path::new("/dev/null"), &paths, Path::new("/nonexistent")).unwrap(),
             paths,
             fs,
             upstream: UpstreamSettings::new(DeploymentProfile::Development, invoking_user().unwrap()).with_pinned_trust(self.ca.trust()),

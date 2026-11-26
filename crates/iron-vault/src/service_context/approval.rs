@@ -199,10 +199,12 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
         Ok((started, identity, active))
     }
 
-    /// Activates the pending config against `vault`, and returns the policy once its upstream clients build and the log
-    /// destination it chooses passes its pre-check.
+    /// Activates the pending config against `vault` and the host's accounts as they are now, the same fresh read the
+    /// commit's config check makes, and returns the policy once its upstream clients build and the log destination it
+    /// chooses passes its pre-check.
     fn servable(&self, bytes: &[u8], vault: &Vault) -> Result<ActivePolicy, InvalidConfig> {
-        let policy = activate_config(bytes, &ServiceCatalog::new(vault), &self.setup.accounts)?;
+        let accounts = self.setup.accounts.directory().map_err(InvalidConfig::Accounts)?;
+        let policy = activate_config(bytes, &ServiceCatalog::new(vault), &accounts)?;
         self.setup.upstream.clients(&policy).map_err(InvalidConfig::Clients)?;
         log_destination::precheck(policy.config(), &self.setup.log, &self.setup.paths)?;
         Ok(policy)

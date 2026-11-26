@@ -83,7 +83,7 @@ use crate::audit::vault::{LockIncomplete, UnlockRefused};
 use crate::audit::{AuditEvent, CheckFailed, LockTransition, ReloadFailed, count_of};
 use crate::clock::{SystemClock, WallClock};
 use crate::config_check::{CheckFailure, Checked, UpstreamSettings, open_and_check, parse_detail};
-use crate::deployment::PasswdDirectory;
+use crate::deployment::PasswdSource;
 use crate::hardening::{HardeningReport, MemoryProtection};
 use crate::listener_failure::{self, ListenerFailure};
 use crate::logging::{LogSwitch, OpenedLog};
@@ -272,8 +272,8 @@ pub struct ServiceSetup<F = OsFs> {
     pub paths: ServicePaths,
     /// The filesystem every vault and config file goes through.
     pub fs: F,
-    /// The accounts peer callers resolve against.
-    pub accounts: PasswdDirectory,
+    /// Where each activation reads the accounts peer callers resolve against.
+    pub accounts: PasswdSource,
     /// How the config check builds upstream clients.
     pub upstream: UpstreamSettings,
     /// What process hardening achieved before anything secret existed.
@@ -946,8 +946,9 @@ impl<F: StoreFs + Send + Sync + 'static> Settler<F> {
         let (locks, setup) = (Arc::clone(&self.locks), Arc::clone(&self.setup));
         let held_back = self.holder.held_back().await;
         tokio::task::spawn_blocking(move || {
-            let (accounts, upstream) = (&setup.accounts, &setup.upstream);
-            let checked = open_and_check(&locks.state, &locks.config, &setup.fs, identity, accounts, upstream, held_back)?;
+            let accounts = setup.accounts.directory().map_err(CheckFailure::accounts_unreadable)?;
+            let (fs, upstream) = (&setup.fs, &setup.upstream);
+            let checked = open_and_check(&locks.state, &locks.config, fs, identity, &accounts, upstream, held_back)?;
             let log = open_chosen_log(&checked, &setup)?;
             Ok((checked, log))
         })

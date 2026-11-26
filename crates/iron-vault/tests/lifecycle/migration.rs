@@ -30,7 +30,7 @@ use common::shared_fs::SharedFs;
 use flate2::Compression;
 use iron_vault::admin::protocol::{self, AdminRequest, AdminResponse, ApprovalResult, ErrorCode, Frame, ImportResult, VaultStatus};
 use iron_vault::config_check::UpstreamSettings;
-use iron_vault::deployment::{Accounts, DeploymentProfile, PasswdDirectory};
+use iron_vault::deployment::{DeploymentProfile, PasswdSource};
 use iron_vault::hardening::{CoreDumps, HardeningReport, MemoryProtection};
 use iron_vault::logging::LogSwitch;
 use iron_vault::path_metadata::invoking_user;
@@ -94,7 +94,7 @@ impl Dest {
         let locks = service_locks(&paths);
         let provisional = locks.unverified_listeners(&fs);
         let setup = ServiceSetup {
-            accounts: PasswdDirectory::new(Accounts::parse(""), &paths, Path::new("/nonexistent")).unwrap(),
+            accounts: PasswdSource::new(Path::new("/dev/null"), &paths, Path::new("/nonexistent")).unwrap(),
             paths,
             fs,
             upstream: UpstreamSettings::new(DeploymentProfile::Development, invoking_user().unwrap())

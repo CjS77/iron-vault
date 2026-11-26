@@ -256,20 +256,28 @@ code:x:1000:1000:Code:/home/code:/bin/bash\n\
 code-alias:x:1000:1000::/home/code:/bin/bash\n";
 
 /// A fresh file under the system temp directory holding `contents`, named for the test that writes it.
-fn overflow_fixture(test: &str, contents: &str) -> PathBuf {
-    let path = std::env::temp_dir().join(format!("iv-overflowuid-{test}-{}", std::process::id()));
+fn temp_file(test: &str, contents: &str) -> PathBuf {
+    let path = std::env::temp_dir().join(format!("iv-deployment-{test}-{}", std::process::id()));
     std::fs::write(&path, contents).unwrap();
     path
 }
 
-/// [`PASSWD`] with the overflow uid read from `overflow_uid_file`.
-fn directory_with(overflow_uid_file: &Path) -> Result<PasswdDirectory, ProfileError> {
+/// The accounts read from `passwd_file`, with the overflow uid read from `overflow_uid_file`.
+fn source_with(passwd_file: &Path, overflow_uid_file: &Path) -> Result<PasswdSource, ProfileError> {
     let paths = ServicePaths::for_profile(DeploymentProfile::Protected, &env()).unwrap();
-    PasswdDirectory::new(Accounts::parse(PASSWD), &paths, overflow_uid_file)
+    PasswdSource::new(passwd_file, &paths, overflow_uid_file)
 }
 
-fn directory() -> PasswdDirectory {
-    directory_with(Path::new("/nonexistent/overflowuid")).unwrap()
+/// [`PASSWD`] with the overflow uid read from `overflow_uid_file`.
+fn directory_with(test: &str, overflow_uid_file: &Path) -> Result<PasswdDirectory, ProfileError> {
+    let passwd = temp_file(&format!("{test}-passwd"), PASSWD);
+    let directory = source_with(&passwd, overflow_uid_file).map(|source| source.directory());
+    std::fs::remove_file(&passwd).unwrap();
+    Ok(directory?.unwrap())
+}
+
+fn directory(test: &str) -> PasswdDirectory {
+    directory_with(test, Path::new("/nonexistent/overflowuid")).unwrap()
 }
 
 fn account(name: &str) -> AccountName {
@@ -278,7 +286,7 @@ fn account(name: &str) -> AccountName {
 
 #[test]
 fn the_directory_resolves_passwd_accounts() {
-    let directory = directory();
+    let directory = directory("resolves");
     assert_eq!(directory.uid(&account("code")), Some(1000));
     assert_eq!(directory.uid(&account("code-alias")), Some(1000));
     assert_eq!(directory.uid(&account("root")), Some(0));
@@ -287,36 +295,71 @@ fn the_directory_resolves_passwd_accounts() {
 
 #[test]
 fn an_account_missing_from_passwd_is_unknown() {
-    assert_eq!(directory().uid(&account("ldap-user")), None);
+    assert_eq!(directory("missing").uid(&account("ldap-user")), None);
 }
 
 #[test]
 fn the_service_account_is_the_owner_of_the_service_paths() {
-    assert_eq!(directory().service_account_uid(), SERVICE);
+    assert_eq!(directory("service").service_account_uid(), SERVICE);
 }
 
 #[test]
 fn the_overflow_uid_is_read_from_the_kernel_file() {
-    let file = overflow_fixture("read", "65000\n");
-    let directory = directory_with(&file);
+    let file = temp_file("overflow-read", "65000\n");
+    let directory = directory_with("overflow-read", &file);
     std::fs::remove_file(&file).unwrap();
     assert_eq!(directory.unwrap().overflow_uid(), 65000);
 }
 
 #[test]
 fn a_missing_overflow_uid_file_means_the_kernel_default() {
-    assert_eq!(directory().overflow_uid(), 65534);
+    assert_eq!(directory("overflow-default").overflow_uid(), 65534);
 }
 
 #[test]
 fn a_malformed_overflow_uid_file_is_an_error_naming_the_file_but_not_its_contents() {
-    let file = overflow_fixture("garbage", "not-a-uid\n");
-    let err = directory_with(&file).unwrap_err();
+    let file = temp_file("overflow-garbage", "not-a-uid\n");
+    let err = directory_with("overflow-garbage", &file).unwrap_err();
     std::fs::remove_file(&file).unwrap();
     assert_eq!(err, ProfileError::OverflowUidMalformed { path: file.clone() });
     let text = err.to_string();
     assert_eq!(text, format!("{} does not hold a uid", file.display()));
     assert!(!text.contains("not-a-uid"), "{text}");
+}
+
+#[test]
+fn each_directory_reads_the_passwd_file_as_it_is_then() {
+    let passwd = temp_file("fresh", "code:x:1000:1000::/home/code:/bin/bash\n");
+    let source = source_with(&passwd, Path::new("/nonexistent/overflowuid")).unwrap();
+    let before = source.directory().unwrap();
+    std::fs::write(
+        &passwd,
+        "code:x:1001:1001::/home/code:/bin/bash\ntrades:x:1006:1006::/home/trades:/bin/bash\n",
+    )
+    .unwrap();
+    let after = source.directory().unwrap();
+    std::fs::remove_file(&passwd).unwrap();
+    assert_eq!(before.uid(&account("code")), Some(1000));
+    assert_eq!(before.uid(&account("trades")), None);
+    assert_eq!(after.uid(&account("code")), Some(1001));
+    assert_eq!(after.uid(&account("trades")), Some(1006));
+}
+
+#[test]
+fn an_unreadable_passwd_file_is_an_error_and_no_earlier_list() {
+    let passwd = temp_file("unreadable", PASSWD);
+    let source = source_with(&passwd, Path::new("/nonexistent/overflowuid")).unwrap();
+    assert!(source.directory().is_ok());
+    std::fs::remove_file(&passwd).unwrap();
+    let err = source.directory().unwrap_err();
+    assert_eq!(
+        err,
+        AccountsUnreadable {
+            path: passwd.clone(),
+            kind: io::ErrorKind::NotFound
+        }
+    );
+    assert_eq!(err.to_string(), format!("cannot read {}: entity not found", passwd.display()));
 }
 
 #[test]

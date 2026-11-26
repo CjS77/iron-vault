@@ -40,7 +40,7 @@ use iron_vault::admin::server::{AdminServer, Limits};
 use iron_vault::admin::socket::AdminSocket;
 use iron_vault::attempt_limit::FAILURE_THRESHOLD;
 use iron_vault::config_check::UpstreamSettings;
-use iron_vault::deployment::{Accounts, DeploymentProfile, PasswdDirectory};
+use iron_vault::deployment::{DeploymentProfile, PasswdSource};
 use iron_vault::hardening::{CoreDumps, HardeningReport, LockUnavailable, MemoryProtection};
 use iron_vault::listener_failure::{ListenerFailure, ListenerFailureReason};
 use iron_vault::migration_authorization::{MigrationOperation, MigrationRefusal};
@@ -284,7 +284,7 @@ rate_limit = {{ requests = 100000, per_seconds = 1, burst = 100000 }}
         locks.sweep_stale_temps(&OsFs);
         let provisional = locks.unverified_listeners(&OsFs);
         let setup = ServiceSetup {
-            accounts: PasswdDirectory::new(Accounts::parse(""), &paths, Path::new("/nonexistent")).unwrap(),
+            accounts: PasswdSource::new(Path::new("/dev/null"), &paths, Path::new("/nonexistent")).unwrap(),
             paths,
             fs,
             upstream: UpstreamSettings::new(DeploymentProfile::Development, invoking_user().unwrap()).with_pinned_trust(self.ca.trust()),
