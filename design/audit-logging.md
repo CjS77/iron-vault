@@ -220,7 +220,7 @@ These are the fields more than one event uses:
 | `committed_version` | number | The committed approval version, left out when nothing is committed |
 | `config_digest` | string | A config digest, as `blake2b:` and 64 lowercase hex digits |
 | `file` | string | A state or config file name, or a migration bundle entry's name; never a path |
-| `step` | string | A fixed step label, such as an approval step, an init step, a reset step (`begin`, `remove`, `finish`), an approver change step (`read_back`, `tpm_helper`, `key_file`, `key_check`, `approval_state`), or an export step (`check`, `snapshot`, `seal`, `transfer`) |
+| `step` | string | A fixed step label, such as an approval step, an init step, a reset step (`begin`, `remove`, `finish`), an approver change step (`read_back`, `tpm_helper`, `key_file`, `key_check`, `approval_state`), an export step (`check`, `snapshot`, `seal`, `transfer`), or a recovery unlock step (`open`, `enroll`, `passphrase`, `retire`) |
 | `refusal` | string | Why an admin connection, request, command, migration authorization or host unlock was refused: a fixed label |
 | `unavailable_reason` | string | An unavailable reason: `locked`, `policy_invalid`, `checking` or `recovery_needed` |
 | `detail` | string | A check failure's detail: fixed phrases with versions and configured names only |
@@ -621,7 +621,7 @@ tickets that emit them.
 | `service.hardening-incomplete` | ERROR | at startup, when core dumps are not disabled or memory is not locked | `core_dumps`, `memory_protection`, `remediation` |
 | `service.log-destination-changed` | INFO | an activated config moved the log destination; written to both destinations | `log_destination`, `previous_log_destination`, `version` |
 | `service.lock-transition` | INFO | a lock transition: Locked to Checking, or Starting to Checking on a host unlock, the outcome of the check that follows, and Ready or Unavailable to Locked | `from_state`, `to_state`; `unavailable_reason` when `to_state` is `unavailable` |
-| `vault.unlock-refused` | WARN | an unlock was refused, or `init` or the host unlock at startup was refused for unprotected memory (`memory_unprotected`) | `refusal`, such as `wrong_passphrase` or `rate_limited`; `memory_protection` when `refusal` is `memory_unprotected`, a protected install whose memory is not locked; `retry_after` (whole seconds) when `refusal` is `rate_limited`, the vault passphrase attempt limit |
+| `vault.unlock-refused` | WARN | an unlock was refused, a recovery unlock was refused by a check it shares with `unlock` (state, initialization or memory), or `init` or the host unlock at startup was refused for unprotected memory (`memory_unprotected`) | `refusal`, such as `wrong_passphrase` or `rate_limited`; `memory_protection` when `refusal` is `memory_unprotected`, a protected install whose memory is not locked; `retry_after` (whole seconds) when `refusal` is `rate_limited`, the vault passphrase attempt limit |
 | `vault.host-unlock` | INFO, or WARN when `refused` or `unseal_failed` | a Protected or Container service tried the unlock handoff at startup, or skipped it because the owner-lock file is there (`owner_locked`); a Development service never writes it | `host_unlock_outcome`; `refusal` when refused: `memory_unprotected`, `untrusted`, `unreadable`, `not_an_identity`, `not_initialized` or `not_a_recipient` |
 | `vault.presence-refused` | WARN | owner presence for `replace`, `rm`, `recipient remove` or an approver command was refused: the approval passphrase or TPM approval PIN was wrong, the key is not the asked approver's, or the TPM was locked out or its helper refused; nothing was written | `refusal` (`wrong_passphrase`, `key_mismatch`, `wrong_pin` or `tpm_refused`), `tpm_status` (a TPM approver only: the helper's status, see [tpm-approval-signer.md](tpm-approval-signer.md#prompt-and-proof)), `approver_id`, `approver_label`; no `config_digest`, since no config is involved |
 | `vault.lock-incomplete` | WARN | a lock's drain ended with a serving snapshot or the vault identity still held | `snapshots_held`, `identity_held` |
@@ -745,12 +745,16 @@ The lock from Ready or Unavailable raises the existing `service.lock-transition`
 | `response.scrubbed` | WARN | a relayed response ended, cleanly or not, and a scrub pattern matched in its headers or body (the scrub event) | `request_id`, `route`, `credential`, `matches` |
 | `request.defect` | ERROR | a request was refused by a service defect | `request_id`, `route`, `credential`, `defect` |
 
-**Recovery** ([recovery.md](recovery.md#logging) gives when each fires):
+**Recovery** ([recovery.md](recovery.md#logging) gives when each fires; [recovery-unlock.md](recovery-unlock.md#audit) gives the
+`vault.recovery-unlock*` events):
 
 | Event | Level | When | Fields |
 |---|---|---|---|
 | `recovery.checked` | INFO when opened, WARN otherwise | `recovery check` ended with `invalid` at its prompt, or with any other outcome after the key parsed and the lock was taken; `busy` and the re-check's `wrong-state` and `recovery-check-unavailable` record only `admin.command` | `recovery_outcome`; for `opened`, `vault_id` and `recorded`, with `error_kind` when not recorded; for `failed`, `recovery_failure`; for `unavailable`, `file` and `error_kind` |
 | `recovery.reminder` | INFO | a reminder evaluation found a recovery reminder due | `recovery_record`; `last_checked` when `checked`; `reminders_since` when `never_checked`; `error_kind` when `unusable`; `reminder_days`; `remediation` |
+| `vault.recovery-unlock` | INFO | not yet emitted; a recovery unlock finished its writes and the new vault passphrase is in force | `vault_id`, `recipient` (the new operational recipient key), `retired`, `recorded`, with `error_kind` when not recorded |
+| `vault.recovery-unlock-refused` | WARN | not yet emitted; a recovery unlock was refused before its first write | `refusal`; `retry_after` for `rate_limited`, the recovery key attempt limit; `file` and `error_kind` for `unavailable`; `inventory_damage` for `inventory_damaged` |
+| `vault.recovery-unlock-failed` | WARN | not yet emitted; a recovery unlock's write step failed, and the service stayed Locked | `step`, `error_kind`, `vault_passphrase`; `committed` when `step` is `enroll` or `retire` |
 
 **Recipients** ([recipients.md](recipients.md#audit-events) gives the whole family; the inventory check writes
 `recipient.inventory-damaged` and `recipient.change-recovered`; `recipient add` and `recipient remove` write the others):
@@ -838,10 +842,12 @@ The fields that only one event uses, or that only audit events use:
 | `host_unlock_outcome` | string | `unlocked`, `absent` (no unlock handoff), `unseal_failed` (no handoff, and the handoff unit left the [unseal-failure file](tpm-unlock.md#reporting-a-failed-unseal)), `owner_locked` (the owner-lock file is there, so the handoff was not opened) or `refused` |
 | `recovery_outcome` | string | `opened`, `failed` (the key does not open this vault), `invalid` (the text is not a recovery key) or `unavailable` (the check could not run) |
 | `recovery_failure` | string | Why a recovery key failed: `not_a_recipient` or `identity_unverified` |
-| `recorded` | boolean | Whether a successful recovery check's record was written |
+| `recorded` | boolean | Whether a successful recovery check's or recovery unlock's record was written |
+| `retired` | number | The operational recipients a recovery unlock retired |
+| `vault_passphrase` | string | Which vault passphrase opens the vault after a failed recovery unlock: `old`, `either` or `new` |
 | `inventory_damage` | string | What the recipient inventory check found: `envelope_unreadable`, `missing`, `unreadable`, `mac`, `malformed`, `unknown_role`, `other_vault`, `envelope_mismatch` or `count_mismatch` |
 | `recovery` | string | How the inventory check settled a staged recipient change: `completed` or `discarded` |
-| `recipient` | string | A recipient key's `age1…` text, which is public |
+| `recipient` | string | A recipient key's `age1…` text, which is public; for `vault.recovery-unlock`, the new operational recipient's |
 | `recipient_role` | string | A recipient role's name: `operational`, `recovery`, `added` or `host-unlock` |
 | `recipient_label` | string | A recipient label, escaped |
 | `approver_id` | string | The approver asked for, or that signed, or whose PIN a migration authorization asked, or that an approver command enrolls or finds orphaned: its approver ID, a hyphenated UUID |

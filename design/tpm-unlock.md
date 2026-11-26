@@ -277,9 +277,9 @@ package):
   `owner_locked` and stays Locked. A file it cannot inspect counts as present, so the check fails closed.
 - **A passphrase `unlock` removes it**, with `durable_remove`, once the vault identity has unwrapped and before the
   answer. If the removal fails, the unlock still succeeds, the next start stays Locked, and the CLI says so.
-- **A recovery key unlock would remove it too.** v0 has no command that opens the vault for serving with the recovery
-  key; when one comes, it is owner-present and clears the file as passphrase `unlock` does. `recovery check` leaves the
-  service's state alone and does not touch it. Host unlock never removes it.
+- **A [recovery unlock](recovery-unlock.md) removes it too**, the same way, once its last write step has finished: the
+  owner is present. `recovery check` leaves the service's state alone and does not touch it. Host unlock never removes
+  it.
 - **It is store-owned.** The initialization state counts it as a known name, so an Initialized vault does not log it
   as a foreign file. It is not a vault file: like `recovery.toml`, a state directory holding only it is Uninitialized.
   `init` and `import` remove a stale one when they write a new vault; reset removes it with the other store-owned
