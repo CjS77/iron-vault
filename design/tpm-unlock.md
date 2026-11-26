@@ -45,7 +45,7 @@ three candidates:
 | New code in the credential-holding process | none | `tpm2-tss` (C) and OpenSSL, through FFI; `bindgen` and `pkg-config` at build | `age`'s plugin protocol and a child process |
 | TPM PIN | no (`systemd-creds` has no PIN option) | possible | possible |
 | Sealing policy maintained by | systemd | Iron Vault | the plugin's author |
-| Verified here | the seal and unseal only, in the Compose profile's release check on an [`swtpm` VM](evidence/compose-unlock-check-2026-11-11.md) and on an [AMD fTPM](evidence/compose-unlock-check-2026-11-26.md); the Protected setup is not yet (the service's mount namespace under `ProtectSystem=strict`, the `Wants=`/`After=` ordering, `RemainAfterExit=` across a service restart) | no | no |
+| Verified here | the seal and unseal only, in the Compose profile's release check on an [`swtpm` VM](evidence/compose-unlock-check-2026-11-11.md) and on an [AMD fTPM](evidence/compose-unlock-check-2026-11-26.md); the Protected setup (the service's mount namespace under `ProtectSystem=strict`, the `Wants=`/`After=` ordering, `RemainAfterExit=` across a service restart) in a first [`swtpm` VM run](evidence/tpm-unlock-check-2026-11-26.md) of its own release check, which is not yet complete | no | no |
 
 **Decision: (a), `systemd-creds` through a separate handoff unit.** TPM unlock on Linux is the Compose profile's
 [host unlock](docker-compose.md#host-unlock), installed by the package for `iron-vault.service` instead of for Docker.
@@ -625,6 +625,13 @@ Two items need the hypervisor rather than the script, and are recorded with its 
 
 The gate is met by a run on Ubuntu 26.04 in a VM with `swtpm` and OVMF Secure Boot, and a run on Ubuntu 26.04 on a
 machine with a firmware TPM for the non-destructive items and the power-loss item.
+
+**Runs so far.** The gate is not met yet.
+
+- [2026-11-26, `swtpm` VM](evidence/tpm-unlock-check-2026-11-26.md): items 1 to 5, 7 to 12, and the swap and disk
+  halves of item 6 passed. Two faults in the script left gaps: item 6's environment half was checked by hand (K-435),
+  and five item 13 cases need a rerun (K-436). The power-loss and lockout items are still to come.
+- The firmware TPM run is still to come.
 
 ## Interactions
 
