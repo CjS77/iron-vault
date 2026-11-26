@@ -8,7 +8,9 @@ mod service_events;
 #[cfg(target_os = "linux")]
 pub use service_events::{HostUnlock, InitFailed, PresenceRefused, UnlockRefused};
 
+#[cfg(target_os = "linux")]
 mod recovery_unlock;
+#[cfg(target_os = "linux")]
 pub use recovery_unlock::{RecoveryUnlockFailed, RecoveryUnlockRefused, RecoveryUnlocked};
 mod reset;
 pub use reset::{ResetConfirmed, ResetFailed, VaultReset};

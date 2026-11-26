@@ -427,16 +427,13 @@ fn finish(
 /// interrupted task have no event.
 fn log_refusal(refusal: &RecoveryUnlockRefusal) {
     match refusal {
-        RecoveryUnlockRefusal::RateLimited(cooling) => RecoveryUnlockRefused::RateLimited {
-            retry_after: cooling.retry_after,
-        }
-        .emit(),
-        RecoveryUnlockRefusal::KeyRejected(error) => RecoveryUnlockRefused::KeyRejected(error).emit(),
-        RecoveryUnlockRefusal::NotRecoveryRole => RecoveryUnlockRefused::NotRecoveryRole.emit(),
-        RecoveryUnlockRefusal::Unavailable(error) => RecoveryUnlockRefused::Unavailable(error).emit(),
-        RecoveryUnlockRefusal::InventoryDamaged(damage) => RecoveryUnlockRefused::InventoryDamaged(*damage).emit(),
-        RecoveryUnlockRefusal::PassphraseRejected => RecoveryUnlockRefused::PassphraseRejected.emit(),
-        RecoveryUnlockRefusal::SetInvalid(_) => RecoveryUnlockRefused::SetInvalid.emit(),
+        RecoveryUnlockRefusal::RateLimited(_)
+        | RecoveryUnlockRefusal::KeyRejected(_)
+        | RecoveryUnlockRefusal::NotRecoveryRole
+        | RecoveryUnlockRefusal::Unavailable(_)
+        | RecoveryUnlockRefusal::InventoryDamaged(_)
+        | RecoveryUnlockRefusal::PassphraseRejected
+        | RecoveryUnlockRefusal::SetInvalid(_) => RecoveryUnlockRefused { refusal }.emit(),
         RecoveryUnlockRefusal::InventoryWrite(error) => failed_at_open(error.error_kind_label()).emit(),
         RecoveryUnlockRefusal::SealFailed(_) => failed_at_open(ErrorKindLabel::fixed("seal_failed")).emit(),
         RecoveryUnlockRefusal::Failed(error) => write_failure(error).emit(),
