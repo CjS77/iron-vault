@@ -140,6 +140,18 @@ drive() { python3 "$WORK/drive.py" "$@"; }
 lockout_counter() { tpm2_getcap properties-variable | sed -n 's/^TPM2_PT_LOCKOUT_COUNTER: *0x\([0-9a-f]*\).*/\1/p' | { read -r hex; echo $((16#${hex:-0})); }; }
 tpm_approver_id() { "$BINARY" approver list | awk '$2 == "tpm" { print $1 }'; }
 unlock_service() { printf '%s\n' "$VAULT_PASS" | "$BINARY" unlock; }
+
+# Waits up to $1 seconds for the admin socket to answer. The unit is Type=exec, so `systemctl restart` and a boot return before the
+# service has bound the socket.
+wait_up() {
+    local _
+    for _ in $(seq "$1"); do
+        "$BINARY" ping >/dev/null 2>&1 && return 0
+        sleep 1
+    done
+    echo "the service did not answer on the admin socket within $1 s"
+    return 1
+}
 now() { date -u +%Y-%m-%dT%H:%M:%S; }
 
 # The kind of the approver a prompt asks first (`approver list` prints it first): the one that signed the active approval.
@@ -260,6 +272,7 @@ item_4() {
     approve_with_tpm "$PIN" >"$WORK/approve.out"
     [ "$(stat -c %s "$CONFIG_SIG")" = 191 ] || { echo "config.toml.sig is $(stat -c %s "$CONFIG_SIG") bytes, not 191"; return 1; }
     systemctl restart "$SERVICE"
+    wait_up 60 || return 1
     unlock_service
     "$BINARY" status | grep -q 'service: ready' || { echo "the service is not ready after a restart"; return 1; }
 }
@@ -455,6 +468,7 @@ power_loss_part() {
     # shellcheck disable=SC2153 # CYCLE comes from the state file sourced above
     echo "cycle ${CYCLE}: dictionary-attack counter before the cut $COUNTER, after the boot $now_counter"
     check "power cut $CYCLE: the counter rose by at most one" test "$now_counter" -le $((COUNTER + 1))
+    wait_up 120 || die "the service is not up after the boot"
     unlock_service >/dev/null
     check "power cut $CYCLE: the TPM approver still approves" approve_with_tpm "$PIN"
     if [ "$CYCLE" -lt "$CYCLES" ]; then
