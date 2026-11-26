@@ -161,7 +161,8 @@ preflight_unlock() {
     systemctl is-enabled docker.service >/dev/null 2>&1 || die "docker.service must be enabled: the reboot check needs Docker at boot"
     systemd-creds has-tpm2 >/dev/null 2>&1 || die "systemd-creds finds no usable TPM2 (real hardware, or swtpm under the hypervisor)"
     case "$REPO" in /etc/* | /var/*) die "check this repository out outside /etc and /var: the key scans read both" ;; esac
-    for path in "$HOST_CLI" "$HOST_DIR" "$RUN_DIR" "$UNLOCK_DIR" "$UNIT_FILE" "$TMPFILES_CONF" "$SYSUSERS_CONF" "$STATE_DIR" "$SECRETS"; do
+    for path in "$HOST_CLI" "$HOST_DIR" "$RUN_DIR" "$UNLOCK_DIR" "$TPM_DIR" "$UNIT_FILE" "$TMPFILES_CONF" "$SYSUSERS_CONF" "$STATE_DIR" \
+        "$SECRETS"; do
         [ ! -e "$path" ] || die "$path already exists; this check needs a host with nothing of Iron Vault's on it (--cleanup removes it)"
     done
     for path in "$SERVICE_ACCOUNT" "$SERVICE_UID"; do
@@ -574,7 +575,7 @@ cleanup() {
     mountpoint -q "$UNLOCK_DIR" && umount "$UNLOCK_DIR"
     rm -f "$UNIT_FILE" "$TMPFILES_CONF" "$SYSUSERS_CONF" "$HOST_CLI"
     systemctl daemon-reload
-    rm -rf "$HOST_DIR" "$RUN_DIR" "$UNLOCK_DIR"
+    rm -rf "$HOST_DIR" "$RUN_DIR" "$UNLOCK_DIR" "$TPM_DIR"
     userdel "$SERVICE_ACCOUNT" >/dev/null 2>&1
     groupdel "$SERVICE_ACCOUNT" >/dev/null 2>&1
     [ "$BUILT_SERVICE" = 0 ] || docker rmi "$SERVICE_IMAGE" >/dev/null 2>&1

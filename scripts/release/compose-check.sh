@@ -4,8 +4,9 @@
 # (design/docker-compose.md "Release checks"; spec §7, §14, §17, §19, implementation spec §2).
 #
 # !! RUN THE FULL CHECK ONLY ON A DISPOSABLE VM. !!  It runs as root and, on the host, creates the `iron-vault` account (uid 460),
-# /run/iron-vault, /run/iron-vault-unlock, /etc/iron-vault-host and /usr/local/bin/iron-vault, builds two Docker images, and starts
-# a Compose project named ivcheck from packaging/compose/compose.yaml. All of it is removed on every exit path.
+# /run/iron-vault, /run/iron-vault-unlock, /run/iron-vault-tpm, /etc/iron-vault-host and /usr/local/bin/iron-vault, builds two
+# Docker images, and starts a Compose project named ivcheck from packaging/compose/compose.yaml. All of it is removed on every exit
+# path.
 #
 # Set up:
 #   1. A fresh Ubuntu LTS VM with Docker Engine, the Compose plugin and the buildx plugin (BuildKit), sudo, util-linux (runuser,
@@ -48,6 +49,7 @@ HOST_DIR=/etc/iron-vault-host
 HOST_TLS=$HOST_DIR/tls
 RUN_DIR=/run/iron-vault
 UNLOCK_DIR=/run/iron-vault-unlock
+TPM_DIR=/run/iron-vault-tpm
 SPOOFER=ivcheck-spoofer
 # Fixed by packaging/compose/compose.yaml and config.example.toml; the static checks read the file, the live ones use these.
 LISTENER_A=172.30.1.2
@@ -111,7 +113,8 @@ def nets(s): (s.networks // {}) | keys;
 def members($n): .services | to_entries | map(select(nets(.value) | index($n))) | map(.key) | sort;
 def callernets: . as $root | [callers[] | nets(.value)[]] | unique | map(. as $n | select($root | members($n) | index("iron-vault") != null));
 def iv: .services["iron-vault"];
-def protected: ["/run/docker.sock", "/var/run/docker.sock", "/run/iron-vault", "/run/iron-vault-unlock", "/etc/iron-vault-host", "/var/lib/docker"];
+def protected: ["/run/docker.sock", "/var/run/docker.sock", "/run/iron-vault", "/run/iron-vault-unlock", "/run/iron-vault-tpm",
+    "/etc/iron-vault-host", "/var/lib/docker"];
 def covers($src): ($src | sub("/+$"; "")) as $s | protected | any(. == $s or $s == "" or startswith($s + "/"));
 . as $r |
 '
@@ -268,7 +271,7 @@ preflight() {
     done
     docker info >/dev/null 2>&1 || die "the Docker daemon is not reachable"
     require_buildkit
-    for path in "$HOST_CLI" "$HOST_DIR" "$RUN_DIR" "$UNLOCK_DIR"; do
+    for path in "$HOST_CLI" "$HOST_DIR" "$RUN_DIR" "$UNLOCK_DIR" "$TPM_DIR"; do
         [ ! -e "$path" ] || die "$path already exists; this check needs a host with nothing of Iron Vault's on it"
     done
     # getent with two keys fails when either is missing, so each key is asked on its own.
@@ -318,6 +321,7 @@ create_host_layout() {
     CREATED_HOST=1
     install -d -m 0711 -o "$SERVICE_ACCOUNT" -g "$SERVICE_ACCOUNT" "$RUN_DIR"
     install -d -m 0711 "$UNLOCK_DIR"
+    install -d -m 0755 "$TPM_DIR"
     install -d -m 0700 "$HOST_DIR"
     install -d -m 0755 "$HOST_TLS"
 }
@@ -578,7 +582,8 @@ caller_has_none_of_the_vault() {
     local path rc bad=0 caller
     caller=$(cid caller-a)
     docker exec "$caller" test -e / || { echo "docker exec test -e / failed in caller-a"; return 1; }
-    for path in /var/lib/iron-vault /run/iron-vault /run/iron-vault-unlock /etc/iron-vault /etc/iron-vault-tls /var/run/docker.sock; do
+    for path in /var/lib/iron-vault /run/iron-vault /run/iron-vault-unlock /run/iron-vault-tpm /etc/iron-vault /etc/iron-vault-tls \
+        /var/run/docker.sock; do
         rc=0
         docker exec "$caller" test -e "$path" || rc=$?
         case $rc in
@@ -738,7 +743,7 @@ cleanup() {
     [ "$BUILT_SERVICE" = 0 ] || docker rmi "$SERVICE_IMAGE" >/dev/null 2>&1
     [ "$BUILT_CALLER" = 0 ] || docker rmi "$CALLER_IMAGE" >/dev/null 2>&1
     [ "$CREATED_CLI" = 0 ] || rm -f "$HOST_CLI"
-    [ "$CREATED_HOST" = 0 ] || rm -rf "$HOST_DIR" "$RUN_DIR" "$UNLOCK_DIR"
+    [ "$CREATED_HOST" = 0 ] || rm -rf "$HOST_DIR" "$RUN_DIR" "$UNLOCK_DIR" "$TPM_DIR"
     [ "$CREATED_ACCOUNT" = 0 ] || { userdel "$SERVICE_ACCOUNT" >/dev/null 2>&1; groupdel "$SERVICE_ACCOUNT" >/dev/null 2>&1; }
     [ -z "$WORK" ] || rm -rf "$WORK"
 }

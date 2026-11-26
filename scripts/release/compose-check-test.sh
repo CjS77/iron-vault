@@ -35,7 +35,7 @@ run() {
         source "$dir/$1"
         IMAGE=${4:-}
         # Point every host path at a place that does not exist, so the result does not depend on the machine running the test.
-        HOST_CLI=$stubs/none/cli HOST_DIR=$stubs/none/host RUN_DIR=$stubs/none/run UNLOCK_DIR=$stubs/none/unlock
+        HOST_CLI=$stubs/none/cli HOST_DIR=$stubs/none/host RUN_DIR=$stubs/none/run UNLOCK_DIR=$stubs/none/unlock TPM_DIR=$stubs/none/tpm
         UNIT_FILE=$stubs/none/unit TMPFILES_CONF=$stubs/none/tmpfiles SYSUSERS_CONF=$stubs/none/sysusers
         STATE_DIR=$stubs/none/state SECRETS=$stubs/none/secrets
         ACCOUNT=nobody

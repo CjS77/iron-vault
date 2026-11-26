@@ -57,6 +57,12 @@ services:
         source: /run/iron-vault-unlock
         target: /run/iron-vault-unlock
         read_only: true
+      # The host's TPM signing helper socket directory, read-only: a TPM approver is offered while signer.sock exists in it. The
+      # directory is mounted, not the socket, so a socket the host recreates is seen. The helper answers only uid 460 (§17).
+      - type: bind
+        source: /run/iron-vault-tpm
+        target: /run/iron-vault-tpm
+        read_only: true
       # Listener certificates and the service account's keys, read-only (§7).
       - type: bind
         source: /etc/iron-vault-host/tls
