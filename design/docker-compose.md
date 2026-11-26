@@ -7,7 +7,7 @@ access, and how a host TPM unlocks the vault at startup. The [Linux package](lin
 host side, and the paths and modes here are the ones the trusted-path checks (`trusted_path.rs`) accept.
 
 Two items under [Proposed specification changes](#proposed-specification-changes) still await the owner's
-approval: the §17 software signer, the one specification change still open, and the glossary edits that follow from
+approval: the §17 approval signing text, the one specification change still open, and the glossary edits that follow from
 the applied §5 change. Everything else follows the specification as it stands.
 
 The [Compose install guide](../book/src/installation/compose-install.md) is the administrator's walkthrough of this
@@ -85,19 +85,24 @@ What the host holds, outside the Compose project's volumes:
 | Path | Owner | Mode | Created by | What it is |
 |---|---|---|---|---|
 | `/usr/lib/sysusers.d/iron-vault.conf` | root | `0644` | host setup | the `iron-vault` account at the fixed uid and gid |
-| `/usr/lib/tmpfiles.d/iron-vault-compose.conf` | root | `0644` | host setup | creates the two directories below at boot |
+| `/usr/lib/tmpfiles.d/iron-vault-compose.conf` | root | `0644` | host setup | creates the three directories below at boot |
 | `/run/iron-vault` | `iron-vault` | `0711` | `tmpfiles.d` | the runtime directory, bind-mounted into the service container |
 | `/run/iron-vault-unlock` | root | `0711` | `tmpfiles.d` | the mount point for the handoff's ramfs; the ramfs root has the same mode, because every `systemd-tmpfiles --create` re-applies this line's mode through the mount, and anything wider would let any account list the ramfs |
+| `/run/iron-vault-tpm` | root | `0755` | `tmpfiles.d` | the TPM signing helper's socket directory, bind-mounted read-only into the service container; empty unless the [helper](#approval-signing) is installed |
 | `/usr/local/bin/iron-vault` | root | `0755` | host setup | the host CLI: the image's `container` binary, copied out of it |
 | `/etc/iron-vault-host/` | root | `0700` | host setup | the Compose project and the sealed credential |
 | `/etc/iron-vault-host/compose.yaml` | root | `0600` | administrator | the Compose file |
 | `/etc/iron-vault-host/host-unlock.cred` | root | `0600` | provisioning | the host unlock identity, sealed by the TPM |
 | `/etc/iron-vault-host/tls/` | root | `0755` | administrator | listener certificates (root, `0644`) and keys (`iron-vault`, `0600`) |
 | `/etc/systemd/system/iron-vault-host-unlock.service` | root | `0644` | host setup | the [handoff unit](#at-boot) |
+| `/usr/lib/sysusers.d/iron-vault-tpm.conf` | root | `0644` | TPM approver setup | the helper's `iron-vault-tpm` account, as the Linux package's |
+| `/usr/libexec/iron-vault/iron-vault-tpm-signer` | root | `0755` | TPM approver setup | the [TPM signing helper](tpm-approval-signer.md#the-helper-process), from the Linux package of the image's release |
+| `/etc/systemd/system/iron-vault-tpm-signer.socket`, `iron-vault-tpm-signer@.service` | root | `0644` | TPM approver setup | the helper's units, unchanged from the same package |
 
 The service-owned directories `/etc/iron-vault` and `/var/lib/iron-vault` are named volumes, not host paths
 ([Mounts](#mounts)). `/run/iron-vault-unlock` exists even when the handoff unit fails, so the container still starts
-and finds no handoff, rather than failing on a missing bind source.
+and finds no handoff, rather than failing on a missing bind source. `/run/iron-vault-tpm` exists on every host for the
+same reason, whether or not the TPM approver setup installed the helper.
 
 ## Networks
 
@@ -220,6 +225,7 @@ reference Compose file applies every line.
 | Named volume `state` at `/var/lib/iron-vault` | The state directory, made the same way (`StateDir`, `0700`). | §17 |
 | Host `/run/iron-vault` at `/run/iron-vault`, read-write | The service binds `admin.sock` there, so host root reaches it. The host's `0711` directory and the socket's `0600` keep every other host account out. | §17 |
 | Host `/run/iron-vault-unlock` at `/run/iron-vault-unlock`, read-only | The unlock handoff. The directory is mounted, not the file: a file mount of a missing path makes Docker create a directory in its place, and a replaced file would not be seen. | §17 |
+| Host `/run/iron-vault-tpm` at `/run/iron-vault-tpm`, read-only | The TPM signing helper's socket, `signer.sock`, at the path a protected install uses, so the `tpm` approver kind is offered by the same rule ([Approval signing](#approval-signing)). The directory is mounted, not the socket: a socket the host recreates when its unit restarts would not be seen through a file mount. Connecting to a socket on a read-only mount is allowed. | §17 |
 | Host `/etc/iron-vault-host/tls` at `/etc/iron-vault-tls`, read-only | Listener certificates (`AdminCertificate`) and keys (`AdminPrivateKey`: the service account's, `0600`). | §7 |
 | Nothing else | No home directory, no Docker socket, no host path the service does not need. | §17 |
 
@@ -235,7 +241,7 @@ removes the vault's only copy, as purging the Linux package's state directory do
 | Its own caller network only, never `egress` or another caller's | The listener address identifies the caller only while no other container can reach it. | §7 |
 | Never `network_mode: "service:iron-vault"`, `"container:…"` naming Iron Vault, or `host` | Sharing Iron Vault's network namespace makes every caller's listener address local to it. | §7 |
 | A static `ipv4_address` of its own on its caller network | While Iron Vault is stopped its address is free; a caller with a dynamic address could be given it, and bind it. | §7 |
-| No `config` or `state` volume, no `/run/iron-vault`, `/run/iron-vault-unlock` or TLS key mount, no Docker socket | A compromised caller can read nothing of the vault, reach no admin or unlock interface, and cannot control the daemon. | §17 |
+| No `config` or `state` volume, no `/run/iron-vault`, `/run/iron-vault-unlock`, `/run/iron-vault-tpm` or TLS key mount, no Docker socket | A compromised caller can read nothing of the vault, reach no admin, unlock or signing interface, and cannot control the daemon. | §17 |
 | No `privileged`, `pid: host` or `ipc: host` | A caller must not see or enter Iron Vault's processes or memory. | §17 |
 | Trusts only the CA that issued its listener's certificate | It talks to Iron Vault only if Iron Vault answers. | §7 |
 
@@ -523,7 +529,9 @@ persistent plaintext or exposing a signing oracle":
   the ramfs handoff, all in memory that is never swapped where systemd and the kernel allow it, and all gone at
   shutdown. On disk there is only the TPM-sealed credential.
 - **No signing oracle.** The host unlock identity can unwrap `identity.age` and nothing else. The host offers no
-  interface that signs or decrypts on request; the unit runs once at boot.
+  interface that decrypts on request; the unit runs once at boot. The one host interface that signs, the TPM signing
+  helper where it is installed, signs only the three typed payloads under the owner's PIN ([Approval signing](#approval-signing));
+  the release check runs without it.
 
 The evidence is the [host unlock release check](#release-checks), [`compose-unlock-check.sh`](../scripts/release/compose-unlock-check.sh),
 run on a host with a TPM. **The gate is met.** On 2026-11-11, at commit `9591715`, it passed every item with none
@@ -534,16 +542,67 @@ Boot on, Ubuntu 26.04.1 and systemd 259, across a real power cycle ([the output 
 
 ## Approval signing
 
-v0 keeps the [software signer](glossary.md) inside the service. Its key is in an approver key envelope,
-`approver-<approver ID>.age`, in the state volume, opened only by the approval passphrase, which the owner types over
-the admin socket, for one approval at a time ([storage-formats.md](storage-formats.md#approver-key-envelope)). The host
-exposes no signing interface, and nothing in the container can sign without the owner typing that passphrase. The host
-unlock identity gives no approval authority: the approval passphrase is separate from every unlock factor.
+A Compose install has the same two kinds of [approval signer](glossary.md) as a protected one, each enrolled as its own
+approver ([§12](iron-vault-specification.md#12-configuration-approval-and-reload)); either may stand beside the other.
 
-[§17](iron-vault-specification.md#containerised-deployments) says that "in the host-unlock profile, the host owns
-approval signing, or exposes a narrowly scoped, authenticated signing helper". That rule is about a TPM approval key,
-which the container cannot reach. Until one exists, the software signer meets it: there is no host key to own and no
-helper to narrow. The host-side helper for a TPM approval key waits for EP-33's signer.
+- **The software signer** signs inside the service. Its key is in an approver key envelope,
+  `approver-<approver ID>.age`, in the state volume, opened only by the approval passphrase, which the owner types over
+  the admin socket, for one approval at a time ([storage-formats.md](storage-formats.md#approver-key-envelope)).
+- **The TPM signer** keeps its key in the host's TPM, which the container never reaches
+  ([§17](iron-vault-specification.md#17-docker-remote-servers-and-appliances) keeps TPM access out of the request
+  container). The host runs the [TPM signing helper](tpm-approval-signer.md#the-helper-process) of the Linux package,
+  unchanged, and the service reaches its socket through the read-only mount of `/run/iron-vault-tpm`
+  ([Mounts](#mounts)). The container offers the `tpm` approver kind by the protected install's rule: while
+  `/run/iron-vault-tpm/signer.sock` exists ([Offered](tpm-approval-signer.md#the-helper-process)).
+
+The host unlock identity gives no approval authority: the approval passphrase and the TPM approval PIN are separate
+from every unlock factor.
+
+### The helper on the host
+
+The host installs the helper binary and its two units from the Linux package of the image's release, without
+installing the package itself, which may not share a host with the stack ([open question 4](#open-questions)). The
+service and the helper speak one wire protocol, so the two come from one release. A `sysusers.d` file of its own makes
+the helper's `iron-vault-tpm` account; a host without a TPM approver installs none of this.
+
+The units need no drop-in. The socket is `SocketUser=iron-vault`, mode `0600`, and the helper answers only the uid of
+`--peer-user`, by default `iron-vault`. On a Compose host that account *is* the container's service uid as the host
+sees it: the container shares the host's uids, and [Service identity](#service-identity) makes the host's `iron-vault`
+the image's uid or the service refuses to start. A drop-in naming uid 460 would be a fourth copy of that value to keep
+in step ([open question 1](#open-questions)). `SO_PEERCRED` stays the control: a process of any other uid, on the
+host or in another container, is refused before its request is read. Any process running as uid 460 is the service,
+under [§5](iron-vault-specification.md#5-service-and-cli-separation-of-concerns), as it is for the admin socket.
+
+Everything else is the helper's own: one request at a time, the [lockout reserve](tpm-approval-signer.md#lockout-reserve),
+no state, and only an approval payload, a presence payload or a migration proof payload signed, each recognised by its
+whole encoding; anything else is answered `07`, refused message.
+
+### What the decision accepts
+
+*Decided (owner, 2026-11-11; [tpm-approval-signer.md](tpm-approval-signer.md#open-questions) open question 4):* Compose
+reuses the helper, the owner types the TPM approval PIN at the host CLI, it passes through the service over the admin
+socket as on a protected install, and the helper stays stateless.
+
+This is the weaker reading of §17's "the container may request only the service's validated approval transaction".
+The helper checks the form of each message, not that the owner saw what it approves. A compromised service that
+captures the PIN as it passes can have the helper sign an approval payload for a config the owner never saw, as it can
+with the software signer's approval passphrase. It cannot make the helper sign anything but the three payloads, and
+each try needs the PIN.
+
+The alternative was a host-rendered summary: the host reads the proposed config, shows its own summary, and takes the
+PIN at its own terminal, with a helper that keeps state and refuses a version that does not increase. It is the
+stronger design for a container the host does not trust. It was considered and declined. It needs a config parser and
+summary renderer on the host, kept in step with the service's, a second prompt path, and state on the host, to guard
+approvals against a service that already holds the vault identity and every credential: Compose trusts the service
+container with those, as [Threats](#threats) says of anything running as the service uid.
+
+### A forgotten PIN or a cleared host TPM
+
+As on a protected install, the TPM keeps no copy of the PIN and no way round it, and a cleared or replaced TPM loses
+the key ([tpm-approval-signer.md](tpm-approval-signer.md#forgotten-approval-pin-and-a-cleared-tpm)). The way out is
+another approver: keep a software approver enrolled beside the TPM one. A host TPM clear also ends host unlock, which is
+sealed to the same TPM ([A lost TPM](../book/src/installation/compose-install.md#a-lost-tpm-or-a-cleared-credential));
+the two fail together, and the vault passphrase and recovery key still open the vault.
 
 ## Threats
 
@@ -557,6 +616,7 @@ helper to narrow. The host-side helper for a TPM approval key waits for EP-33's 
 | An ordinary host user changes what a later recreation runs (§17) | Compose files, overrides, `.env`, image sources, the unit and the sealed credential all root-owned and closed to other accounts; the image pinned by digest | — |
 | A process running as the service uid replaces `admin.sock` and collects the passphrases the owner types (§5) | None: the bind-mounted `/run/iron-vault` is the service account's and writable. Neither a root-owned admin socket nor a CLI check of the server's pid would stop it: a program `execve`d in place keeps the service's pid and its sockets | Accepted Low residual under §5, which treats anything running as the service uid as the service. A program the service starts, or a `docker exec` as the service uid that the service takes over, can capture the passphrases at the local path or through an `ssh -L` forward. No control is built for it: the service already receives every owner input, so the replacement saves an attacker only the work of hooking the running service. Administer with `sudo iron-vault` on the host ([iron-vault-account.md](reviews/iron-vault-account.md), finding 3) |
 | A process running as the service uid replaces a Unix request socket (§7) | Other accounts cannot write `/run/iron-vault` | The service uid can, but callers would only send it what a compromised service already sees |
+| A compromised service container uses the TPM approval key (§17) | No TPM device in the container; the helper on the host answers uid 460 alone (`SO_PEERCRED`), signs only the three typed payloads, each under the PIN, and keeps the lockout reserve; caller containers do not mount its socket | A service that captures the PIN typed through it can sign an approval payload the owner did not see, as with the software signer's passphrase. Accepted: the helper checks a message's form, not what the owner saw ([What the decision accepts](#what-the-decision-accepts)) |
 | Runtime administrator | Outside the threat model ([§17](iron-vault-specification.md#17-docker-remote-servers-and-appliances)) | Can replace the image, `docker exec` with any capability, read the handoff, and capture the vault identity from memory after unlock |
 
 ## Release checks
@@ -602,9 +662,10 @@ Replace:
 with:
 
 > In the host-unlock profile, the host must also own approval signing or expose a narrowly scoped,
-> authenticated signing helper. In v0, which has no TPM approval key, the software signer inside the service meets
-> this requirement: its key is opened only by the approval passphrase over the admin socket, and the host exposes no
-> signing interface. Once a TPM approval key exists, the host owns it.
+> authenticated signing helper. The software signer inside the service meets this requirement: its key is opened only
+> by the approval passphrase over the admin socket. A TPM approval key stays in the host's TPM, used only through the
+> host's TPM signing helper, which answers the service account alone and signs only an approval, presence or
+> migration proof payload under the approval PIN.
 
 ### Glossary
 

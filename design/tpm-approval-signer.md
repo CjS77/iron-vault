@@ -30,8 +30,9 @@ Out of scope:
 - **TPM unlock.** It is a recipient of `identity.age`, unsealed by root at boot with no PIN
   ([tpm-unlock.md](tpm-unlock.md)). §12 keeps the approval key separate from the unwrapping key: they share no TPM
   object, no handle and no process. A machine may use either, both or neither.
-- **The Compose profile.** Its host-side signing helper is K-255 (EP-45), which can reuse the helper below
-  ([Interactions](#interactions)).
+- **The Compose profile's host setup.** A Compose host runs this helper unchanged for the service container, as
+  [docker-compose.md](docker-compose.md#approval-signing) says; this document covers the helper and the service side
+  common to both.
 - **Development mode.** The helper needs a TPM device and a system account. A dev-mode build offers only
   `software` approvers, as now.
 - **Windows and macOS**, whose platform providers are a later phase.
@@ -108,8 +109,9 @@ the authorization value the helper uses.
 The service unit is unchanged: `PrivateDevices=yes` stays and no `DeviceAllow=` is added. Connecting to a Unix socket
 on a read-only mount is allowed, so the service needs no new `ReadWritePaths=`.
 
-**Offered.** The service offers the `tpm` kind when it runs in the `Protected` profile and
-`/run/iron-vault-tpm/signer.sock` exists. Otherwise `approver add --kind tpm` answers `approver-kind-unavailable`
+**Offered.** The service offers the `tpm` kind when it runs in the `Protected` or `Container` profile and
+`/run/iron-vault-tpm/signer.sock` exists. A container sees the host's socket there through a read-only bind mount of
+the host's `/run/iron-vault-tpm` ([docker-compose.md](docker-compose.md#mounts)). Otherwise `approver add --kind tpm` answers `approver-kind-unavailable`
 (44) before anything else, as it does today. A dev-mode build never offers it. An offered kind can still fail: on a
 machine with no `tss` group or no `/dev/tpmrm0` the socket exists but the instance cannot start, and the helper's
 create request at [enrollment](#enrollment) then answers `approver-kind-unavailable` with a message saying the helper
@@ -600,14 +602,11 @@ failure" gate also waits on [TPM unlock](tpm-unlock.md#release-checks)'s runs (K
   the `approver add --kind tpm` summary repeats that when TPM unlock is enrolled.
 - **Reset** ([reset.md](reset.md)). `approver-<approver ID>.tpm` joins the store-owned list. The TPM holds nothing of
   Iron Vault's, so reset and `forget-machine` have nothing to remove from it.
-- **Compose host signing helper** (K-255). K-255 can run this helper unchanged on the host, with the socket directory
-  bind-mounted into the service container, and a drop-in setting `SocketUser=` and `--peer-user` to the container's
-  service uid as the host sees it.
-  The PIN then reaches it through the service, as here. K-255's card says the PIN is typed on the host terminal and the
-  helper refuses non-increasing versions; that is a different design, with a host-rendered summary and a stateful
-  helper ([open question 4](#open-questions)).
-- **Docker Compose** ([docker-compose.md](docker-compose.md#approval-signing)). Its "waits for EP-33's signer" sentence
-  then points here and to K-255.
+- **Docker Compose** ([docker-compose.md](docker-compose.md#approval-signing)). A Compose host runs this helper and its
+  units unchanged, with the socket directory bind-mounted read-only into the service container. The units need no
+  drop-in: the host's `iron-vault` account has the container's service uid, so `SocketUser=iron-vault` and the default
+  `--peer-user` already name it. The PIN reaches the helper through the service, as here
+  ([open question 4](#open-questions)).
 - **Owner run on hardware** (K-335). It runs [the release check](#release-checks) on the owner's machine.
 
 ## Implementation tickets
@@ -658,12 +657,14 @@ All six were decided by the owner on 2026-11-11, who accepted the default of eac
    [The independence rule stays](#the-independence-rule-stays). This replaces the owner's decision of 2026-11-09
    ([recipients.md](recipients.md#open-questions) open question 11), and drops the `approver remove` refusal K-328's card
    asked for. The rule for when dropping is allowed is specified there for a later ticket; no v0 ticket, K-333 included, implements it.
-4. **K-255's host helper.** *Decided (owner, 2026-11-11):* K-255 reuses this helper, PIN through the service, and the
-   helper stays stateless. A stateless helper that receives the PIN through the container is the weaker reading of
+4. **The Compose host's helper.** *Decided (owner, 2026-11-11):* Compose reuses this helper, the PIN goes through the
+   service, and the helper stays stateless; there is no host-rendered summary. A stateless helper that receives the
+   PIN through the container is the weaker reading of
    [§17](iron-vault-specification.md#17-docker-remote-servers-and-appliances)'s "the container may request only the
    service's validated approval transaction": the helper checks the message's form, not that the owner saw what it
-   approves. A host-rendered summary with the PIN typed on the host is a stronger design for a container the host does
-   not trust, and K-255 decides whether Compose needs it.
+   approves. A host-rendered summary with the PIN typed on the host would be stronger for a container the host does
+   not trust; it was considered and declined, for the reasons in
+   [docker-compose.md](docker-compose.md#what-the-decision-accepts).
 5. **The `tss` group.** *Decided (owner, 2026-11-11):* the package relies on Ubuntu's `tpm-udev` rule (`/dev/tpmrm0`
    `tss:tss 0660`) and does not create the group. On a machine without it the kind is offered, because the socket
    exists, but the helper's instance cannot start, and enrollment answers `approver-kind-unavailable`
