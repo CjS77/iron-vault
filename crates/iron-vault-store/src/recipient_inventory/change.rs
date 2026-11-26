@@ -118,8 +118,19 @@ impl RecipientInventory {
     }
 }
 
-/// The label of the `operational` recipient a recovery unlock enrolls, the one `init` gives it.
-const OPERATIONAL_LABEL: &str = "vault passphrase";
+/// The label `init` and a recovery unlock give the `operational` recipient.
+pub(crate) const OPERATIONAL_LABEL: &str = "vault passphrase";
+
+/// Returns the entry a recovery unlock enrolls for the new operational identity's `key`, so the service can name it in
+/// `recipient.added` exactly as the enroll step wrote it.
+pub fn operational_entry(key: RecipientKey, enrolled_at: UtcSecond) -> RecipientEntry {
+    RecipientEntry::new(
+        key,
+        RecipientRole::Operational,
+        RecipientLabel(OPERATIONAL_LABEL.to_owned()),
+        enrolled_at,
+    )
+}
 
 /// Returns `current` with a new `operational` recipient for `key`, labelled `vault passphrase` and enrolled at
 /// `enrolled_at`, if the independence rule allows it.
@@ -132,12 +143,7 @@ pub(crate) fn with_operational(
     key: RecipientKey,
     enrolled_at: UtcSecond,
 ) -> Result<RecipientInventory, RecipientChangeRefusal> {
-    let entry = RecipientEntry::new(
-        key.clone(),
-        RecipientRole::Operational,
-        RecipientLabel(OPERATIONAL_LABEL.to_owned()),
-        enrolled_at,
-    );
+    let entry = operational_entry(key.clone(), enrolled_at);
     let mut entries = current.entries.clone();
     match entries.insert(key, entry) {
         None => ruled_inventory(current, entries),

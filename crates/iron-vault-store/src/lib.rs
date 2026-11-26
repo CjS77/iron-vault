@@ -151,7 +151,7 @@ pub use recipient::{
 pub use recipient_inventory::{
     MAX_RECIPIENT_INVENTORY_LEN, RecipientChange, RecipientChangeRefusal, RecipientEntry, RecipientInventory, RecipientInventoryError,
     RecipientInventoryReadError, RecipientInventoryWriteError, RecipientLabel, RecipientLabelError, RecipientRole, envelope_digest,
-    open_recipient_inventory, read_recipient_inventory, seal_recipient_inventory, write_recipient_inventory,
+    open_recipient_inventory, operational_entry, read_recipient_inventory, seal_recipient_inventory, write_recipient_inventory,
 };
 pub use record::{CredentialRecord, RecordError, ResolvedCredential, Source, decode, encode};
 pub use recovery::{RecoveryError, RecoveryKey, RecoveryKeySecret};

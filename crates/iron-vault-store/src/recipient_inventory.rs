@@ -30,8 +30,8 @@ use std::fmt;
 use blake2::{Blake2b256, Digest};
 use thiserror::Error;
 
-pub use change::{RecipientChange, RecipientChangeRefusal};
-pub(crate) use change::{keeping_only_operational, with_operational};
+pub(crate) use change::{OPERATIONAL_LABEL, keeping_only_operational, with_operational};
+pub use change::{RecipientChange, RecipientChangeRefusal, operational_entry};
 
 use crate::mac_file::MacFileKind;
 use crate::sealed::{OpenError, SealError};

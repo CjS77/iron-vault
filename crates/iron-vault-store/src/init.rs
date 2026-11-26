@@ -49,7 +49,8 @@ use crate::{
 };
 use crate::{
     RecipientEntry, RecipientInventory, RecipientInventoryError, RecipientInventoryReadError, RecipientInventoryWriteError, RecipientLabel,
-    RecipientLabelError, RecipientRole, envelope_digest, read_recipient_inventory, write_recipient_inventory,
+    RecipientLabelError, RecipientRole, envelope_digest, read_recipient_inventory, recipient_inventory::OPERATIONAL_LABEL,
+    write_recipient_inventory,
 };
 
 pub use keys::{NewVaultKeys, SealingKeys};
@@ -387,7 +388,7 @@ pub(crate) fn write_checked_identity(
     enrolled_at: UtcSecond,
 ) -> Result<Vec<RecipientRole>, InitFailure> {
     let enrolments: Vec<Enrolment> = [
-        Some((operational, RecipientRole::Operational, "vault passphrase")),
+        Some((operational, RecipientRole::Operational, OPERATIONAL_LABEL)),
         Some((&recovery, RecipientRole::Recovery, "recovery key")),
         host_unlock.as_ref().map(|host| (host, RecipientRole::HostUnlock, "host unlock")),
     ]

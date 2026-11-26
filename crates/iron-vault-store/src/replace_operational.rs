@@ -36,7 +36,8 @@ use crate::{
     write_passphrase_envelope,
 };
 
-/// Names a step of [`replace_operational_identity`], in order: steps 2 to 4 of the recovery unlock's write order.
+/// Names a step the store runs in [`replace_operational_identity`], in order: steps 2 to 4 of the recovery unlock's
+/// write order. Step 1, `open`, is the service's, so it has no variant here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReplaceOperationalStep {
     /// The recipient change that enrolls the new `operational` recipient beside every current one.
@@ -48,7 +49,8 @@ pub enum ReplaceOperationalStep {
 }
 
 impl ReplaceOperationalStep {
-    /// Returns the step's label in the audit log's `vault.recovery-unlock-failed` record.
+    /// Returns the step's label in the audit log's `vault.recovery-unlock-failed` record, where the service's own `open`
+    /// is the one label not listed here.
     pub fn label(self) -> &'static str {
         match self {
             Self::Enroll => "enroll",
@@ -175,6 +177,10 @@ impl ReplaceOperationalError {
 }
 
 /// The new operational identity a recovery unlock enrolls, with the passphrase envelope that holds it.
+///
+/// `identity` and `envelope` must be the pair [`crate::seal_passphrase_envelope`] produced: the envelope is never opened
+/// here, so with a mismatched pair the retire step would leave the new passphrase opening an identity that is not
+/// enrolled, and only the recovery key would open the vault.
 pub struct NewOperational<'a> {
     /// The new operational identity, which proves both rewraps.
     pub identity: &'a RecipientIdentity,
