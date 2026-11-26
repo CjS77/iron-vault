@@ -21,4 +21,5 @@ mod recipients;
 mod recovery_check;
 mod recovery_reminder;
 mod recovery_status;
+mod recovery_unlock;
 mod rewrap_stanzas;

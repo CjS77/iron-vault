@@ -752,9 +752,9 @@ The lock from Ready or Unavailable raises the existing `service.lock-transition`
 |---|---|---|---|
 | `recovery.checked` | INFO when opened, WARN otherwise | `recovery check` ended with `invalid` at its prompt, or with any other outcome after the key parsed and the lock was taken; `busy` and the re-check's `wrong-state` and `recovery-check-unavailable` record only `admin.command` | `recovery_outcome`; for `opened`, `vault_id` and `recorded`, with `error_kind` when not recorded; for `failed`, `recovery_failure`; for `unavailable`, `file` and `error_kind` |
 | `recovery.reminder` | INFO | a reminder evaluation found a recovery reminder due | `recovery_record`; `last_checked` when `checked`; `reminders_since` when `never_checked`; `error_kind` when `unusable`; `reminder_days`; `remediation` |
-| `vault.recovery-unlock` | INFO | not yet emitted; a recovery unlock finished its writes and the new vault passphrase is in force | `vault_id`, `recipient` (the new operational recipient key), `retired`, `recorded`, with `error_kind` when not recorded |
-| `vault.recovery-unlock-refused` | WARN | not yet emitted; a recovery unlock was refused before its first write | `refusal`; `retry_after` for `rate_limited`, the recovery key attempt limit; `file` and `error_kind` for `unavailable`; `inventory_damage` for `inventory_damaged` |
-| `vault.recovery-unlock-failed` | WARN | not yet emitted; a recovery unlock's write step failed, and the service stayed Locked | `step`, `error_kind`, `vault_passphrase`; `committed` when `step` is `enroll` or `retire` |
+| `vault.recovery-unlock` | INFO | a recovery unlock finished its writes and the new vault passphrase is in force | `vault_id`, `recipient` (the new operational recipient key), `retired`, `recorded`, with `error_kind` when not recorded |
+| `vault.recovery-unlock-refused` | WARN | a recovery unlock was refused before its first write | `refusal`; `retry_after` for `rate_limited`, the recovery key attempt limit; `file` and `error_kind` for `unavailable`; `inventory_damage` for `inventory_damaged` |
+| `vault.recovery-unlock-failed` | WARN | a recovery unlock's write step failed, and the service stayed Locked | `step`, `error_kind`, `vault_passphrase`; `committed` when `step` is `enroll` or `retire` |
 
 **Recipients** ([recipients.md](recipients.md#audit-events) gives the whole family; the inventory check writes
 `recipient.inventory-damaged` and `recipient.change-recovered`; `recipient add` and `recipient remove` write the others):
