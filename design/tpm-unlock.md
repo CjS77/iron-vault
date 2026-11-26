@@ -45,7 +45,7 @@ three candidates:
 | New code in the credential-holding process | none | `tpm2-tss` (C) and OpenSSL, through FFI; `bindgen` and `pkg-config` at build | `age`'s plugin protocol and a child process |
 | TPM PIN | no (`systemd-creds` has no PIN option) | possible | possible |
 | Sealing policy maintained by | systemd | Iron Vault | the plugin's author |
-| Verified here | the seal and unseal only, in the Compose profile's [release check](evidence/compose-unlock-check-2026-11-11.md) on an `swtpm` VM; the Protected setup is not yet (the service's mount namespace under `ProtectSystem=strict`, the `Wants=`/`After=` ordering, `RemainAfterExit=` across a service restart) | no | no |
+| Verified here | the seal and unseal only, in the Compose profile's release check on an [`swtpm` VM](evidence/compose-unlock-check-2026-11-11.md) and on an [AMD fTPM](evidence/compose-unlock-check-2026-11-26.md); the Protected setup is not yet (the service's mount namespace under `ProtectSystem=strict`, the `Wants=`/`After=` ordering, `RemainAfterExit=` across a service restart) | no | no |
 
 **Decision: (a), `systemd-creds` through a separate handoff unit.** TPM unlock on Linux is the Compose profile's
 [host unlock](docker-compose.md#host-unlock), installed by the package for `iron-vault.service` instead of for Docker.

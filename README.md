@@ -47,7 +47,8 @@ Done in v0:
   the approval passphrase; removal protects future copies of `identity.age` only.
 - **Docker Compose profile:** the service in a container, one isolated network and TLS listener per caller, and a host
   unlock that opens the vault at startup from a TPM-sealed identity. See the
-  [Compose install guide](book/src/installation/compose-install.md); it has had no release check on a real machine yet.
+  [Compose install guide](book/src/installation/compose-install.md). Its host unlock has passed its release check on a
+  machine's TPM; the caller isolation check has not run on a real machine yet.
 - **Recovery key check:** `recovery check` proves the offline recovery key still opens the vault, in Locked or Ready, and
   records when.
 - **Vault passphrase attempt limit:** after 5 wrong vault passphrases, `unlock` and migration authorization share one

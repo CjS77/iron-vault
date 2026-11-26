@@ -67,6 +67,6 @@ earlier run's FAIL listing on the same setup (at commit `b287c2d`, before the sc
 
 This run used an emulated TPM. The gate names no TPM type; "a host with a TPM" is the wording of
 [docker-compose.md](../docker-compose.md#against-the-implementation-spec-3-gate), which an emulated TPM meets. A run on
-TPM hardware (the A9's AMD fTPM) is tracked separately (K-305) and does not block the gate.
+TPM hardware did not block the gate; it [passed on an AMD fTPM](compose-unlock-check-2026-11-26.md) on 2026-11-26 (K-305).
 
 The caller isolation check, [`compose-check.sh`](../../scripts/release/compose-check.sh), was not part of this run.
