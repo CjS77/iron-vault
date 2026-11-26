@@ -943,7 +943,7 @@ release check in [implementation spec §3](implementation-specification.md#3-imp
 | `iron-vault rm <name>`                           | Require owner presence and remove the record; refused while any route uses the name                                  | v0                                        |
 | `iron-vault config approve`                      | Run the service-owned pending-config and versioned-signature transaction                                             | v0                                        |
 | `iron-vault config check <file>`                 | Offline and without root: parse and validate a config file; print `Config ok`, or the failure and a non-zero status    | v0                                        |
-| `iron-vault lock` / `unlock`                     | Clear or recover the in-memory vault identity and cached secrets; `--recovery` opens it with the recovery key        | v0                                        |
+| `iron-vault lock` / `unlock`                     | Clear or recover the in-memory vault identity and cached secrets; `--recovery` opens it with the recovery key and sets a new vault passphrase | v0                                        |
 | `iron-vault status`                              | Report service, vault, approval version, affected credential states and listeners not open, without secrets        | v0                                        |
 | `iron-vault recovery check`                      | Prompt for the offline recovery identity and verify that it opens the current vault identity                         | v0                                        |
 | `iron-vault recipient add` / `remove`            | Require fresh existing-owner authorization; rewrap the vault identity; preserve independent recovery paths           | v0; each device backend follows its phase |
@@ -972,7 +972,9 @@ secrets: providers must be able to reissue enrolled credentials.
 sets a new vault passphrase in the same step, so the next start unlocks normally. The service prompts for the key and
 the new passphrase itself. A crash at any point must leave the vault opening with the recovery key, and with the old
 or the new vault passphrase. It needs no approval passphrase and changes no route policy, approver or other
-recipient; the [recovery unlock design](recovery-unlock.md) gives the write order.
+recipient; the [recovery unlock design](recovery-unlock.md) gives the write order. The new vault passphrase is an
+already enrolled source-vault method, so the recovery key leads to `export` and `recipient add` in two steps; that
+grants nothing the key does not already give, since it opens the vault identity on its own.
 
 **Loss mitigated.** Independent recipients, recovery checks, and reminders reduce
 permanent lockout when a device fails or the owner loses an infrequently used recovery secret. They do not replace

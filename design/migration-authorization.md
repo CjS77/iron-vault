@@ -184,7 +184,10 @@ started, not that the owner is present.
 
 These do not authorize a migration: the recovery key, which §16 keeps for loss rather than listing as a migration
 factor; the approval passphrase; an earlier unlock or migration authorization; an admin connection; and the export
-passphrase. When a vault has more than one method, step 6 of the [admin exchange](#admin-exchange) asks them in a
+passphrase. The recovery key does lead to a migration in two steps: a [recovery unlock](recovery-unlock.md#approval)
+sets a new vault passphrase, and that passphrase then authorizes `export` and `recipient add`. That grants nothing the
+key does not give already, since it opens the vault identity on its own ([open question 10 in
+recovery-unlock.md](recovery-unlock.md#open-questions)). When a vault has more than one method, step 6 of the [admin exchange](#admin-exchange) asks them in a
 switchable prompt: the vault passphrase first, then each `tpm` approver ([tpm-approval-signer.md](tpm-approval-signer.md#migration)).
 
 The TPM method's refusals are `wrong_pin` (`migration-denied`) when the TPM refuses the PIN, `tpm_locked_out`
