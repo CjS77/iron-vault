@@ -40,8 +40,9 @@ impl AuditEvent for RecoveryUnlocked<'_> {
     }
 }
 
-/// `vault.recovery-unlock-refused`: a recovery unlock ended before its first write of its own. The service context emits
-/// it only for the refusals the catalogue lists; a write failure is `vault.recovery-unlock-failed`.
+/// `vault.recovery-unlock-refused`: a recovery unlock ended before its first write of its own. It is emitted only for the
+/// refusals the catalogue lists: by the service context, or by the admin handler for text that is no key and a passphrase
+/// rule broken at the prompts. A write failure is `vault.recovery-unlock-failed`.
 #[derive(Debug, Clone, Copy)]
 pub struct RecoveryUnlockRefused<'a> {
     /// Why, recorded by fixed labels only.
