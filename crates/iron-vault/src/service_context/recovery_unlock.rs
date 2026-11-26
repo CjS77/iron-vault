@@ -14,6 +14,10 @@
 //!
 //! So a CLI that hangs up after the last prompt stops nothing: the task runs to its end and logs how it ended. It hands
 //! the guards back for the move to Checking, as `unlock` makes it.
+//!
+//! Cancel-safe in the same sense as `unlock`: a future dropped before the blocking task starts leaves no write. One
+//! dropped after it starts lets the writes finish but never moves to Checking, so the service stays Locked with the new
+//! passphrase in force, the owner-lock file gone and both attempt counts cleared; a passphrase `unlock` then opens it.
 
 use std::sync::Arc;
 
@@ -150,7 +154,8 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
     ///
     /// It waits for the service-wide lock, as `unlock` does, then makes the checks again under the context's mutex. A
     /// refusal or a failed write leaves the service Locked. Once the writes finish the service moves to Checking and
-    /// settles in Ready or Unavailable, with the new passphrase in force either way.
+    /// settles in Ready or Unavailable, with the new passphrase in force either way. An empty new passphrase is refused
+    /// first, before the state check and with no event, because it never reaches the vault.
     pub async fn recovery_unlock(
         &self,
         recovery_key: RecipientIdentity,
