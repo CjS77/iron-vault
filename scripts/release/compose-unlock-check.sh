@@ -6,8 +6,8 @@
 # §18 Logging; §19 V0 user acceptance).
 #
 # !! RUN THIS ONLY ON A DISPOSABLE VM WITH A TPM. !!  It runs as root and, on the host, creates the `iron-vault` account (uid 460),
-# /run/iron-vault, /run/iron-vault-unlock, /etc/iron-vault-host, /usr/local/bin/iron-vault, the host unlock unit, tmpfiles.d and
-# sysusers.d files, a TPM-sealed credential, and a Compose project named ivcheck. The checks are in two parts with a reboot between
+# /run/iron-vault, /run/iron-vault-unlock, /run/iron-vault-tpm, /etc/iron-vault-host, /usr/local/bin/iron-vault, the host unlock
+# unit, tmpfiles.d and sysusers.d files, a TPM-sealed credential, and a Compose project named ivcheck. The checks are in two parts with a reboot between
 # them, so the first part leaves all of that in place for the second. The second part (or --cleanup) removes it.
 #
 # Set up:

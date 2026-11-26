@@ -1064,11 +1064,13 @@ async fn the_real_helper_refuses_a_container_running_as_another_uid() {
     let refused = enroll(&path, [PIN, PIN]).await;
 
     assert_eq!(error_code(&refused.response), ErrorCode::ApproverKindUnavailable, "{refused:?}");
-    assert!(error_message(&refused).contains("unavailable"), "{refused:?}");
+    assert!(error_message(&refused).contains("is unavailable: no answer"), "{refused:?}");
     assert_eq!((pinned_kinds(&fixture), blob_files(&fixture)), (vec![SignerKind::Software], vec![]));
 }
 
 /// Through the mounted socket, the helper signs no message but the three payloads: anything else is `07`, refused message.
+/// It shows the refusal reaches a Container service's mounted path; that a refusal spends no dictionary-attack try is
+/// `other_messages_are_refused_without_spending_a_try` in `crates/iron-vault-tpm-signer/tests/swtpm.rs`.
 #[tokio::test]
 #[ignore = "needs swtpm named by IRON_VAULT_SWTPM and the helper built with --features tpm"]
 async fn the_real_helper_refuses_a_message_that_is_none_of_the_three_payloads() {
