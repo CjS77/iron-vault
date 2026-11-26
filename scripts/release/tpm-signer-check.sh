@@ -455,9 +455,13 @@ item_11() {
 
 record_da_settings() {
     echo "== dictionary-attack settings of this TPM (record them for the manual)"
-    tpm2_getcap properties-variable | grep -E 'LOCKOUT|MAX_AUTH_FAIL|PERMANENT' || true
-    tpm2_getcap properties-fixed | grep -E 'MANUFACTURER|VENDOR_STRING_1|FIRMWARE_VERSION_1' || true
+    tpm2_getcap properties-variable | with_values 'LOCKOUT|MAX_AUTH_FAIL|PERMANENT'
+    tpm2_getcap properties-fixed | with_values 'MANUFACTURER|VENDOR_STRING_1|FIRMWARE_VERSION_1'
 }
+
+# Prints each property whose name matches $1 with its indented lines: tpm2_getcap puts a property's raw value, its value and its
+# flags on the lines under the name.
+with_values() { awk -v want="$1" '/^[^ ]/ { keep = ($0 ~ want) } keep'; }
 
 # --- Power loss ------------------------------------------------------------------------------------------------------------------
 
