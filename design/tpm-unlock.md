@@ -224,7 +224,8 @@ After=iron-vault-host-unlock.service
 - **`RemainAfterExit=yes`.** A service restart, by `Restart=on-failure`, an upgrade or `systemctl restart`, finds the
   handoff unit active and does not unseal again. The TPM is used once per boot. After a failed unseal the next
   service start retries it, at most once a second under the restart loop; a PIN-less policy failure does not count
-  toward dictionary-attack lockout ([below](#power-loss-and-dictionary-attack-state)).
+  toward dictionary-attack lockout, but a TPM already in lockout refuses each retry until it leaves it
+  ([below](#power-loss-and-dictionary-attack-state)).
 - **The service's mount namespace.** `ProtectSystem=strict` and `PrivateDevices=yes` give the service its own mount
   namespace, created when it starts. `After=` puts the ramfs mount in place first, so the namespace holds it, read-only.
   A handoff unit started later, while the service runs (the [enrolment](#enrolment-and-retirement) steps), reaches the
@@ -538,24 +539,47 @@ What the chosen adapter uses, from systemd's `tpm2-util.c`
   value is set only from a PIN (v259 lines 5404–5408), and `systemd-creds encrypt --with-key=tpm2` seals with no PIN,
   no public key and no pcrlock policy ([`creds-util.c`](https://github.com/systemd/systemd/blob/v259/src/shared/creds-util.c)
   lines 900–950). In v259 the sealed object is also `noDA` when it has no PIN (line 5385).
-- The storage root key `systemd-creds` seals under, persistent at `0x81000001`, is created with `noDA` (v259
-  `tpm2_get_srk_template`, lines 1254–1267, and `tpm2-util.h` line 24; v255 lines 1144–1157).
-- The parameter-encryption session is salted with that key (v259 `tpm2_make_encryption_session`, lines 3114–3133,
-  called from `tpm2_unseal` at line 5712; v255 lines 3120–3139 and 5531).
+- **The parent is not `noDA`.** `systemd-creds` does not seal under the storage root key at `0x81000001`, although
+  that key is `noDA` (v259 `tpm2_get_srk_template`, lines 1254–1267). `creds-util.c` passes `tpm2_seal` no SRK
+  (`ret_srk` `NULL`, line 967) and `tpm2_unseal` none (`srk` `NULL`, line 1372), so each seal and each unseal makes a
+  transient primary key from `tpm2_get_legacy_template` (lines 1185–1236; 5453–5466 to seal, 5634 to unseal). That
+  template has no `TPMA_OBJECT_NODA`. v255's `creds-util.c` passes no SRK either.
 
 What the TPM does with that, from the TPM 2.0 library specification (Part 1, dictionary-attack protection) and the
 reference implementation ([libtpms `SessionProcess.c`](https://github.com/stefanberger/libtpms/blob/stable-0.10/src/tpm2/SessionProcess.c)):
 
-- **Lockout does not block the unseal.** A policy session checks lockout only when the policy needs the object's
-  authorization value or password, and this one needs neither.
-- **The unseal does not arm the power-loss penalty.** After an unclean shutdown the TPM counts one failed try only if
-  a dictionary-attack-protected authorization was used since the last orderly shutdown. A PIN-less policy session
-  never marks it so.
-- **A PCR mismatch is not a failed try.** It is a policy failure, which the dictionary-attack counter does not count.
+- **Lockout blocks the unseal.** `TPM2_Load` of the sealed object authorizes its parent, the transient primary key,
+  and the TPM refuses a dictionary-attack-protected authorization while in lockout (`TPM_RC_LOCKOUT`). The release
+  check's `swtpm` run shows it: with the TPM in lockout the handoff unit failed with `Esys_Load` `0x921` and the
+  service started Locked with `unseal_failed` ([evidence](evidence/tpm-unlock-check-2026-11-26.md#lockout-on-the-emulated-tpm-failed)).
+- **The unseal arms the power-loss penalty, by the specification.** After an unclean shutdown the TPM counts one
+  failed try if a dictionary-attack-protected authorization was used since the last orderly shutdown, and the load
+  is one. So each unclean power loss after a boot's unseal is expected to add one to the counter. The release check
+  measures it.
+- **A PCR mismatch is not a failed try.** It is a policy failure, which the dictionary-attack counter does not count
+  (item 11).
 
-So TPM unlock neither suffers lockout nor causes it. Other TPM users on the same machine, such as a LUKS slot with a
-PIN, still can; that exposure is theirs and does not stop this unseal. This is the reference code's behaviour; firmware
-TPMs implement it themselves, so the release check measures it on hardware.
+**Decision (owner, 2026-11-26): accept it.** TPM unlock can suffer lockout, and repeated unclean power loss can
+cause it. Neither touches secrecy: the blob still opens only on this TPM at this PCR 7, and the vault waits Locked,
+with the passphrase and recovery key working. What it costs is unattended unlock while the TPM is in lockout:
+
+- **Who can cause it.** Root, or any member of the `tss` group, by wrong authorizations against any
+  dictionary-attack-protected object, and, by the specification, repeated unclean power loss. Other TPM users share
+  the counter: a LUKS slot with a PIN, and the [TPM approval signer](tpm-approval-signer.md), whose wrong PINs count
+  toward the lockout that stops this unseal, and whose share of the tries this unseal's power-loss penalty spends.
+- **How it ends.** The counter forgets one try per `TPM2_PT_LOCKOUT_INTERVAL`, only while the TPM is powered, and
+  the TPM leaves lockout once the counter is below `TPM2_PT_MAX_AUTH_FAIL`. Then `systemctl restart iron-vault`
+  starts the handoff unit again (it is failed, not active) and the unseal succeeds. Nothing needs re-provisioning;
+  `tpm2_dictionarylockout --clear-lockout` ends it at once, with the lockout authorization, which Linux leaves empty.
+- **Telling it from a policy change.** Both read `unseal_failed`. The handoff unit's journal says
+  `TPM2 device is in dictionary attack lockout mode` for a lockout, and `tpm2_getcap properties-variable` shows
+  `inLockout: 1`. Re-provisioning is the remedy for a PCR 7 change only.
+
+**Later: systemd v262.** systemd v262 adds credentials pinned to the storage root key
+(`CRED_AES256_GCM_BY_TPM2_HMAC_PINNED_SRK` in `creds-util.h`), sealed under the `noDA` key at `0x81000001`. With
+them neither lockout nor power loss would touch this unseal. v259, v260 and v261 do not have them, so no supported
+release can use them; once a supported Ubuntu ships systemd 262 or later, the helper should seal that way and the
+release check should expect Ready in lockout again.
 
 ## Threats
 
@@ -563,7 +587,8 @@ TPMs implement it themselves, so the release check measures it on hardware.
 |---|---|---|
 | A compromised service unseals other secrets or exhausts the TPM's lockout counter | The service has no TPM device (`PrivateDevices=yes`, no `DeviceAllow=`); root unseals once per boot | None from the service |
 | An ordinary account reads the intermediate identity | The handoff is the service account's `0400` in a root `0711` ramfs; the blob is root `0600` in a root `0700` directory | A member of the `tss` group can open `/dev/tpmrm0` (`tss:tss 0660` on Ubuntu) but cannot read the sealed blob |
-| An account that can open the TPM denies unattended unlock | None: Linux leaves the owner and lockout authorizations empty, and the helper sets neither | A `tss` member can clear the TPM, or set an owner authorization so the storage root key cannot be made again. Either ends unattended unlock until re-provisioning; the vault waits Locked, not stranded |
+| An account that can open the TPM denies unattended unlock | None: Linux leaves the owner and lockout authorizations empty, and the helper sets neither | A `tss` member can clear the TPM, or set an owner authorization so the primary key cannot be made again; either ends unattended unlock until re-provisioning. A `tss` member can also put the TPM in [lockout](#power-loss-and-dictionary-attack-state) with wrong authorizations, which stops the unseal until the counter decays. In every case the vault waits Locked, not stranded |
+| Repeated unclean power loss stops unattended unlock | None in v259: the unseal authorizes a key that is not `noDA` | Each unclean power loss after a boot's unseal can count one try; enough of them put the TPM in lockout until the counter decays. Credentials pinned to the SRK (systemd 262) would remove it |
 | A crash or reboot undoes an explicit `lock` | The [owner-lock file](#lock-across-restarts) keeps host unlock off until a passphrase `unlock` | The service account or root can delete it; the service account can already read the handoff |
 | A thief boots a stolen server from a trusted image | None: §14 accepts it for a server | The administrator declares `--server`, and the [acceptance record](#the-acceptance-record) says so |
 | A thief boots a stolen laptop | The pre-boot secret protects the disk that holds the sealed blob | A laptop whose disk is unencrypted, or opened with no person present, after the administrator accepts `--portable`'s warning; a key slot added after provisioning, which the one-time check never sees |
@@ -617,11 +642,15 @@ check; the script refuses to run there. A passing run is what would add another 
 
 Two items need the hypervisor rather than the script, and are recorded with its output:
 
-- **Power loss:** read `TPM2_PT_MAX_AUTH_FAIL` first, then more hard power-offs than that value, each after the boot's
-  unseal. If each counted as a failed try the TPM would be in lockout by the end; the check passes when
-  `TPM2_PT_LOCKOUT_COUNTER` is unchanged and the unseal still works at the next boot.
+- **Power loss:** read `TPM2_PT_MAX_AUTH_FAIL` and `TPM2_PT_LOCKOUT_COUNTER` first, then hard power-offs, each after
+  the boot's unseal, reading the counter after each boot. It passes when each power-off adds at most one to the
+  counter, every boot below `TPM2_PT_MAX_AUTH_FAIL` reaches Ready with no `unlock`, and a boot in lockout starts
+  Locked with `unseal_failed` and reaches Ready after the lockout ends and the service restarts. On the `swtpm` VM go
+  past `TPM2_PT_MAX_AUTH_FAIL`; on a machine's TPM stop well short of it and record the counts.
 - **Lockout (emulated TPM only):** lockout induced with wrong authorizations on a throwaway dictionary-attack-protected
-  key, then a reboot still reaches Ready with no `unlock`. This is never done on a real machine's TPM.
+  key, then a reboot starts Locked with `unseal_failed`, the handoff unit's journal names the lockout, and after
+  `tpm2_dictionarylockout --clear-lockout` a restart of the service reaches Ready with no re-provisioning. This is
+  never done on a real machine's TPM.
 
 The gate is met by a run on Ubuntu 26.04 in a VM with `swtpm` and OVMF Secure Boot, and a run on Ubuntu 26.04 on a
 machine with a firmware TPM for the non-destructive items and the power-loss item.
@@ -630,7 +659,9 @@ machine with a firmware TPM for the non-destructive items and the power-loss ite
 
 - [2026-11-26, `swtpm` VM](evidence/tpm-unlock-check-2026-11-26.md): items 1 to 5, 7 to 12, and the swap and disk
   halves of item 6 passed. Two faults in the script left gaps: item 6's environment half was checked by hand (K-435),
-  and five item 13 cases need a rerun (K-436). The power-loss and lockout items are still to come.
+  and five item 13 cases need a rerun (K-436). The lockout item showed that lockout stops the unseal, which the
+  owner accepted ([Power loss and dictionary-attack state](#power-loss-and-dictionary-attack-state)); the item's
+  expectation above was changed to match, and its recovery half is still to run. The power-loss item is still to come.
 - The firmware TPM run is still to come.
 
 ## Interactions

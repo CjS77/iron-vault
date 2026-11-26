@@ -395,6 +395,14 @@ A copy of the blob in a backup still opens on this TPM at this PCR 7. To retire 
 - **A distribution upgrade.** `systemd-creds` changes how it binds to the TPM between releases, and whether a blob sealed on
   one release unseals after an upgrade to the next has not been checked. Have the vault passphrase at hand: a failure reads
   `unseal_failed`, and the steps above replace the identity.
+- **A TPM in lockout.** The TPM counts wrong PINs and passwords from every program that uses it, and by the TPM
+  specification also an unclean power loss after the boot's unseal. When the count reaches its limit the TPM is in
+  lockout, and it then refuses this unseal too: the service starts Locked with `unseal_failed`, and
+  `journalctl -b -u iron-vault-host-unlock.service` says `dictionary attack lockout mode`. Nothing needs
+  provisioning again. Type the passphrase with `sudo iron-vault unlock` if callers can't wait. The TPM forgets one
+  try per lockout interval while the machine is on (`tpm2_getcap properties-variable` shows `inLockout` and the
+  count); once it is out of lockout, `sudo systemctl restart iron-vault` unseals again. A machine that loses power
+  often, or runs other TPM software that takes PINs, is more likely to meet this.
 - **An owner password set by another OS.** `systemd-creds` seals under the TPM's owner hierarchy, whose password is empty on
   Linux by default. If another operating system set one, the helper fails with `systemd-creds`'s error. Iron Vault never sets,
   clears or reads it.

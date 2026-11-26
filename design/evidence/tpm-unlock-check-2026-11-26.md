@@ -11,10 +11,16 @@ caused by the script, not the package:
   failure left its sealed blob behind ([below](#item-13)). Those four cases never ran the check they name. K-436 fixes
   the script.
 
+The hypervisor item **lockout failed because of the product**: in dictionary-attack lockout, the unseal is refused
+([below](#lockout-on-the-emulated-tpm-failed)). The design's analysis of that state did not hold for `systemd-creds`.
+The owner accepted the behaviour on 2026-11-26, and the design and the item's expectation now say so
+([Power loss and dictionary-attack state](../tpm-unlock.md#power-loss-and-dictionary-attack-state)).
+
 Still to come, before the gate is met:
 
+- the lockout item against its new expectation: the recovery after the lockout is cleared;
 - a rerun of the script on a fresh VM once K-435 and K-436 land, for items 6 and 13;
-- the two hypervisor items, power loss and lockout, on the `swtpm` VM;
+- the power-loss item on the `swtpm` VM;
 - the run on the Geekom A5 Pro's AMD firmware TPM, for the non-destructive items and power loss.
 
 ## Host
@@ -141,8 +147,62 @@ The summary also printed the hypervisor instructions with this TPM's values: `TP
 K-436 fixes all three in the script. Three cases count as evidence from this run: the unencrypted root (with `yes |`
 and the terminal answers), cryptsetup missing, and LVM on a passphrase-only LUKS root.
 
+## Lockout on the emulated TPM: failed
+
+The hypervisor item failed, and the failure is the product's: **a TPM in dictionary-attack lockout stops the unseal**,
+which the [analysis](../tpm-unlock.md#power-loss-and-dictionary-attack-state) says it does not.
+
+After part 3 the guest was rebooted, TPM unlock was provisioned again (the acceptance record is stamped
+`2026-11-26T22:21:50Z`) and the guest rebooted. A throwaway object without `noda` then took three wrong authorizations,
+as the script's instructions give, and the guest was rebooted at 22:31:34. The handoff unit failed and the service
+started Locked:
+
+```
+Nov 26 22:31:40 ivcheck-tpm rm[1108]: WARNING:esys:src/tss2-esys/api/Esys_Load.c:324:Esys_Load_Finish() Received TPM Error
+Nov 26 22:31:40 ivcheck-tpm rm[1108]: ERROR:esys:src/tss2-esys/api/Esys_Load.c:112:Esys_Load() Esys Finish ErrorCode (0x00000921)
+Nov 26 22:31:40 ivcheck-tpm (rm)[1108]: iron-vault-host-unlock.service: Failed to unseal secret using TPM2: No locks available
+Nov 26 22:31:40 ivcheck-tpm (rm)[1108]: iron-vault-host-unlock.service: Failed to set up credentials: No locks available
+Nov 26 22:31:41 ivcheck-tpm systemd[1]: iron-vault-host-unlock.service: Main process exited, code=exited, status=243/CREDENTIALS
+
+$ sudo iron-vault status | grep -E '^service|host unlock'
+service: locked
+host unlock: unseal_failed
+$ sudo tpm2_getcap properties-variable | grep -E 'LOCKOUT_COUNTER|inLockout'
+  inLockout:                 1
+TPM2_PT_LOCKOUT_COUNTER: 0x3
+```
+
+`0x921` is `TPM_RC_LOCKOUT`. The storage root key at `0x81000001` has `noda`, in this VM and on the Geekom A5 Pro's
+fTPM alike (`tpm2_readpublic`: `fixedtpm|fixedparent|sensitivedataorigin|userwithauth|noda|restricted|decrypt`, raw
+`0x30472`), so that key is not what the lockout blocked. Once the lockout was cleared, the lockout was induced again the
+same way, and a decrypt run by hand in that state, with the plaintext sent to `/dev/null`, failed the same way:
+
+```
+$ sudo SYSTEMD_LOG_LEVEL=debug systemd-creds decrypt --name=host-unlock /etc/iron-vault-host/host-unlock.cred - >/dev/null
+...
+Creating primary key on TPM.
+Successfully created primary key on TPM in 4ms.
+Loading HMAC key into TPM for shard 0.
+Loading object into TPM.
+WARNING:esys:src/tss2-esys/api/Esys_Load.c:324:Esys_Load_Finish() Received TPM Error
+ERROR:esys:src/tss2-esys/api/Esys_Load.c:112:Esys_Load() Esys Finish ErrorCode (0x00000921)
+TPM2 device is in dictionary attack lockout mode.
+Failed to unseal secret using TPM2: No locks available
+exit 1
+```
+
+`systemd-creds` creates a transient primary key and loads the sealed object under it. In systemd v259
+[`creds-util.c`](https://github.com/systemd/systemd/blob/v259/src/shared/creds-util.c) calls `tpm2_seal` with
+`ret_srk` `NULL` (line 967) and `tpm2_unseal` with `srk` `NULL` (line 1372), so
+[`tpm2-util.c`](https://github.com/systemd/systemd/blob/v259/src/shared/tpm2-util.c) makes that key from
+`tpm2_get_legacy_template` (lines 1185–1236 for the template, 5453–5466 to seal, 5634 to unseal). The legacy template has
+no `TPMA_OBJECT_NODA`. `TPM2_Load` authorizes the parent, so the lockout refuses the load before the PCR 7 policy is
+reached. v255's `creds-util.c` passes no SRK either. systemd v262 adds credentials pinned to the SRK
+(`CRED_AES256_GCM_BY_TPM2_HMAC_PINNED_SRK`); v259 and v261 do not have them.
+
 ## Not covered
 
 - **Item 14** needs a release that is neither supported nor allowed, and was skipped.
-- **Power loss** and **lockout on an emulated TPM** are run from the hypervisor, and are still to come.
+- **Power loss** is run from the hypervisor, and is still to come. Since the unseal uses a dictionary-attack-protected
+  authorization, each unclean power loss is expected to add one to the counter.
 - **Hardware.** This TPM is emulated; the run on a machine's firmware TPM is still to come.
