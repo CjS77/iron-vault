@@ -108,10 +108,10 @@ interval runs only while the TPM is powered, so cuts close together add up. The 
 | | |
 |---|---|
 | Script | the same checkout as the hardware run, copied into the VM |
-| Package | the same `.deb` as the hardware run |
+| Package | the same `.deb` as the hardware run: `iron-vault` 0.7.0~alpha-1 |
 | Hypervisor | KVM under libvirt on the Geekom A5 Pro (Ubuntu 26.04), machine type `q35` |
-| Firmware | OVMF `OVMF_CODE_4M.secboot.fd` with the Microsoft-enrolled variable store, Secure Boot requested |
-| OS | Ubuntu 26.04.1 LTS server, no disk encryption |
+| Firmware | OVMF `OVMF_CODE_4M.secboot.fd` with the Microsoft-enrolled variable store; Secure Boot enabled (`mokutil --sb-state`) |
+| OS | Ubuntu 26.04.1 LTS server, kernel 7.0.0-44-generic, systemd 259 (259.5-0ubuntu3.4), no disk encryption |
 | TPM | `swtpm` TPM 2.0, CRB interface; the script's own check found the emulator's manufacturer before running items 7 and 10 |
 
 ```
