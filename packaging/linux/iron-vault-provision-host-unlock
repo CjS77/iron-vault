@@ -20,10 +20,13 @@ DEV_ROOT=/dev
 CRYPTTAB=/etc/crypttab
 BOOT_DIR=/boot
 
-# TPM unlock is supported on this release only (design/tpm-unlock.md, "Supported releases").
-SUPPORTED_ID=ubuntu
-SUPPORTED_VERSION_ID=24.04
-SUPPORTED_NAME="Ubuntu 24.04 LTS"
+# TPM unlock is supported on one release and allowed on one more (design/tpm-unlock.md, "Supported releases"). Release checks
+# run on the supported release only; the helper goes ahead on the allowed one after a notice, and stops on any other.
+RELEASE_ID=ubuntu
+SUPPORTED_VERSION_ID=26.04
+SUPPORTED_NAME="Ubuntu 26.04 LTS"
+ALLOWED_VERSION_ID=24.04
+ALLOWED_NAME="Ubuntu 24.04 LTS"
 
 MODE=
 ACCEPT_PHYSICAL_ACCESS=0
@@ -71,11 +74,20 @@ os_release_field() {
 }
 
 check_release() {
-    [ "$(os_release_field ID)" = "$SUPPORTED_ID" ] && [ "$(os_release_field VERSION_ID)" = "$SUPPORTED_VERSION_ID" ] && return
+    local version
+    version=$(os_release_field VERSION_ID)
+    if [ "$(os_release_field ID)" = "$RELEASE_ID" ]; then
+        [ "$version" = "$SUPPORTED_VERSION_ID" ] && return
+        if [ "$version" = "$ALLOWED_VERSION_ID" ]; then
+            echo "$ALLOWED_NAME is allowed but not supported: TPM unlock has no release check on it." \
+                "$SUPPORTED_NAME is the supported release." >&2
+            return
+        fi
+    fi
     local found
     found=$(os_release_field PRETTY_NAME)
-    die "TPM unlock is supported on $SUPPORTED_NAME only; this machine runs ${found:-an unknown release}." \
-        "The service still starts Locked and waits for 'iron-vault unlock'."
+    die "TPM unlock is supported on $SUPPORTED_NAME and allowed on $ALLOWED_NAME;" \
+        "this machine runs ${found:-an unknown release}. The service still starts Locked and waits for 'iron-vault unlock'."
 }
 
 check_host() {
@@ -300,7 +312,7 @@ luks_layer_warnings() {
 
 # keyscript_asks_person SCRIPT: whether an initramfs-tools keyscript is one that makes a person type a secret. The helper cannot
 # read a script, so it accepts only these two and warns on every other, including a person's own. initramfs-tools resolves a bare
-# name under /lib/cryptsetup/scripts/, and /lib is /usr/lib on Ubuntu 24.04, so both spellings are normalised first.
+# name under /lib/cryptsetup/scripts/, and /lib is /usr/lib on every merged-/usr Ubuntu release, so both spellings are normalised first.
 keyscript_asks_person() {
     local script=$1
     case $script in /*) ;; *) script=/lib/cryptsetup/scripts/$script ;; esac

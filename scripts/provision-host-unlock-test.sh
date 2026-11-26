@@ -84,6 +84,7 @@ BOOT_DIR=$work/boot
 if [ -n "\${NOTOOL:-}" ]; then have_tool() { [ "\$1" != "\$NOTOOL" ] && command -v "\$1" >/dev/null; }; fi
 OVR
 
+printf 'PRETTY_NAME="Ubuntu 26.04.1 LTS"\nNAME="Ubuntu"\nVERSION_ID="26.04"\nID=ubuntu\n' >"$work/ubuntu-26.04"
 printf 'PRETTY_NAME="Ubuntu 24.04.1 LTS"\nNAME="Ubuntu"\nVERSION_ID="24.04"\nID=ubuntu\n' >"$work/ubuntu-24.04"
 printf 'PRETTY_NAME="Debian GNU/Linux 12 (bookworm)"\nVERSION_ID="12"\nID=debian\n' >"$work/debian-12"
 printf 'PRETTY_NAME="Ubuntu 22.04.4 LTS"\nVERSION_ID="22.04"\nID=ubuntu\n' >"$work/ubuntu-22.04"
@@ -218,19 +219,28 @@ md_partition_on_luks() {
 portable() {
     local name=$1 count=$2 out rc got frag
     shift 2
-    out=$(run ubuntu-24.04 --portable --accept-no-second-secret); rc=$?
+    out=$(run ubuntu-26.04 --portable --accept-no-second-secret); rc=$?
     check "$name: --accept-no-second-secret continues" 0 $rc "$out" yes
     got=$(grep -c '^warning: ' <<<"$out")
     [ "$got" = "$count" ] || { echo "FAIL $name: $got warnings, wanted $count: $out"; status=1; }
     for frag; do grep -q -- "$frag" <<<"$out" || { echo "FAIL $name: no warning mentions '$frag': $out"; status=1; }; done
-    out=$(run ubuntu-24.04 --portable); rc=$?
+    out=$(run ubuntu-26.04 --portable); rc=$?
     if [ "$count" = 0 ]; then check "$name: no warning, nothing to accept" 0 $rc "$out" yes
     else check "$name: stops with no terminal and no flag" 1 $rc "$out" no "not a terminal"; fi
 }
 
+# The three release tiers: the supported release goes ahead silently, the allowed one after a notice, and any other stops.
+notice="Ubuntu 24.04 LTS is allowed but not supported: TPM unlock has no release check on it. Ubuntu 26.04 LTS is the supported release."
+out=$(run ubuntu-26.04 --server --accept-physical-access); rc=$?
+check "ubuntu-26.04 (supported) seals" 0 $rc "$out" yes "age1stubrecipient"
+! grep -q "allowed but not supported" <<<"$out" || { echo "FAIL ubuntu-26.04 printed the allowed-release notice: $out"; status=1; }
+out=$(run ubuntu-24.04 --server --accept-physical-access); rc=$?
+check "ubuntu-24.04 (allowed) seals after the notice" 0 $rc "$out" yes "age1stubrecipient"
+[ "$(grep -cxF -- "$notice" <<<"$out")" = 1 ] || { echo "FAIL ubuntu-24.04 did not print the notice once: $out"; status=1; }
 for release in debian-12 ubuntu-22.04; do
     out=$(run "$release" --server --accept-physical-access); rc=$?
-    check "$release stops, naming the supported release" 1 $rc "$out" no "Ubuntu 24.04 LTS only"
+    check "$release stops, naming the supported and allowed releases" 1 $rc "$out" no \
+        "supported on Ubuntu 26.04 LTS and allowed on Ubuntu 24.04 LTS"
     [ ! -e "$work/host" ] || { echo "FAIL $release: the helper created its directory"; status=1; }
 done
 
@@ -238,25 +248,25 @@ for args in "" "--server --portable" "--portable --server" "--server --server" "
     "--accept-physical-access" "--portable --accept-physical-access" "--server --accept-no-second-secret" \
     "--accept-no-second-secret"; do
     # shellcheck disable=SC2086
-    out=$(run ubuntu-24.04 $args); rc=$?
+    out=$(run ubuntu-26.04 $args); rc=$?
     check "'$args' is a usage error" 2 $rc "$out" no "usage:"
 done
 
-out=$(run ubuntu-24.04 --server); rc=$?
+out=$(run ubuntu-26.04 --server); rc=$?
 check "--server with no terminal stops without --accept-physical-access" 1 $rc "$out" no "not a terminal"
 grep -q "physical access" <<<"$out" || { echo "FAIL --server does not state the physical-access condition: $out"; status=1; }
 
 # A piped answer is never read: stdin is a pipe, not a terminal.
-out=$(yes | run ubuntu-24.04 --server); rc=$?
+out=$(yes | run ubuntu-26.04 --server); rc=$?
 check "'yes |' cannot accept for anyone" 1 $rc "$out" no "not a terminal"
 
 # At a terminal the administrator always answers: the flag does not skip the prompt.
-out=$(run_tty no ubuntu-24.04 --server --accept-physical-access); rc=$?
+out=$(run_tty no ubuntu-26.04 --server --accept-physical-access); rc=$?
 check "at a terminal, --accept-physical-access still prompts" 1 $rc "$out" no "Type yes to accept"
-out=$(run_tty yes ubuntu-24.04 --server); rc=$?
+out=$(run_tty yes ubuntu-26.04 --server); rc=$?
 check "at a terminal, typing yes seals" 0 $rc "$out" yes "age1stubrecipient"
 
-out=$(run ubuntu-24.04 --server --accept-physical-access); rc=$?
+out=$(run ubuntu-26.04 --server --accept-physical-access); rc=$?
 check "--server --accept-physical-access with no terminal seals" 0 $rc "$out" yes "age1stubrecipient"
 grep -qx -- "encrypt --with-key=tpm2 --tpm2-pcrs=7 --name=host-unlock - $work/host/host-unlock.cred" "$sealed" \
     || { echo "FAIL systemd-creds was called with: $(cat "$sealed")"; status=1; }
@@ -264,7 +274,7 @@ grep -qx -- "encrypt --with-key=tpm2 --tpm2-pcrs=7 --name=host-unlock - $work/ho
     || { echo "FAIL modes are $(stat -c '%n %a' "$work/host" "$work/host/host-unlock.cred")"; status=1; }
 ! grep -q AGE-SECRET-KEY <<<"$out" || { echo "FAIL the secret text was printed: $out"; status=1; }
 
-out=$(BLOB=1 run ubuntu-24.04 --server --accept-physical-access); rc=$?
+out=$(BLOB=1 run ubuntu-26.04 --server --accept-physical-access); rc=$?
 check "an existing blob is refused" 1 $rc "$out" no "exists"
 [ ! -s "$work/host/host-unlock.cred" ] || { echo "FAIL the existing blob was changed"; status=1; }
 
@@ -297,7 +307,7 @@ lvm_on_luks; luks1_dump nvme0n1p3; printf '0   inactive empty\n' >"$work/luksmet
 portable "LUKS1 with only an inactive slot listed" 0
 lvm_on_luks; luks1_dump nvme0n1p3; NOTOOL=luksmeta portable "LUKS1 with no luksmeta" 1 "luksmeta is not installed" "install luksmeta"
 lvm_on_luks; luks1_dump nvme0n1p3; portable "LUKS1 with a failing luksmeta" 1 "luksmeta show -d .* failed"
-out=$(run ubuntu-24.04 --portable --accept-no-second-secret)
+out=$(run ubuntu-26.04 --portable --accept-no-second-secret)
 ! grep -q "luksmeta init" <<<"$out" || { echo "FAIL a LUKS1 luksmeta warning points at luksmeta init: $out"; status=1; }
 grep -q "no clevis binding exists" <<<"$out" || { echo "FAIL the luksmeta warning does not say no binding exists: $out"; status=1; }
 lvm_on_luks; echo "luks-abc UUID=abc /etc/keys/root.key luks" >"$work/crypttab"
@@ -374,11 +384,11 @@ portable "other filesystems are walked from the findmnt device only" 0
 
 # With a warning the answer comes from a terminal, never a pipe.
 unencrypted
-out=$(yes | run ubuntu-24.04 --portable); rc=$?
+out=$(yes | run ubuntu-26.04 --portable); rc=$?
 check "'yes |' cannot accept a --portable warning" 1 $rc "$out" no "not a terminal"
-out=$(run_tty no ubuntu-24.04 --portable); rc=$?
+out=$(run_tty no ubuntu-26.04 --portable); rc=$?
 check "at a terminal, any answer but yes stops --portable" 1 $rc "$out" no "not accepted"
-out=$(run_tty no ubuntu-24.04 --portable --accept-no-second-secret); rc=$?
+out=$(run_tty no ubuntu-26.04 --portable --accept-no-second-secret); rc=$?
 check "at a terminal, the flag does not skip the prompt" 1 $rc "$out" no "Type yes to accept"
 
 # The acceptance record: the journal and provisioning.txt carry the same lines.
@@ -405,7 +415,7 @@ record() { # name mode-line accepted-line priority-wanted priority-unwanted
     expect_not "$n: the journal has a line at $5" grep -q -- "-p $5 " "$work/journal"
 }
 export SUDO_USER=alice
-unencrypted; out=$(OLDREC=1 run ubuntu-24.04 --portable --accept-no-second-secret)
+unencrypted; out=$(OLDREC=1 run ubuntu-26.04 --portable --accept-no-second-secret)
 record "a --portable warning accepted by flag" "mode: portable" "accepted: flag" auth.warning auth.notice
 expect "provisioning.txt has the warning" grep -q '[0-9Z] warning: .*not encrypted' "$work/host/provisioning.txt"
 expect "the journal has the warning" grep -q -- '-- warning: .*not encrypted' "$work/journal"
@@ -413,19 +423,19 @@ expect_not "provisioning.txt is replaced whole" grep -q stale "$work/host/provis
 
 # A record that cannot be written stops before sealing.
 : >"$work/loggerfail"
-out=$(run ubuntu-24.04 --server --accept-physical-access); rc=$?
+out=$(run ubuntu-26.04 --server --accept-physical-access); rc=$?
 check "a failing logger stops before sealing" 1 $rc "$out" no "could not write the journal record"
 rm -f "$work/loggerfail"
-out=$(DIRREC=1 run ubuntu-24.04 --server --accept-physical-access); rc=$?
+out=$(DIRREC=1 run ubuntu-26.04 --server --accept-physical-access); rc=$?
 check "a provisioning.txt that is a directory stops before sealing" 1 $rc "$out" no "could not write"
-out=$(run_tty yes ubuntu-24.04 --portable); rc=$?
+out=$(run_tty yes ubuntu-26.04 --portable); rc=$?
 record "a --portable warning accepted at a terminal" "mode: portable" "accepted: terminal" auth.warning auth.notice
-lvm_on_luks; out=$(run ubuntu-24.04 --portable)
+lvm_on_luks; out=$(run ubuntu-26.04 --portable)
 record "--portable with no warning" "mode: portable" "accepted: not needed (no warning)" auth.notice auth.warning
 expect_not "no warning is recorded when none was found" grep -q 'warning: ' "$work/host/provisioning.txt"
-out=$(run ubuntu-24.04 --server --accept-physical-access)
+out=$(run ubuntu-26.04 --server --accept-physical-access)
 record "--server by flag" "mode: server" "accepted: flag" auth.notice auth.warning
-out=$(run_tty yes ubuntu-24.04 --server)
+out=$(run_tty yes ubuntu-26.04 --server)
 record "--server at a terminal" "mode: server" "accepted: terminal" auth.notice auth.warning
 
 exit $status

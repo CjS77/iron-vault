@@ -23,7 +23,9 @@ Run it once, as root.
 It refuses to run when the blob already exists; move the old one aside first.
 It never clears the TPM, takes ownership, sets hierarchy authorization or changes dictionary\-attack parameters.
 .PP
-TPM unlock is supported on Ubuntu 24.04 LTS only, and the helper stops on any other release.
+TPM unlock is supported on Ubuntu 26.04 LTS, where its release checks run.
+It is allowed on Ubuntu 24.04 LTS: the helper goes ahead there after a notice that no release check runs on it.
+The helper stops on any other release.
 .SH OPTIONS
 One of \fB\-\-server\fR and \fB\-\-portable\fR is required; there is no default.
 .TP
