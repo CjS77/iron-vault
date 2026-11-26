@@ -187,8 +187,9 @@ factor; the approval passphrase; an earlier unlock or migration authorization; a
 passphrase. The recovery key does lead to a migration in two steps: a [recovery unlock](recovery-unlock.md#approval)
 sets a new vault passphrase, and that passphrase then authorizes `export` and `recipient add`. That grants nothing the
 key does not give already, since it opens the vault identity on its own ([open question 10 in
-recovery-unlock.md](recovery-unlock.md#open-questions)). When a vault has more than one method, step 6 of the [admin exchange](#admin-exchange) asks them in a
-switchable prompt: the vault passphrase first, then each `tpm` approver ([tpm-approval-signer.md](tpm-approval-signer.md#migration)).
+recovery-unlock.md](recovery-unlock.md#open-questions)). When a vault has more than one method, step 6 of the
+[admin exchange](#admin-exchange) asks them in a switchable prompt: the vault passphrase first, then each `tpm` approver
+([tpm-approval-signer.md](tpm-approval-signer.md#migration)).
 
 The TPM method's refusals are `wrong_pin` (`migration-denied`) when the TPM refuses the PIN, `tpm_locked_out`
 (`tpm-locked-out`, 51) when the TPM is in lockout or the helper's reserve withheld the try, and `unavailable`

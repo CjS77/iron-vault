@@ -83,8 +83,9 @@ The exchange, after the request:
    does. Ready answers with the success result below; Unavailable answers `unlocked-unavailable`, naming the redacted
    reason. Either way the new passphrase is in force.
 
-When stdin is not a terminal, each prompt's answer is its next line, as for every secret prompt. scrypt, run once to
-seal the new passphrase envelope, and the config check take a few seconds, inside the CLI's 60-second timeout.
+When stdin is not a terminal, each prompt's answer is its next line, as for every secret prompt. scrypt runs once for
+each pinned software approver and once to seal the new passphrase envelope, up to about 17 seconds with 16 approvers
+([Write order](#write-order)); that and the config check fit inside the CLI's 60-second timeout.
 
 The success result:
 
@@ -144,7 +145,7 @@ another `unlock`, a `reset` or a wrong key may have landed during the prompts.
 
 | Step | Label | What the service does | Durable change | Ways in if a crash follows |
 |---|---|---|---|---|
-| 1 | `open` | Opens `identity.age` with the recovery key and verifies `manifest.age`'s MAC with what it unwraps, as a [recovery check](recovery.md#what-the-check-proves) does. Runs the [inventory check](recipients.md#the-inventory-check) with that identity, and requires the key's recipient key to be enrolled with role `recovery`. Opens the approval state with that identity and [compares the new passphrase](#the-approval-passphrase-comparison) with each software approver's approval passphrase. Generates the new operational identity, seals it to the new passphrase with `seal_passphrase_envelope`, and builds the step 2 set, which the [independence rule](recipients.md#independence-rule) must allow | none, unless the inventory check finishes or discards an interrupted change | recovery key, old passphrase |
+| 1 | `open` | Opens `identity.age` with the recovery key and verifies `manifest.age`'s MAC with what it unwraps, as a [recovery check](recovery.md#what-the-check-proves) does. Runs the [inventory check](recipients.md#the-inventory-check) with that identity, and requires the key's recipient key to be enrolled with role `recovery`. Loads the approval state with that identity and [compares the new passphrase](#the-approval-passphrase-comparison) with each software approver's approval passphrase; an approval state that cannot be loaded skips the comparison, and step 1 goes on. Generates the new operational identity, seals it to the new passphrase with `seal_passphrase_envelope`, and builds the step 2 set, which the [independence rule](recipients.md#independence-rule) must allow | none, unless the inventory check finishes or discards an interrupted change | recovery key, old passphrase |
 | 2 | `enroll` | A [recipient change](recipients.md#the-recipient-change) that adds the new operational recipient (role `operational`, label `vault passphrase`, enrolled now) beside every current recipient, the old operational one included. The new envelope is proved, before it is written, to unwrap to the vault identity with the new operational identity and with the recovery key | `identity.age`, `recipients.age` | recovery key, old passphrase |
 | 3 | `passphrase` | Writes `operational.age` with the sealed bytes by `write_passphrase_envelope`, then reads it back and requires the same bytes | `operational.age` | recovery key, new passphrase |
 | 4 | `retire` | A recipient change that removes every `operational` recipient but the new one, proved as at step 2 | `identity.age`, `recipients.age` | recovery key, new passphrase |
@@ -212,11 +213,22 @@ inside the CLI's 60-second timeout.
 ([passphrase rules](vault-initialization.md#passphrase-rules)), and a recovery unlock keeps that rule for the vault
 passphrase it sets. It holds no approval passphrase, so it compares the only way it can: step 1 tries the new
 passphrase on each pinned `software` approver's [approver key envelope](storage-formats.md#approver-key-envelope)
-with `open_signer_key`. An envelope that opens ends the exchange with `passphrase-rejected` (`the vault and approval
-passphrases must differ`), before any write; the opened signer key is dropped at once, and the message names no
+with `open_signer_key`. The comparison runs only after the key has been judged: after the unwrap, the manifest's MAC,
+the inventory check and the `recovery` role check. Someone without the key therefore always gets `unlock-denied` and
+never `passphrase-rejected`. An envelope that opens ends the exchange with `passphrase-rejected` (`the vault and
+approval passphrases must differ`) before the recovery unlock's own writes, so only the inventory check's repair may
+have written. `KeyMismatch`, an envelope that opens to a key no approver pins, counts as a match too, because the
+passphrase still opens an approval envelope. The opened signer key is dropped at once, and the message names no
 approver. A wrong passphrase is the expected answer. An envelope that cannot be read or is malformed is not a match
 either: the rule exists so the owner does not reuse a passphrase, and a damaged approver file is the approver
 commands' to report, not a reason to strand the vault.
+
+The same holds for the approval state itself. When step 1 cannot load it, because `approval.age` is missing or
+damaged or the pair with the manifest is a [partial restore](storage-formats.md#state-generation), there is no pinned
+approver list to compare with, and step 1 skips the comparison and goes on. This is the design's default: refusing
+would strand a vault whose passphrase is lost, and storage-formats.md tells the owner of a partial restore to recover
+with the recovery key. The damage stays on disk for the config check that follows, and the approver commands, to
+report.
 
 A `tpm` approver cannot be compared. Its approval PIN authorizes a key inside the TPM, there is no envelope to try it
 on, and trying the new passphrase as a PIN would spend the TPM's wrong-PIN tries. The notice at step 3 asks the owner
@@ -393,7 +405,8 @@ The design takes the default stated for each until the owner decides.
 6. **The new passphrase against the approval passphrases.** *Default:* compared, as `init` compares: step 1 tries the
    new passphrase on each software approver's key envelope and refuses one that opens with `passphrase-rejected`
    ([The approval passphrase comparison](#the-approval-passphrase-comparison)). A `tpm` approver's PIN cannot be
-   compared, so the notice covers it. The comparison is no guessing aid: an admin principal can already test guesses
+   compared, so the notice covers it, and an approval state that cannot be loaded skips the comparison rather than
+   strand the vault. The comparison is no guessing aid: an admin principal can already test guesses
    offline against the `approver-<approver ID>.age` envelopes, and the approval passphrase prompts have no attempt
    limit. Its cost is one scrypt run per software approver, up to 16, under the service-wide lock. The alternative
    leaves the passphrase uncompared and relies on the notice, which saves those seconds and lets the owner reuse an
