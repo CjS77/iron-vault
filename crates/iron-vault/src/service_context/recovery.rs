@@ -143,7 +143,7 @@ fn check_and_record(
 
 /// Writes `last_checked = now`, keeping `since` from a readable record and starting it at `now` when the record is
 /// missing or unusable. A clock that went backwards moves `since` back to `now`, and the record is still written.
-fn record_check(lock: &StateDirLock, fs: &impl StoreFs, now: UtcSecond) -> Result<(), ErrorKindLabel> {
+pub(super) fn record_check(lock: &StateDirLock, fs: &impl StoreFs, now: UtcSecond) -> Result<(), ErrorKindLabel> {
     let since = read_recovery_check(lock, fs)
         .ok()
         .flatten()

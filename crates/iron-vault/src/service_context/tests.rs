@@ -25,6 +25,7 @@ fn inner_in(state: ServiceState) -> Arc<Mutex<Inner>> {
         checks: 0,
         migration: PendingMigration::new(tokio::time::Instant::now()),
         attempts: AttemptLimiter::new(),
+        recovery_attempts: AttemptLimiter::new(),
     }))
 }
 

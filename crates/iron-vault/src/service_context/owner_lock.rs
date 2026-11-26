@@ -47,7 +47,7 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
 
 /// Logs a failed owner-lock write or removal at WARN, by error kind only. Returns `true` if and only if `result`
 /// succeeded.
-fn log_failure(what: &str, result: Result<(), ErrorKindLabel>) -> bool {
+pub(super) fn log_failure(what: &str, result: Result<(), ErrorKindLabel>) -> bool {
     result
         .inspect_err(|error_kind| tracing::warn!(%error_kind, "owner-lock file {what} failed"))
         .is_ok()

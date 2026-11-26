@@ -151,14 +151,18 @@ pub(super) fn unwritten() -> ChangeFailure {
 
 /// Describes a step that failed, naming its kind and whether the change committed.
 pub(super) fn step_failure(error: &RecipientChangeWriteError) -> ChangeFailure {
-    let error_kind = match error.fault() {
+    ChangeFailure::WriteFailed {
+        step: Some(error.step()),
+        error_kind: step_failure_kind(error),
+        committed: error.committed(),
+    }
+}
+
+/// Labels a failed recipient change step by its fault's kind, never its text.
+pub(super) fn step_failure_kind(error: &RecipientChangeWriteError) -> ErrorKindLabel {
+    match error.fault() {
         RecipientChangeFault::Write(write) => write.error_kind_label(),
         RecipientChangeFault::Read(_) => ErrorKindLabel::fixed("read_failed"),
         RecipientChangeFault::EnvelopeMismatch => ErrorKindLabel::fixed("envelope_mismatch"),
-    };
-    ChangeFailure::WriteFailed {
-        step: Some(error.step()),
-        error_kind,
-        committed: error.committed(),
     }
 }

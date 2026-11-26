@@ -53,6 +53,7 @@ mod recipient_add;
 mod recipient_remove;
 mod recipients;
 mod recovery;
+mod recovery_unlock;
 mod reminder;
 mod reset;
 mod serving;
@@ -117,6 +118,7 @@ pub use recipient_add::{AddRefusal, Enrolled, PlanRefusal, RecipientAddPlan};
 pub use recipient_remove::{RecipientRemoval, RemovalRefusal, RemovedRecipient};
 pub use recipients::RecipientRefusal;
 pub use recovery::{RecoveryProof, RecoveryRefusal};
+pub use recovery_unlock::{RecoveryUnlockRefusal, RecoveryUnlocked};
 pub use reset::{PlannedVault, ResetOutcome, ResetPlan, ResetRefusal, failure_step};
 pub use tpm_helper::TpmStatus;
 pub use tpm_signer::TpmSigner;
@@ -370,6 +372,9 @@ struct Inner {
     /// The passphrase attempt limit. Unlike the pending migration slot, `lock` leaves it alone, so locking cannot reset
     /// a guesser's count.
     attempts: AttemptLimiter,
+    /// The recovery key attempt limit, apart from the passphrase one so the passphrase guesses that usually come
+    /// before a recovery unlock do not cool it down; `lock` leaves it alone too.
+    recovery_attempts: AttemptLimiter,
 }
 
 impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
@@ -410,6 +415,7 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
                 checks: 0,
                 migration: PendingMigration::new(Instant::now()),
                 attempts: AttemptLimiter::new(),
+                recovery_attempts: AttemptLimiter::new(),
                 listener_failures,
                 serving: Some(Serving::start(
                     listeners,
