@@ -12,6 +12,8 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 out="$root/_site"
 
+"$root/scripts/check-site-version.sh"
+
 rm -rf "$out"
 mkdir -p "$out/assets"
 
