@@ -251,6 +251,10 @@ socket. There is no token to steal. `user` names the account: `a-z` or `_`, then
 optional trailing `$`, at most 32 bytes. Peer callers need a `unix_socket` listener, and every caller on that listener
 must be a peer caller with a different account. Activation checks the account on the host: it must exist, and must not
 be root, the service account or the overflow uid, and no two peer callers on one listener may resolve to the same uid.
+The service reads `/etc/passwd` afresh at each activation (an unlock, a reload, a `config approve`), so an account you
+create while it runs can be named at once, without a restart. A peer account you delete fails the next activation: a
+reload or unlock leaves the service Unavailable with reason `policy invalid` until you approve a config without that
+caller. Accounts only a directory service such as LDAP or SSSD knows are not in `/etc/passwd`, so they are unknown.
 Development mode runs the service as your own account, which is never a peer account, so peer callers are for a
 protected install.
 
@@ -327,6 +331,7 @@ caller fx-mcp names user fx-mcp, which is not an account on this host
 caller fx-mcp names user root, which is root or the service account; neither may be a peer account
 caller fx-mcp names user nobody, the overflow uid; the kernel reports this uid for processes outside this user namespace
 callers code, fx-mcp on listener local name accounts with uid 1001, so one account would identify more than one caller
+the host's account list cannot be read: permission denied
 ```
 
 ## `[routes.<name>]`
