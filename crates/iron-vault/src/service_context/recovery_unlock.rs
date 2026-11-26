@@ -157,11 +157,12 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
         new_passphrase: SecretString,
     ) -> Result<RecoveryUnlocked, RecoveryUnlockRefusal> {
         let passphrase = NewPassphrase::new(new_passphrase)?;
-        let now = self.clock.now().map_err(|_| RecoveryUnlockRefusal::ClockUnusable)?;
         let service_wide = Arc::clone(&self.service_wide).lock_owned().await;
         let inner = Arc::clone(&self.inner).lock_owned().await;
         self.require_recoverable(inner.state, inner.recovery_attempts.check(tokio::time::Instant::now()))
             .await?;
+        // Read under the lock: the check record's `last_checked` is the time of step 1, not of the request.
+        let now = self.clock.now().map_err(|_| RecoveryUnlockRefusal::ClockUnusable)?;
         let (locks, setup, reminders) = (Arc::clone(&self.locks), Arc::clone(&self.setup), Arc::clone(&self.reminders));
         let (service_wide, inner, recovered) = tokio::task::spawn_blocking(move || {
             let mut inner = inner;
