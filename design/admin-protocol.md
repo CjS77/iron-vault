@@ -140,6 +140,7 @@ an error.
 | `21` | `reset` | none | the [vault ID, the files removed, the foreign files left and whether the vault identity was cleared](#reset) |
 | `22` | `forget-machine` | the retired machine's recipient key text, tag 2 | whether the [independence rule holds and the recovery check state](#forget-machine) |
 | `23` | `login` | the account record's name, the client record's name, the scopes, the permitted origins and the account ([login](#login)) | the [verified account, the granted scopes and the outcome](#login) |
+| `24` | `recovery unlock` | none | whether the owner-lock file is gone, the vault ID and whether a [recovery check was recorded](#recovery-unlock) |
 
 **No command accepts an external signature** ([§5](iron-vault-specification.md#5-service-and-cli-separation-of-concerns)). The service signs only the pending config of its own approval
 transaction, and no command takes a signature, an approval envelope or a signing key as an argument, or as owner
@@ -673,6 +674,17 @@ Errors specific to `recovery check`:
 | `busy` | the service-wide lock is taken (an approval, a vault write, an init, a reload or a config check); try again |
 | `recovery-check-failed` | the key does not open this vault |
 
+#### recovery unlock
+
+Opens a Locked vault with the owner's recovery key when the vault passphrase is forgotten, and sets a new vault
+passphrase in the same step (spec [§16](iron-vault-specification.md#16-administration-recovery-and-migration)). The CLI
+sends it for `iron-vault unlock --recovery`. It takes no arguments and is allowed where `unlock` is, in Locked only.
+[recovery-unlock.md](recovery-unlock.md) is the design: its [CLI and protocol](recovery-unlock.md#cli-and-protocol)
+section gives the checks before the prompts, the prompts (`Recovery key`, a notice, `New vault passphrase` and `Repeat
+the new vault passphrase`), the success result (tags 2 to 4) and the codes it answers, and its
+[write order](recovery-unlock.md#write-order) gives what the service writes and what each failure leaves. It adds no
+error code.
+
 #### forget-machine
 
 `forget-machine` (command 22) is allowed in Ready only, as `recipient list` is. It takes one argument, tag 2, the key's
@@ -1096,11 +1108,11 @@ the message itself, and neither the code nor the message ever contains owner inp
 | `11` | `approval-failed` | `config approve`: failed after reserving a version, before committing it |
 | `12` | `committed-not-active` | `config approve`: committed, but not yet published or active; `replace`, `rm`, `login`: the change committed, but the config check after it left the service Unavailable |
 | `13` | `wrong-state` | the command is not allowed in the service's current state; the message names the state. `export` needs Ready and `import` needs Locked |
-| `14` | `unlock-denied` | `unlock`: the vault passphrase was wrong |
-| `15` | `unlock-failed` | `unlock`: the vault did not open, for a reason other than the passphrase; the service stays Locked |
-| `16` | `unlocked-unavailable` | `unlock`: the vault unlocked, but the config check left the service Unavailable; the message names the redacted reason |
+| `14` | `unlock-denied` | `unlock`: the vault passphrase was wrong. `recovery unlock`: the recovery key does not open this vault, or is not one of its recovery keys |
+| `15` | `unlock-failed` | `unlock`, `recovery unlock`: the vault did not open, for a reason other than the passphrase or key, or a recovery unlock's write step failed and the message says which vault passphrase opens the vault now; the service stays Locked |
+| `16` | `unlocked-unavailable` | `unlock`, `recovery unlock`: the vault unlocked, but the config check left the service Unavailable; the message names the redacted reason |
 | `17` | `already-initialized` | `init`, `import`: the directories already hold a vault, or files init did not write; nothing was changed. Raised after the reveal, the message says to discard the recovery key shown |
-| `18` | `passphrase-rejected` | `init`, `approver add`, `export`, `import`: a chosen passphrase broke a rule; the message names the rule, never the input |
+| `18` | `passphrase-rejected` | `init`, `approver add`, `export`, `import`, `recovery unlock`: a chosen passphrase broke a rule; the message names the rule, never the input |
 | `19` | `init-failed` | `init`: a write failed; the message names the step, says to re-run `init`, which discards the unfinished vault, and says to discard the recovery key shown (at step 9, where the outcome is unknown, to keep it until the re-run decides) |
 | `20` | `name-taken` | `add`: the name is already in the manifest, healthy or damaged; `add` never overwrites; `login`: the name holds a record that is damaged or is not an OAuth account record |
 | `21` | `credential-invalid` | `add`, `replace`, `rm`: the name, an origin or the material breaks its rule; `login`: the name, a scope or an origin breaks its rule or the client's provider definition; the message names the rule, never a typed byte |
@@ -1109,19 +1121,19 @@ the message itself, and neither the code nor the message ever contains owner inp
 | `24` | `credential-in-use` | `replace`, `rm`: a route of the active config uses the name and would not activate after the change, or the record is an OAuth account record's client record; the message names each route and, for `replace`, why, or the account record; `login`: a route that uses the account record would not activate with the requested origins |
 | `25` | `random-source-failed` | `caller-token`: the operating system's random source failed; no token was made; `login`: it failed while making the verifier or the state, before any notice |
 | `26` | `list-too-large` | `list`: the credential list does not fit one frame; the message names the count |
-| `27` | `memory-unprotected` | `unlock`, `recovery check`, `init`, `import`: a protected install's memory is not locked, so the vault identity is not unwrapped, or for `init` and `import` not generated; the message names the memory-lock limit or the locking error, and the service state is unchanged |
+| `27` | `memory-unprotected` | `unlock`, `recovery unlock`, `recovery check`, `init`, `import`: a protected install's memory is not locked, so the vault identity is not unwrapped, or for `init` and `import` not generated; the message names the memory-lock limit or the locking error, and the service state is unchanged |
 | `28` | `migration-denied` | `export`, `recipient add`: migration authorization was refused: the vault passphrase or TPM approval PIN was wrong, the envelopes it opened are not this vault's, or the authorization expired, was already used or is for another operation; nothing was exported or rewrapped |
 | `29` | `migration-unavailable` | `export`, `recipient add`: migration authorization could not be checked: an envelope could not be read or opened for a reason other than the passphrase, the TPM signing helper refused for a reason other than the PIN or a lockout, the random source failed, no source-owner method could be asked, or a `lock` cancelled the command at its authorization prompt (for `export`, also at either export passphrase prompt); nothing was exported or rewrapped |
-| `30` | `recovery-key-invalid` | `recovery check`: the text is not an `AGE-SECRET-KEY-1…` recovery key; the message holds nothing typed |
+| `30` | `recovery-key-invalid` | `recovery check`, `recovery unlock`: the text is not an `AGE-SECRET-KEY-1…` recovery key; the message holds nothing typed |
 | `31` | `recovery-check-failed` | `recovery check`: the key does not open this vault; the message is fixed |
 | `32` | `recovery-check-unavailable` | `recovery check`: the vault is not Initialized, or a file the check reads could not be read or is malformed, so the key was not judged; the message names the initialization state, or the file and error kind |
 | `33` | `migration-rate-limited` | `export`, `recipient add`: too many wrong vault passphrases in a row; the [attempt limit](migration-authorization.md#passphrase-attempt-limit) refused the attempt before any prompt, and the message gives the whole seconds to wait; nothing was exported or rewrapped |
-| `34` | `unlock-rate-limited` | `unlock`: too many wrong vault passphrases, here or in migration authorization, so no prompt was sent; the message gives the seconds to wait, and the service stays Locked |
+| `34` | `unlock-rate-limited` | `unlock`: too many wrong vault passphrases, here or in migration authorization, so no prompt was sent. `recovery unlock`: too many wrong recovery keys, under the [recovery key attempt limit](recovery-unlock.md#attempt-limit). The message gives the seconds to wait, and the service stays Locked |
 | `35` | `recipient-invalid` | `recipient add`, `recipient remove`: the key is not an `age1…` X25519 recipient key, or the label breaks its rule; the message names the rule ([recipients.md](recipients.md#error-codes)) |
 | `36` | `recipient-enrolled` | `recipient add`: the key is already enrolled; nothing was changed |
 | `37` | `unknown-recipient` | `recipient remove`: no enrolled recipient has this key; nothing was changed |
-| `38` | `recipient-set-invalid` | `recipient add`, `recipient remove`: the set after the change would break the independence rule or hold more than 64 recipients; the message names which part; nothing was changed |
-| `39` | `recipient-inventory-damaged` | `recipient list`, `recipient add`, `recipient remove`: the inventory check found the recipient inventory missing or damaged; the message names the damage and nothing was changed ([recipients.md](recipients.md#error-codes)) |
+| `38` | `recipient-set-invalid` | `recipient add`, `recipient remove`, `recovery unlock`: the set after the change would break the independence rule or hold more than 64 recipients; the message names which part; nothing was changed |
+| `39` | `recipient-inventory-damaged` | `recipient list`, `recipient add`, `recipient remove`, `recovery unlock`: the inventory check found the recipient inventory missing or damaged; the message names the damage and nothing was changed ([recipients.md](recipients.md#error-codes)) |
 | `40` | `approver-invalid` | `approver add`: the label breaks its rule; `approver remove`: the ID is not a version 4 UUID; the message names the rule ([approval-signers.md](approval-signers.md#error-codes)) |
 | `41` | `unknown-approver` | `approver remove`: no pinned approver has this ID; nothing was changed |
 | `42` | `approver-set-invalid` | `approver add`: 16 approvers are already pinned; `approver remove`: it is the last approver; `export`: no `software` approver is pinned; nothing was changed |
@@ -1162,7 +1174,7 @@ byte values, `config approve` (command 2), `caller-token` (command 3), `unlock` 
 (command 11), `recovery check` (command 12), `recipient list` (command 13), `recipient add` (command 14),
 `recipient remove` (command 15), `approver list` (command 16), `approver add` (command 17), `approver remove` (command 18), `status` tags 13 to 17,
 the prompt's `switchable` tag 3, the switch frame (kind 8), error codes 7 to 39, error codes 40 to 44, the bundle data
-frame (kind 9), `export` (command 19), `import` (command 20), `forget-machine` (command 22), `login` (command 23), error codes 45 to 48 and error codes 53
+frame (kind 9), `export` (command 19), `import` (command 20), `forget-machine` (command 22), `login` (command 23), `recovery unlock` (command 24), error codes 45 to 48 and error codes 53
 to 62 join it rather than starting
 version 2.
 That is a default for the owner to confirm
@@ -1322,6 +1334,11 @@ output is a function of the service's list, so two runs on the same state are by
 terminal with echo off or as the next line of stdin. On success it prints `the vault is unlocked: the service is
 Ready` to stdout. Otherwise it prints the service's error to stderr, which for an Unavailable service names the
 redacted reason, and exits with code 1.
+
+`iron-vault unlock --recovery` sends [`recovery unlock`](#recovery-unlock) instead: it answers the `Recovery key`
+prompt and the two new vault passphrase prompts the same way, and on success prints `the vault is unlocked with the
+recovery key and has a new vault passphrase: the service is Ready`
+([recovery-unlock.md](recovery-unlock.md#cli-and-protocol)).
 
 ### init
 

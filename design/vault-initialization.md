@@ -230,7 +230,9 @@ it has been compared.
 
 `Passphrase::new` and `ApprovalPassphrase::new` refuse only an empty value, and `unlock` and `config approve` keep
 that: the length rule applies when a passphrase is chosen, not when it is typed to open something, so a vault created
-before the rule still opens. A later passphrase change applies the same rules ([open question 7](#open-questions)).
+before the rule still opens. A later passphrase change applies the same rules ([open question 7](#open-questions)). A
+[recovery unlock](recovery-unlock.md#cli-and-protocol) applies them to its new vault passphrase, except the comparison
+with the approval passphrase, which would be a guessing aid there.
 
 ## Recovery key presentation
 

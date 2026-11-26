@@ -633,6 +633,9 @@ so no owner holds such a vault yet ([open question 2](#open-questions)). The res
 - **`export` and `import` (EP-30)** carry no inventory from the source: an import wraps the vault identity for the
   destination's own recipients and writes the destination's own inventory.
 - **`status`** does not report recipients ([open question 4](#open-questions)).
+- **A [recovery unlock](recovery-unlock.md)** adds a new `operational` recipient and then retires every other one,
+  through two recipient changes built inside the store, which the public `RecipientChange` still refuses. An interrupted
+  one can leave two `operational` recipients in the inventory; the next recovery unlock retires the extra one.
 
 ## Out of scope
 
@@ -641,8 +644,8 @@ so no owner holds such a vault yet ([open question 2](#open-questions)). The res
 - `forget-machine`, which checks recipient removal and guides TPM clearing
   ([§16](iron-vault-specification.md#16-administration-recovery-and-migration)); it is designed in
   [forget-machine.md](forget-machine.md).
-- Changing the vault passphrase. It reseals `operational.age` around the same operational identity, so it changes no
-  recipient and no inventory entry.
+- Changing a known vault passphrase. It reseals `operational.age` around the same operational identity, so it changes
+  no recipient and no inventory entry. A forgotten one is replaced by a [recovery unlock](recovery-unlock.md).
 
 ## Release checks
 

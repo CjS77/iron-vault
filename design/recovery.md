@@ -135,10 +135,12 @@ The byte format is in [storage-formats.md](storage-formats.md#recovery-check-rec
 `RecoveryCheckRecord`, `StateFileName::recovery_check_record()`, and a read and a write built on `read_state_file`
 and `durable_replace`. Its functions take the current time as an argument, so the store reads no clock.
 
-**Writers.** Two things write the record, both under the service-wide lock, and nothing else:
+**Writers.** Three things write the record, all under the service-wide lock, and nothing else:
 
 - a successful recovery check writes `last_checked` as the check time. It keeps `since` from a readable record, and
   sets `since` to the check time when the record is missing or unusable;
+- a successful [recovery unlock](recovery-unlock.md#recovery-check) writes it as a successful check does, since its
+  first step proves the same thing;
 - a [reminder evaluation](#reminders) that finds the vault Initialized and no record writes one with `since` as the
   current time and no `last_checked`. It never rewrites an existing record, readable or not.
 

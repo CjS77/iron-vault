@@ -241,6 +241,8 @@ consecutive failures never limit.
   not. An open of the vault clears the count even when the config check then leaves the service Unavailable.
 - **Visible.** Every refused attempt is a WARN audit record: `migration.authorization-refused` with `wrong_passphrase`
   here, `vault.unlock-refused` for `unlock`.
+- **Not the recovery key's.** A [recovery unlock](recovery-unlock.md#attempt-limit) neither adds to this count nor is
+  refused by its cooldown; it has a recovery key attempt limit of its own, and its success clears both.
 
 Whether the limit is configurable is not decided; v0 fixes the constants.
 
