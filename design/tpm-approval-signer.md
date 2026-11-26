@@ -23,7 +23,7 @@ reserve*. The PIN here is always the TPM approval PIN, after §12's "approval PI
 In scope: the [Linux package](linux-package.md), running the `Protected` deployment profile as
 `iron-vault.service`, on a machine with a TPM 2.0 exposed as `/dev/tpmrm0`. **v0 supports the TPM signer on Ubuntu
 26.04 LTS and allows it on Ubuntu 24.04 LTS**, the same two tiers as [TPM unlock](tpm-unlock.md#supported-releases): one
-release check on 26.04 covers both, and none runs on 24.04.
+release check on 26.04 covers both features, and none runs on 24.04.
 
 Out of scope:
 

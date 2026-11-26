@@ -96,7 +96,8 @@ systemd 259 too ([`exec-credential.c`](https://github.com/systemd/systemd/blob/v
   ([systemd.exec(5)](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html#Credentials)). Whether
   the node then appears in the service's private `/dev` is not checked; the first reason decides on its own. systemd 259
   no longer widens it: a unit whose devices are restricted decrypts through systemd's credential IPC service instead
-  (`device_nodes_restricted`, lines 761–779, and `maybe_decrypt_and_write_credential`, lines 449–495).
+  ([`exec-credential.c`](https://github.com/systemd/systemd/blob/v259/src/core/exec-credential.c)
+  `device_nodes_restricted`, lines 761–779, and `maybe_decrypt_and_write_credential`, lines 433–495).
 
 A separate oneshot unit fails on its own, and the service then starts without a handoff and waits Locked.
 
