@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 
 use super::mock_upstream::{MockUpstream, Reply, TestCa};
 use super::proxy_harness::{CallerRequest, Response, TOKEN_BYTES, TOKEN_HEADER, TempDir, Via, WAIT, token_hash};
+use super::tpm_helper::{test_signer_socket, with_test_tpm_socket};
 use iron_vault::admin::ADMIN_SOCKET_NAME;
 use iron_vault::admin::dispatch::Handlers;
 use iron_vault::admin::principal::AdminPrincipals;
@@ -410,21 +411,17 @@ rate_limit = {{ requests = 100000, per_seconds = 1, burst = 100000 }}
     /// The path a Protected fixture service looks for the TPM signing helper's socket at; nothing is there unless a test
     /// puts it there.
     pub fn helper_socket(&self) -> PathBuf {
-        self.path(HELPER_SOCKET)
+        test_signer_socket(self.dir.path())
     }
 
-    /// Points a Protected `service` at [`helper_socket`](Self::helper_socket), not the system-wide socket: a host with
-    /// the protected service installed keeps its helper's socket there, and would offer the `tpm` kind to every fixture.
-    /// Other profiles offer no helper, so they are left as production starts them.
+    /// Points a Protected `service` at [`helper_socket`](Self::helper_socket), as [`with_test_tpm_socket`] does for every
+    /// test service.
     fn with_own_helper<F: StoreFs + Send + Sync + 'static>(
         &self,
         service: ServiceContext<F>,
         profile: DeploymentProfile,
     ) -> ServiceContext<F> {
-        match profile {
-            DeploymentProfile::Protected => service.with_tpm_socket(self.helper_socket()),
-            _ => service,
-        }
+        with_test_tpm_socket(service, profile, self.dir.path())
     }
 
     /// [`start`](Self::start), checked to have reached Ready.
@@ -439,9 +436,6 @@ rate_limit = {{ requests = 100000, per_seconds = 1, burst = 100000 }}
         service
     }
 }
-
-/// The name of the fixture's own TPM signing helper socket, in its runtime directory.
-const HELPER_SOCKET: &str = "tpm-signer.sock";
 
 /// The passwd line of the account `account` with `uid`, as `useradd` writes one for a service account.
 pub fn passwd_line(account: &str, uid: u32) -> String {

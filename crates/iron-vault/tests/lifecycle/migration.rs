@@ -27,6 +27,7 @@ use common::handoff_dir::HandoffDir;
 use common::migration_source::{EXPORT_PASSPHRASE, SOURCE_PASSPHRASE, Source, fresh_source, send_bundle, source, write_ignoring_errors};
 use common::proxy_harness::TempDir;
 use common::shared_fs::SharedFs;
+use common::tpm_helper::with_test_tpm_socket;
 use flate2::Compression;
 use iron_vault::admin::protocol::{self, AdminRequest, AdminResponse, ApprovalResult, ErrorCode, Frame, ImportResult, VaultStatus};
 use iron_vault::config_check::UpstreamSettings;
@@ -105,7 +106,8 @@ impl Dest {
             },
             log: LogSwitch::stdout_for_tests(invoking_user().unwrap()).unwrap(),
         };
-        ServiceContext::start(locks, setup, &provisional, PassedSockets::default()).unwrap()
+        let service = ServiceContext::start(locks, setup, &provisional, PassedSockets::default()).unwrap();
+        with_test_tpm_socket(service, profile, self.dir.path())
     }
 
     /// Every file in the state and config directories with its bytes, the lock files included.

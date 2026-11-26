@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 //! A stand-in for the TPM signing helper's socket (`design/tpm-approval-signer.md`, "Helper protocol"), for tests of the
 //! service side of enrollment: a stub that holds one P-256 key in memory and answers as told, and a bridge that starts the
-//! real helper binary per connection against `swtpm`, as systemd's socket unit does.
+//! real helper binary per connection against `swtpm`, as systemd's socket unit does. Also where a test's Protected service
+//! looks for that socket: in a directory the test owns, never the system-wide path.
 
 use std::collections::VecDeque;
 use std::os::fd::OwnedFd;
@@ -12,8 +13,34 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 
+use iron_vault::deployment::DeploymentProfile;
+use iron_vault::service_context::ServiceContext;
+use iron_vault_store::StoreFs;
 use iron_vault_tpm_protocol::{Request, Response, TpmKeyParts, read_frame};
 use p256::ecdsa::{Signature, SigningKey};
+
+/// The name of a test's own TPM signing helper socket, in a directory the test owns.
+const TEST_SIGNER_SOCKET: &str = "tpm-signer.sock";
+
+/// The path a Protected service given [`with_test_tpm_socket`] on `dir` looks for the TPM signing helper at; nothing is
+/// there unless the test puts it there.
+pub fn test_signer_socket(dir: &Path) -> PathBuf {
+    dir.join(TEST_SIGNER_SOCKET)
+}
+
+/// Points a Protected `service` at [`test_signer_socket`] in `dir`, not the system-wide socket: a host with the protected
+/// service installed keeps its helper's socket there, and every test service would offer the `tpm` kind and reach the
+/// real helper. Other profiles offer no helper, so they are left as production starts them.
+pub fn with_test_tpm_socket<F: StoreFs + Send + Sync + 'static>(
+    service: ServiceContext<F>,
+    profile: DeploymentProfile,
+    dir: &Path,
+) -> ServiceContext<F> {
+    match profile {
+        DeploymentProfile::Protected => service.with_tpm_socket(test_signer_socket(dir)),
+        _ => service,
+    }
+}
 
 /// What the stub answers.
 #[derive(Clone, Default)]

@@ -20,6 +20,7 @@ use common::admin_response::assert_response;
 use common::approval_harness::{Captured, assert_audit_record, captured_logs, mkdir, read_frame, send, spawn_admin};
 use common::mock_upstream::{MockUpstream, Reply, TestCa};
 use common::proxy_harness::{CallerRequest, Response, TOKEN_BYTES, TOKEN_HEADER, TempDir, Via, token_hash};
+use common::tpm_helper::with_test_tpm_socket;
 use iron_vault::admin::dispatch::Handlers;
 use iron_vault::admin::principal::AdminPrincipals;
 use iron_vault::admin::protocol::{
@@ -131,7 +132,8 @@ impl Fixture {
             },
             log: iron_vault::logging::LogSwitch::stdout_for_tests(invoking_user().unwrap()).unwrap(),
         };
-        ServiceContext::start(locks, setup, &provisional, PassedSockets::default()).unwrap()
+        let service = ServiceContext::start(locks, setup, &provisional, PassedSockets::default()).unwrap();
+        with_test_tpm_socket(service, profile, self.dir.path())
     }
 
     /// The file names in the state and config directories, each sorted.

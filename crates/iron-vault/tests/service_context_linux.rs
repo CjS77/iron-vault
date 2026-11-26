@@ -19,6 +19,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, mpsc};
 use std::time::{Duration, Instant};
@@ -29,6 +30,7 @@ use common::gated_fs::GatedFs;
 use common::mock_upstream::{MockUpstream, Reply, TestCa};
 use common::proxy_harness::{CallerRequest, Response, TOKEN_BYTES, TOKEN_HEADER, TempDir, Via, WAIT, next_free_port, token_hash};
 use common::tls_dir::TlsDir;
+use common::tpm_helper::{test_signer_socket, with_test_tpm_socket};
 use ed25519_dalek::{Signer, SigningKey};
 use iron_vault::admin::ADMIN_SOCKET_NAME;
 use iron_vault::admin::dispatch::Handlers;
@@ -294,7 +296,8 @@ rate_limit = {{ requests = 100000, per_seconds = 1, burst = 100000 }}
             },
             log: iron_vault::logging::LogSwitch::stdout_for_tests(invoking_user().unwrap()).unwrap(),
         };
-        Ok(Arc::new(ServiceContext::start(locks, setup, &provisional, passed).unwrap()))
+        let service = ServiceContext::start(locks, setup, &provisional, passed).unwrap();
+        Ok(Arc::new(with_test_tpm_socket(service, profile, self.dir.path())))
     }
 }
 
@@ -1089,6 +1092,28 @@ async fn unlock_while_ready_is_refused_before_any_prompt_and_changes_nothing() {
     assert_eq!(refused.len(), 1, "{}", logs.text());
     assert_eq!(refused[0]["level"], "WARN");
     assert_no_passphrase_logged(&logs);
+}
+
+/// A Protected service started here looks for the TPM signing helper in the fixture's own directory, never the
+/// system-wide path, so no case in this file reaches the helper of a protected install on the same host; and a socket
+/// bound in that directory is seen, so the path is really looked at.
+#[tokio::test]
+async fn a_protected_service_looks_for_the_helper_in_the_fixture_directory() {
+    let fixture = approved().await;
+    let service = fixture
+        .start_as(
+            OsFs,
+            PassedSockets::default(),
+            DeploymentProfile::Protected,
+            MemoryProtection::Unsupported,
+        )
+        .unwrap();
+    let socket = test_signer_socket(fixture.dir.path());
+    assert_eq!(service.tpm_helper_socket(), None);
+
+    let _helper = UnixListener::bind(&socket).unwrap();
+
+    assert_eq!(service.tpm_helper_socket(), Some(socket));
 }
 
 /// A protected service on a [`GatedFs`] armed on `operational.age` whose memory is not locked, with an admin session the

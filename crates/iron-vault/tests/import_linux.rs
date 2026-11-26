@@ -26,6 +26,7 @@ use common::migration_source::{
     EXPORT_PASSPHRASE, Source, bundle_frames, read_frame, send_bundle, source, source_with_tpm_approver, write_ignoring_errors,
 };
 use common::proxy_harness::TempDir;
+use common::tpm_helper::with_test_tpm_socket;
 use iron_vault::admin::dispatch::Handlers;
 use iron_vault::admin::principal::AdminPrincipals;
 use iron_vault::admin::protocol::{
@@ -102,7 +103,8 @@ impl Dest {
             },
             log: iron_vault::logging::LogSwitch::stdout_for_tests(invoking_user().unwrap()).unwrap(),
         };
-        ServiceContext::start(locks, setup, &provisional, PassedSockets::default()).unwrap()
+        let service = ServiceContext::start(locks, setup, &provisional, PassedSockets::default()).unwrap();
+        with_test_tpm_socket(service, profile, self.dir.path())
     }
 
     /// The file names in the state and config directories, each sorted.
