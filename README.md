@@ -49,6 +49,9 @@ Done in v0:
   unlock that opens the vault at startup from a TPM-sealed identity. See the
   [Compose install guide](book/src/installation/compose-install.md). Its host unlock has passed its release check on a
   machine's TPM; the caller isolation check has not run on a real machine yet.
+- **Recovery unlock:** `unlock --recovery` opens a Locked vault with the recovery key when the vault passphrase is
+  forgotten, and sets a new vault passphrase in the same step, so the forgotten one no longer opens it. Wrong keys have
+  an attempt limit of their own. See the [recipe](book/src/cookbook/recovery-key.md#5-if-you-forget-the-vault-passphrase).
 - **Recovery key check:** `recovery check` proves the offline recovery key still opens the vault, in Locked or Ready, and
   records when.
 - **Vault passphrase attempt limit:** after 5 wrong vault passphrases, `unlock` and migration authorization share one

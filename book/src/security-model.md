@@ -48,6 +48,9 @@ Adding or removing a recipient only rebuilds `identity.age` with a different set
 credentials don't change.
 
 Every vault has at least two recipients, so losing one device or forgetting one passphrase doesn't lose the vault.
+If you forget the vault passphrase, `iron-vault unlock --recovery` opens the vault with the recovery key and replaces
+the passphrase's recipient with one for a new passphrase. A copy of `identity.age` made before still opens with the
+forgotten one, so this is no remedy for a passphrase that leaked: rotate the credentials at their providers.
 
 ### How a lockbox is locked for one recipient
 

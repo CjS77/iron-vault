@@ -82,7 +82,7 @@ when the vault is open. The rest run only where this table says; elsewhere they 
 
 | Command | Starting | Locked | Checking | Ready | Unavailable |
 |---|---|---|---|---|---|
-| `unlock` | | yes | | | |
+| `unlock`, `unlock --recovery` | | yes | | | |
 | `init`, `import` | | yes | | | |
 | `recovery check` | | yes | | yes | |
 | `lock` | | | | yes | yes |

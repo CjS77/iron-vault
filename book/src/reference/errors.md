@@ -68,6 +68,24 @@ These can happen on any command.
 | `27` | `memory-unprotected` | A protected or container install's memory is not locked against swap, so the vault was not opened. The service stays Locked. `recovery check` refuses with this code too. | Raise the memory-lock limit: `LimitMEMLOCK=infinity` on the systemd unit, or `ulimits: memlock: -1` under Docker Compose. Then restart the service and unlock again. |
 | `34` | `unlock-rate-limited` | Too many wrong vault passphrases, here or in migration authorization. No prompt was sent. The message gives the seconds to wait. | Wait that long. The cooldown starts at 30 seconds and doubles up to 15 minutes. `lock` does not clear it. |
 
+### `unlock --recovery`
+
+The checks before the first prompt are `unlock`'s, except that the attempt limit is the recovery key's own. Every
+refusal leaves the vault files as they were, and the service Locked.
+
+| Code | Name | Meaning | What to do |
+|---|---|---|---|
+| `13` | `wrong-state` | The service is not Locked. | Run `iron-vault lock` first, then `unlock --recovery`. |
+| `14` | `unlock-denied` | The key does not open this vault, or opens it but is not one of its recovery keys. | Find this vault's recovery key. If none is left, see [Reset the vault](../cookbook/reset-vault.md). After 5 wrong keys the recovery key attempt limit applies. |
+| `15` | `unlock-failed` | The vault is not initialized, a file could not be read or is malformed, or a write step failed. For a write step, the message says which vault passphrase opens the vault now. | Read the message and the log's `vault.recovery-unlock-failed`. After a failed write step, run `unlock --recovery` again. |
+| `16` | `unlocked-unavailable` | The new vault passphrase is in force, but the config check after it left the service Unavailable. | As for `unlock`: run `status`, and read `config.check-failed` in the log. |
+| `18` | `passphrase-rejected` | The new vault passphrase is under 12 characters, its two copies differ, or it opens an approver key. The message names the rule. | Run the command again with a passphrase that meets the rule. |
+| `27` | `memory-unprotected` | As for `unlock`. | As for `unlock`. |
+| `30` | `recovery-key-invalid` | The text is not a recovery key: it does not look like `AGE-SECRET-KEY-1...`. No passphrase was asked for. | Check you pasted the whole key. This does not count as a wrong key. |
+| `34` | `unlock-rate-limited` | Too many wrong recovery keys. Wrong vault passphrases do not count here. The message gives the seconds to wait. | Wait that long. The cooldown starts at 30 seconds and doubles up to 15 minutes. |
+| `38` | `recipient-set-invalid` | The vault already has 64 recipients, so the new vault passphrase cannot be enrolled. | Remove a recipient you no longer need with `recipient remove`. That needs the approval passphrase. |
+| `39` | `recipient-inventory-damaged` | The recipient inventory (`recipients.age`) is missing or damaged, so the other recipients could not be kept. | Do not delete or rewrite either file. With the vault passphrase lost, the way out is [`reset`](../cookbook/reset-vault.md). |
+
 ### `config approve`
 
 | Code | Name | Meaning | What to do |

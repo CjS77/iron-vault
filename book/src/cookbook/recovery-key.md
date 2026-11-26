@@ -76,13 +76,37 @@ reminder_days = 90
 
 Run the check again whenever you move the key to a new place.
 
+### 5. If you forget the vault passphrase
+
+Lock the service if it is Ready, then unlock with the recovery key instead:
+
+```sh
+iron-vault lock
+iron-vault unlock --recovery
+```
+
+It asks for the key, then for a new vault passphrase twice, all with echo off:
+
+```text
+Recovery key:
+Choose a new vault passphrase of at least 12 characters, different from every approval passphrase. Once the recovery unlock finishes, unlock refuses the forgotten vault passphrase.
+New vault passphrase:
+Repeat the new vault passphrase:
+the vault is unlocked with the recovery key and has a new vault passphrase: the service is Ready
+```
+
+From now on `unlock` takes the new passphrase only. It also counts as a recovery check. After 5 wrong keys it waits
+30 seconds before the next try, doubling up to 15 minutes; wrong vault passphrases don't count towards that.
+A copy of `identity.age` made before still opens with the forgotten passphrase, so if it may have leaked, rotate the
+credentials at their providers too.
+
 ## What can go wrong
 
 - **`iron-vault: the service answered error 30 (recovery-key-invalid): the text is not an AGE-SECRET-KEY-1... recovery
   key`.** Not a recovery key: a truncated paste, a missing line, or another kind of key.
 - **`iron-vault: the service answered error 31 (recovery-check-failed): the recovery key does not open this vault`.**
-  Not this vault's key. If you can't find the right one, the vault has only its passphrase left:
-  [add a new recovery key](recipients.md) now, then remove the lost one.
+  Not this vault's key. If you can't find the right one, the vault has only its passphrase left, and a forgotten
+  passphrase could then not be recovered: [add a new recovery key](recipients.md) now, then remove the lost one.
 - **`recovery-check-unavailable`.** A vault file could not be read; this says nothing about the key.
   `status` and the log name the file.
 
@@ -91,7 +115,10 @@ Each check logs a `recovery.checked` record with `recovery_outcome` `opened`, `i
 
 ## Reference
 
-- [CLI](../reference/cli.md#iron-vault-recovery-check): `recovery check`.
+- [CLI](../reference/cli.md#iron-vault-recovery-check): `recovery check`, and [`unlock`](../reference/cli.md#iron-vault-unlock)
+  for `--recovery`.
+- [Errors](../reference/errors.md#unlock---recovery) of `unlock --recovery`.
+- The [recovery unlock design](../../../design/recovery-unlock.md).
 - The [recovery design](../../../design/recovery.md): what the check proves, and the reminder schedule.
 - [§16](../../../design/iron-vault-specification.md#16-administration-recovery-and-migration) of the
   specification.

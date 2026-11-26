@@ -2,8 +2,10 @@
 
 Discard the vault and its config and make a new, empty vault. Use it only when no way in is left: neither the vault
 passphrase nor the recovery key opens the vault, or no approver can answer
-([why to keep a second approver](approval-signers.md#why-keep-a-second-approver)). If the vault passphrase works and an
-approver answers, [rotate the recovery key](recipients.md) or [the approval passphrase](approval-signers.md) instead.
+([why to keep a second approver](approval-signers.md#why-keep-a-second-approver)). If you forgot the vault passphrase
+but have the recovery key, run [`iron-vault unlock --recovery`](recovery-key.md#5-if-you-forget-the-vault-passphrase)
+instead, which sets a new passphrase and keeps everything. If the vault passphrase works and an approver answers,
+[rotate the recovery key](recipients.md) or [the approval passphrase](approval-signers.md) instead.
 After an upgrade that cannot read the vault, see [Recover from an upgrade](breaking-upgrade.md) first.
 
 **`reset` cannot be undone.** Every credential, the config and its signatures are deleted. **It is not secure
