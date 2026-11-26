@@ -1,7 +1,8 @@
 # Approve configs with a TPM PIN
 
 *The prompts below match the code; the test suite runs the same steps against a software TPM without asserting their text.
-**This has had no release check on a real machine yet**, so don't rely on it for real secrets. Ubuntu 24.04 LTS on a protected install only.*
+**This has had no release check on a real machine yet**, so don't rely on it for real secrets. Ubuntu 26.04 LTS on a protected
+install; also runs on 24.04.*
 
 Enrol a signing key held in your machine's TPM as an [approver](approval-signers.md), used once you type its PIN.
 **Keep a software approver beside it:** a forgotten PIN is recovered only through another approver. See the

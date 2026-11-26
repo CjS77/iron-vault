@@ -1,6 +1,6 @@
 # Unlock at boot with a TPM
 
-*Not run: this recipe needs root, systemd 255 and a TPM 2.0 on Ubuntu 24.04, and none was available when it was checked, so no
+*Not run: this recipe needs root and a TPM 2.0 on Ubuntu 26.04 (or 24.04), and none was available when it was checked, so no
 output is shown. Every command comes from the [TPM unlock section](../installation/linux-install.md#tpm-unlock) of the
 Linux install guide.*
 
@@ -15,11 +15,12 @@ Before you start:
   `--portable` with a disk encrypted under a pre-boot secret.
 - **A Secure Boot update ends it.** The service starts Locked; unlock with the passphrase, then provision again (see
   [before a Secure Boot key or firmware update](../installation/linux-install.md#before-a-secure-boot-key-or-firmware-update)).
-- **Ubuntu 24.04 LTS only.** Elsewhere the service starts Locked.
+- **Ubuntu 26.04 LTS; also runs on 24.04.** On 24.04 the provisioning helper notes that no release check runs there.
+  Elsewhere the helper stops and the service starts Locked.
 
 ## Prerequisites
 
-- Ubuntu 24.04 LTS with Secure Boot on and a TPM 2.0, and the package installed as in the
+- Ubuntu 26.04 LTS (or 24.04) with Secure Boot on and a TPM 2.0, and the package installed as in the
   [install guide](../installation/linux-install.md#install).
 - `age-keygen` (Ubuntu package `age`).
 - Encrypted swap and hibernation storage ([guide](../installation/linux-install.md#encrypt-swap-and-hibernation-storage)).

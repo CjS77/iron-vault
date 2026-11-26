@@ -85,6 +85,10 @@ If you hibernate, the resume device is the swap device: check it the same way.
 
 ## Install
 
+The package supports Ubuntu 26.04 LTS and also installs and runs on Ubuntu 24.04 LTS. Build it on the oldest release you
+will install it on: a package built on 24.04 installs on 26.04 too, but one built on 26.04 may need a newer glibc than
+24.04 has.
+
 Build the package from source, or use one you were given. Building needs `cargo-deb`, `lintian`, and `libtss2-dev` and
 `pkg-config` for the TPM signing helper:
 
@@ -251,11 +255,12 @@ recovery key keep working: TPM unlock adds a way in and replaces none. It is opt
 on a real machine yet, so don't rely on it for real secrets.** For a walk-through that ends in a reboot that reaches Ready,
 see the [recipe](../cookbook/tpm-unlock.md). The design is [tpm-unlock.md](../../../design/tpm-unlock.md).
 
-**What it needs.** Ubuntu 24.04 LTS only (systemd 255): on any other release the provisioning helper stops, and the service
-starts Locked and waits for `iron-vault unlock`, as it does without TPM unlock. It also needs a TPM 2.0, Secure Boot on (the
-seal is bound to PCR 7, which records the Secure Boot policy) and `age-keygen` (Ubuntu package `age`). **TPM unlock has no
-PIN in v0** (the [TPM approver](#tpm-approval-signer) has one). A laptop gets its second secret from full-disk encryption
-instead, as below.
+**What it needs.** Ubuntu 26.04 LTS, the supported release, where its release checks run. It also runs on Ubuntu 24.04 LTS:
+there the provisioning helper goes ahead after a notice that no release check runs on 24.04. On any other release the helper
+stops, and the service starts Locked and waits for `iron-vault unlock`, as it does without TPM unlock. It also needs a TPM 2.0,
+Secure Boot on (the seal is bound to PCR 7, which records the Secure Boot policy) and `age-keygen` (Ubuntu package `age`). **TPM
+unlock has no PIN in v0** (the [TPM approver](#tpm-approval-signer) has one). A laptop gets its second secret from full-disk
+encryption instead, as below.
 
 **How it works.** The host unlock identity is a key that `systemd-creds` seals to the TPM as the root-only file
 `/etc/iron-vault-host/host-unlock.cred`. At each boot the package's handoff unit, `iron-vault-host-unlock.service`, unseals
@@ -407,10 +412,11 @@ changes that need you present, once you type its PIN. It is optional, adds an ap
 release check on a real machine yet, so don't rely on it for real secrets.** For the commands, see the
 [recipe](../cookbook/tpm-approval.md). The design is [tpm-approval-signer.md](../../../design/tpm-approval-signer.md).
 
-**What it needs.** Ubuntu 24.04 LTS only, a TPM 2.0 at `/dev/tpmrm0` and the `tss` group with the udev rule that gives it that
-device. Ubuntu's `tpm-udev` package provides both, and the TPM libraries the package depends on pull it in, so it is always installed;
-the package creates no `tss` group itself. If the rule does not match your TPM's device, the kind is still offered, because the
-socket exists, but `approver add --kind tpm` answers `approver-kind-unavailable`.
+**What it needs.** Ubuntu 26.04 LTS (it also runs on 24.04, which has no release check), a TPM 2.0 at `/dev/tpmrm0` and the
+`tss` group with the udev rule that gives it that device. Ubuntu's `tpm-udev` package provides both, and the TPM libraries the
+package depends on pull it in, so it is always installed; the package creates no `tss` group itself. If the rule does not match
+your TPM's device, the kind is still offered, because the socket exists, but `approver add --kind tpm` answers
+`approver-kind-unavailable`.
 
 **What the package installs.** A helper, `/usr/libexec/iron-vault/iron-vault-tpm-signer`, run for one connection at a time by
 `iron-vault-tpm-signer.socket` as its own account, `iron-vault-tpm`. The service account and root alone can connect to
