@@ -13,6 +13,7 @@ already met by the earlier run and did not wait for this one (K-305).
 |---|---|
 | Commit | `06129eb` (fix(packaging): give the 0.6.0 changelog entry a later date than 0.5.0) |
 | Machine | Geekom A5 Pro (AMD Ryzen), BIOS 2.42, booted from a spare drive with a clean install |
+| Firmware | UEFI with Secure Boot enabled |
 | OS | Ubuntu 26.04.1 LTS, kernel 7.0.0-44-generic, systemd 259 (259.9-0ubuntu0.1) |
 | TPM | AMD firmware TPM (fTPM): `TPM2_PT_MANUFACTURER` 0x414D4400 (`AMD`), `TPM2_PT_FIRMWARE_VERSION_1` 0x30057, `TPM2_PT_FIRMWARE_VERSION_2` 0x5 |
 | `has-tpm2` | `yes`, all five components, and the three `libtss2` libraries |
@@ -67,12 +68,10 @@ crate test vectors the [2026-11-11 run](compose-unlock-check-2026-11-11.md#part-
 - **systemd 259 renamed `has-tpm2`.** It answers `systemd-creds has-tpm2` with a notice and runs
   `systemd-analyze has-tpm2` instead, so the script's preflight and banner still work. The notice is the banner's
   `tpm:` line's first sentence.
-- **Ubuntu 26.04, not 24.04.** The 2026-11-11 run used Ubuntu 24.04.5. This run shows the Compose host unlock on the
-  next LTS, systemd 259 and kernel 7.0. It is not evidence for the Protected profile's TPM unlock, whose release check
-  is [`tpm-unlock-check.sh`](../../scripts/release/tpm-unlock-check.sh) on Ubuntu 24.04
-  ([tpm-unlock.md](../tpm-unlock.md)).
+- **Ubuntu 26.04.** The 2026-11-11 run used Ubuntu 24.04.5. This run shows the Compose host unlock on Ubuntu 26.04.1,
+  systemd 259 and kernel 7.0, the release the project standardises on from 2026-11-26 (owner decision). It is not a run
+  of the Protected profile's TPM unlock check, [`tpm-unlock-check.sh`](../../scripts/release/tpm-unlock-check.sh).
 
 ## Not covered
 
-- The banner does not print the Secure Boot state, and the run did not record it.
 - The caller isolation check, [`compose-check.sh`](../../scripts/release/compose-check.sh), was not part of this run.

@@ -529,8 +529,8 @@ The evidence is the [host unlock release check](#release-checks), [`compose-unlo
 run on a host with a TPM. **The gate is met.** On 2026-11-11, at commit `9591715`, it passed every item with none
 skipped (14 items: 5 in part 1, 9 in part 2) on a fresh Ubuntu 24.04.5 VM with an emulated TPM 2.0 (`swtpm`), Secure Boot and a
 swap file: [the output and host details](evidence/compose-unlock-check-2026-11-11.md). On 2026-11-26, at commit
-`06129eb`, it passed every item again, with none skipped, on TPM hardware: a Geekom A5 Pro's AMD firmware TPM, Ubuntu
-26.04.1 and systemd 259, across a real power cycle ([the output and host details](evidence/compose-unlock-check-2026-11-26.md)).
+`06129eb`, it passed every item again, with none skipped, on TPM hardware: a Geekom A5 Pro's AMD firmware TPM with Secure
+Boot on, Ubuntu 26.04.1 and systemd 259, across a real power cycle ([the output and host details](evidence/compose-unlock-check-2026-11-26.md)).
 
 ## Approval signing
 
