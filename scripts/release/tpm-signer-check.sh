@@ -100,18 +100,27 @@ skip() {
 
 # --- Driving the CLI's terminal prompts ------------------------------------------------------------------------------------------
 
-# Runs `drive ANSWER... -- COMMAND...` under a pty, answering each prompt in turn once the output has been quiet for a moment.
-# CTRL-Y is the switch key; every other answer is typed with a newline. Exits with the command's status.
+# Runs `drive ANSWER... -- COMMAND...` under a pty, answering each prompt in turn. CTRL-Y is the switch key; every other answer is
+# typed with a newline. Exits with the command's status.
+# An answer goes only once a prompt ("<label>: ", cli/console.rs) is waiting, because the CLI flushes anything typed before a
+# secret prompt (cli/console/tty.rs). Answering after a quiet pause instead loses an answer whenever the TPM takes longer than the
+# pause, as a firmware TPM does. A command still running after 180 s is killed, so a missed prompt fails the item, never hangs it.
 write_driver() {
     cat >"$WORK/drive.py" <<'PY'
-import os, pty, select, sys, time
+import os, pty, select, signal, sys, time
+TIMEOUT = 180
 split = sys.argv.index("--")
 answers, command = sys.argv[1:split], sys.argv[split + 1:]
 pid, fd = pty.fork()
 if pid == 0:
     os.execvp(command[0], command)
-sent, last = 0, time.time()
+sent, since, start = 0, b"", time.time()
 while True:
+    if time.time() - start > TIMEOUT:
+        os.kill(pid, signal.SIGKILL)
+        os.waitpid(pid, 0)
+        waiting = "a prompt" if sent < len(answers) else "the command to finish"
+        sys.exit(f"drive: still waiting for {waiting} after {TIMEOUT} s, with {sent} of {len(answers)} answers sent")
     ready, _, _ = select.select([fd], [], [], 0.3)
     if ready:
         try:
@@ -122,12 +131,11 @@ while True:
             break
         sys.stdout.buffer.write(data)
         sys.stdout.buffer.flush()
-        last = time.time()
-    elif sent < len(answers) and time.time() - last > 0.8:
+        since += data
+    elif sent < len(answers) and since.endswith(b": "):
         answer = answers[sent]
         os.write(fd, b"\x19" if answer == "CTRL-Y" else answer.encode() + b"\n")
-        sent += 1
-        last = time.time()
+        sent, since = sent + 1, b""
 _, status = os.waitpid(pid, 0)
 sys.exit(os.waitstatus_to_exitcode(status))
 PY
