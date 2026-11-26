@@ -12,12 +12,13 @@
 #     /etc/iron-vault-host while the provisioning helper runs, and edits /etc/crypttab, restoring all of it on every exit path.
 # It never clears the TPM, sets an authorization, or changes dictionary-attack parameters.
 #
-# OS matrix (design/tpm-unlock.md "Supported releases"): Ubuntu 24.04 LTS (systemd 255) only. Evidence for the gates comes from two
-# runs: an Ubuntu 24.04 VM under a hypervisor with an `swtpm` TPM and OVMF Secure Boot, and an Ubuntu 24.04 machine with a firmware
-# TPM, for the non-destructive items and the power-loss item. On any other release the script runs item 14 alone.
+# OS matrix (design/tpm-unlock.md "Supported releases"): Ubuntu 26.04 LTS (systemd 259), the supported release. Evidence for the
+# gates comes from two runs: an Ubuntu 26.04 VM under a hypervisor with an `swtpm` TPM and OVMF Secure Boot, and an Ubuntu 26.04
+# machine with a firmware TPM, for the non-destructive items and the power-loss item. Ubuntu 24.04 LTS is allowed but has no release
+# check, so the script refuses to run there. On any other release it runs item 14 alone.
 #
 # Set up:
-#   1. A fresh Ubuntu 24.04 VM with a TPM 2.0 and the package installed (scripts/build-deb.sh, then sudo apt install ./iron-vault_*.deb)
+#   1. A fresh Ubuntu 26.04 VM with a TPM 2.0 and the package installed (scripts/build-deb.sh, then sudo apt install ./iron-vault_*.deb)
 #      with the service running and no vault. Also: age (age-keygen), jq, tpm2-tools, cryptsetup-bin, e2fsprogs, util-linux (script,
 #      findmnt, runuser), iproute2 (ss), binutils (strings), initramfs-tools-core and, for item 13's LVM case, lvm2.
 #   2. This repository checked out on the VM, outside /etc and /var (the key scans read those).
@@ -51,7 +52,8 @@
 #  11 TPM2_PT_LOCKOUT_COUNTER before and after item 9 ....... part 3, run
 #  12 only the admin socket listens ......................... part 2, run
 #  13 --portable cases, `yes |`, acceptance record .......... part 3, run on loop devices rather than a rebuilt root
-#  14 the helper stops on another release ................... SKIP on Ubuntu 24.04; on any other release this is all that runs
+#  14 the helper stops on another release ................... SKIP on Ubuntu 26.04; on a release neither supported nor allowed,
+#                                                              this is all that runs
 # Two items need the hypervisor, not this script; part 3 prints their instructions: power loss, and lockout on an emulated TPM.
 #
 # Scope. `recovery check` needs the recovery key, which init shows once on a terminal. The script holds it only on a ramfs, but the
@@ -278,7 +280,8 @@ parse_args() {
 }
 
 os_field() { sed -n "s/^$1=//p" "$OS_RELEASE" 2>/dev/null | head -n 1 | tr -d "\"'"; }
-on_supported_release() { [ "$(os_field ID)" = ubuntu ] && [ "$(os_field VERSION_ID)" = 24.04 ]; }
+on_supported_release() { [ "$(os_field ID)" = ubuntu ] && [ "$(os_field VERSION_ID)" = 26.04 ]; }
+on_allowed_release() { [ "$(os_field ID)" = ubuntu ] && [ "$(os_field VERSION_ID)" = 24.04 ]; }
 
 require_root_and_package() {
     [ "$(id -u)" -eq 0 ] || die "run as root, on a disposable VM"
@@ -289,7 +292,7 @@ require_root_and_package() {
 
 preflight() {
     local tool
-    on_supported_release || die "TPM unlock is supported on Ubuntu 24.04 LTS only; this machine runs $(os_field PRETTY_NAME)"
+    on_supported_release || die "release checks run on Ubuntu 26.04 LTS only; this machine runs $(os_field PRETTY_NAME)"
     for tool in jq script findmnt runuser ss strings swapon systemctl journalctl logger age-keygen systemd-creds systemd-cryptenroll \
         tpm2_getcap tpm2_pcrextend lsinitramfs cryptsetup losetup mkfs.ext4 mountpoint truncate sha256sum; do
         command -v "$tool" >/dev/null 2>&1 || die "$tool is required"
@@ -730,7 +733,7 @@ helper_stops_on_this_release() {
     local out
     out=$("$PROVISION" --server --accept-physical-access </dev/null 2>&1) && { echo "the helper ran to the end: $out"; return 1; }
     echo "$out"
-    grep -q 'supported on Ubuntu 24.04 LTS only' <<<"$out" && [ ! -e "$CRED" ]
+    grep -q 'supported on Ubuntu 26.04 LTS and allowed on Ubuntu 24.04 LTS' <<<"$out" && [ ! -e "$CRED" ]
 }
 
 hypervisor_instructions() {
@@ -765,7 +768,8 @@ run_part_three() {
         failed_unseal_then_reprovision
     check "item 11: TPM2_PT_LOCKOUT_COUNTER is unchanged by item 9" lockout_counter_unchanged
     run_portable_cases
-    skip "item 14: the helper stops on a release other than Ubuntu 24.04" "this is Ubuntu 24.04; run this script on Debian 12 or another release"
+    skip "item 14: the helper stops on a release neither supported nor allowed" \
+        "this is Ubuntu 26.04; run this script on Debian 12 or another release"
     retire_tpm_unlock "$HOST_KEY" >/dev/null 2>&1 || echo "note: could not retire TPM unlock at the end; destroy the VM"
     if ! mountpoint -q "$HOST_DIR"; then rm -rf "$HOST_DIR"; fi
 }
@@ -805,7 +809,7 @@ summary() {
     [ "$FAILED" -eq 0 ]
 }
 
-# On any release but Ubuntu 24.04 only item 14 runs, and it changes nothing.
+# On a release neither supported nor allowed only item 14 runs, and it changes nothing.
 run_unsupported_release() {
     WORK=$(mktemp -d)
     banner "item 14 only"
@@ -842,6 +846,9 @@ main() {
     trap 'exit 130' INT
     trap 'exit 143' TERM HUP
     if [ "$MODE" = cleanup ]; then abandon; return 0; fi
+    # The allowed release has no release check, and the helper goes ahead there, so item 14 cannot run on it either.
+    ! on_allowed_release || die "release checks run on Ubuntu 26.04 LTS; Ubuntu 24.04 LTS is allowed but has none." \
+        "For item 14, run this script on Debian 12 or another release."
     on_supported_release || { run_unsupported_release; return; }
     run_next_part
 }

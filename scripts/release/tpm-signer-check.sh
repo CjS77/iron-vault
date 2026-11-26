@@ -19,7 +19,7 @@
 # On hardware it never clears the TPM, sets an authorization or changes dictionary-attack parameters. With --emulated-tpm it does all
 # three (items 7 and 10) and leaves the emulator's dictionary-attack parameters at a maximum of 32 tries and a 600 s interval.
 #
-# Set up: Ubuntu 24.04 LTS with the package installed (scripts/build-deb.sh, then sudo apt install ./target/debian/iron-vault_*.deb),
+# Set up: Ubuntu 26.04 LTS with the package installed (scripts/build-deb.sh, then sudo apt install ./target/debian/iron-vault_*.deb),
 # the service running with no vault, and tpm2-tools, age (age-keygen), jq, python3 and util-linux (runuser).
 # An ordinary account that is not root, iron-vault or iron-vault-tpm: TEST_ACCOUNT.
 #
