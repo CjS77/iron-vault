@@ -132,9 +132,14 @@ pub(crate) fn with_operational(
     key: RecipientKey,
     enrolled_at: UtcSecond,
 ) -> Result<RecipientInventory, RecipientChangeRefusal> {
-    let label = RecipientLabel(OPERATIONAL_LABEL.to_owned());
+    let entry = RecipientEntry::new(
+        key.clone(),
+        RecipientRole::Operational,
+        RecipientLabel(OPERATIONAL_LABEL.to_owned()),
+        enrolled_at,
+    );
     let mut entries = current.entries.clone();
-    match entries.insert(key.clone(), RecipientEntry::new(key, RecipientRole::Operational, label, enrolled_at)) {
+    match entries.insert(key, entry) {
         None => ruled_inventory(current, entries),
         Some(_) => Err(RecipientChangeRefusal::AlreadyEnrolled),
     }

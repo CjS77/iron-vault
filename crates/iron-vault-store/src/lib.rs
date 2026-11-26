@@ -26,8 +26,8 @@
 //! - **Configuration:** `config.toml` and its signature, written by [`write_pending`] and [`write_staged`] and made
 //!   active by [`publish`].
 //! - **Lifecycle:** [`initialize`] for `init`, [`stream_export_snapshot`], [`migration_bundle`] and [`import_vault`]
-//!   for migration, [`discard_vault`] for `reset`, [`check_recovery_key`] for `recovery check`, and
-//!   [`write_owner_lock`] for `lock`.
+//!   for migration, [`discard_vault`] for `reset`, [`check_recovery_key`] for `recovery check`,
+//!   [`replace_operational_identity`] for a recovery unlock, and [`write_owner_lock`] for `lock`.
 //! - **Durable writes:** [`durable_replace`] and [`durable_remove`], so a crash leaves the old file or the new one.
 
 mod approval;
@@ -63,6 +63,7 @@ mod record;
 mod recovery;
 mod recovery_check;
 mod recovery_record;
+mod replace_operational;
 mod reset;
 mod rewrap;
 mod sealed;
@@ -158,6 +159,10 @@ pub use recovery_check::{MalformedReason, RecoveryCheck, RecoveryCheckError, che
 pub use recovery_record::{
     MAX_RECOVERY_CHECK_RECORD_LEN, RecoveryCheckReadError, RecoveryCheckRecord, RecoveryCheckRecordError, UtcSecond, UtcSecondError,
     read_recovery_check, write_recovery_check,
+};
+pub use replace_operational::{
+    NewOperational, ReplaceOperationalError, ReplaceOperationalFault, ReplaceOperationalStep, VaultPassphraseInForce,
+    replace_operational_identity,
 };
 pub use reset::{
     DiscardError, DiscardFailure, DiscardedVault, ResetScope, ResetStep, UnverifiedVaultIdError, discard_vault, read_unverified_vault_id,

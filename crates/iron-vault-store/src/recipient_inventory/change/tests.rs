@@ -210,11 +210,14 @@ fn a_recovery_unlock_enrolls_a_second_operational_recipient_beside_the_rest() {
     let enrolled_at = UtcSecond::from_unix_seconds(1_793_959_965).unwrap();
     let next = with_operational(&current, key.clone(), enrolled_at).unwrap();
     let added = next.get(&key).unwrap();
-    assert_eq!((added.role(), added.label(), added.enrolled_at()), (
-        RecipientRole::Operational,
-        &RecipientLabel::new(OPERATIONAL_LABEL).unwrap(),
-        enrolled_at
-    ));
+    assert_eq!(
+        (added.role(), added.label(), added.enrolled_at()),
+        (
+            RecipientRole::Operational,
+            &RecipientLabel::new(OPERATIONAL_LABEL).unwrap(),
+            enrolled_at
+        )
+    );
     assert_eq!(next.entries().len(), 4);
     assert!(current.entries().all(|entry| next.get(entry.key()) == Some(entry)));
     assert_eq!(next.envelope_digest(), current.envelope_digest());
