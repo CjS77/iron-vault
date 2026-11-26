@@ -1,10 +1,15 @@
-# TPM approval signer check on TPM hardware, 2026-11-26
+# TPM approval signer check, 2026-11-26
 
-A run of [`tpm-signer-check.sh`](../../scripts/release/tpm-signer-check.sh) on a machine's firmware TPM, with the
-package installed (K-335). It is the hardware half of the [release check](../tpm-approval-signer.md#release-checks)'s
-gate: the non-destructive items and three unclean power cuts. 15 items passed, none failed, and items 7 and 10 were
-skipped. Those two change the TPM's dictionary-attack parameters or clear it, so they run only with `--emulated-tpm` in
-a `swtpm` VM, and a SKIP is no evidence. That run is the gate's other half and has not happened yet.
+Two runs of [`tpm-signer-check.sh`](../../scripts/release/tpm-signer-check.sh) with the package installed (K-335).
+Together they complete the signer's [release check](../tpm-approval-signer.md#release-checks): every item passed in a
+run where it counts as evidence.
+
+- **On a machine's firmware TPM** (from "Host" to "The dictionary-attack settings"): the non-destructive items and
+  three unclean power cuts. 15 items passed, none failed, and items 7 and 10 were skipped. Those two change the TPM's
+  dictionary-attack parameters or clear it, so they never run on hardware.
+- **In a VM whose TPM is `swtpm`**, with `--emulated-tpm`, hosted on the same machine
+  ([below](#the-emulated-tpm-run)): every item except power loss. 11 items passed, none failed, and item 12 (power loss)
+  was skipped as hardware-only. This run is the evidence for items 7 and 10.
 
 ## Host
 
@@ -97,3 +102,34 @@ passed 15, failed 0, skipped 2
 The counter's 1 at the end of part 1 is item 6's wrong PIN. **Every unclean power cut raised it by exactly one** (1, 2,
 3, 4): with a DA-protected key in use, the TPM counts an unclean shutdown as a possible failed try. The forgetting
 interval runs only while the TPM is powered, so cuts close together add up. The approver still approved after each.
+
+## The emulated-TPM run
+
+| | |
+|---|---|
+| Script | the same checkout as the hardware run, copied into the VM |
+| Package | the same `.deb` as the hardware run |
+| Hypervisor | KVM under libvirt on the Geekom A5 Pro (Ubuntu 26.04), machine type `q35` |
+| Firmware | OVMF `OVMF_CODE_4M.secboot.fd` with the Microsoft-enrolled variable store, Secure Boot requested |
+| OS | Ubuntu 26.04.1 LTS server, no disk encryption |
+| TPM | `swtpm` TPM 2.0, CRB interface; the script's own check found the emulator's manufacturer before running items 7 and 10 |
+
+```
+PASS item 1: the service has no TPM device and links no libtss2
+PASS item 2: the helper's account, group and socket
+PASS item 3: approver add --kind tpm enrolls, with a 0600 blob
+PASS item 4: config approve with the PIN is a 191-byte envelope that survives a restart
+PASS item 5: replace, rm and recipient remove accept the PIN as owner presence
+PASS item 6: a wrong PIN is denied and spends exactly one try
+PASS item 7: the lockout reserve holds, also against wrong PINs sent at once
+PASS item 8: recipient add and export accept the PIN and the audit log names tpm_pin
+PASS item 9: the TCTI trace of an enrollment and approvals holds no PIN or authorization value
+PASS item 10: a cleared TPM is not this TPM
+PASS item 11: removing the TPM approver deletes its blob
+SKIP item 12: power loss
+     hardware only: an emulator's state is not a firmware TPM's; run without --emulated-tpm on the release hardware
+passed 11, failed 0, skipped 1
+```
+
+Item 7 sent many wrong-PIN connections at once, so it also exercised the helper socket's `MaxConnections=1` under the
+installed socket unit, which the `swtpm` integration tests cannot.

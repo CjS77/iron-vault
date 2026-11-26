@@ -586,9 +586,11 @@ serialize their connections themselves, cannot. On hardware the script SKIPs ite
 The gate is met by a run with `--emulated-tpm` in an Ubuntu 24.04 VM with `swtpm` (every item except power loss), and a run on
 Ubuntu 24.04 hardware with a firmware TPM for the non-destructive items and the power-loss item.
 
-The hardware half [ran on 2026-11-26](evidence/tpm-approver-check-2026-11-26.md) on a Geekom A5 Pro's AMD firmware TPM, on
-Ubuntu 26.04: 15 items passed and none failed, with items 7 and 10 skipped, and three power cuts each raised the
-dictionary-attack counter by exactly one. The `--emulated-tpm` half has not run yet.
+Both runs passed [on 2026-11-26](evidence/tpm-approver-check-2026-11-26.md), on Ubuntu 26.04. On a Geekom A5 Pro's AMD
+firmware TPM, 15 items passed and none failed, with items 7 and 10 skipped, and three power cuts each raised the
+dictionary-attack counter by exactly one. In a `swtpm` VM on the same machine, 11 items passed and none failed, with only
+power loss skipped. The signer's release check is complete; the implementation spec's "TPM authorization and power
+failure" gate also waits on [TPM unlock](tpm-unlock.md#release-checks)'s runs (K-326).
 
 ## Interactions
 
