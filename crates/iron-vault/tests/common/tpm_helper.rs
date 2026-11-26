@@ -28,16 +28,16 @@ pub fn test_signer_socket(dir: &Path) -> PathBuf {
     dir.join(TEST_SIGNER_SOCKET)
 }
 
-/// Points a Protected `service` at [`test_signer_socket`] in `dir`, not the system-wide socket: a host with the protected
-/// service installed keeps its helper's socket there, and every test service would offer the `tpm` kind and reach the
-/// real helper. Other profiles offer no helper, so they are left as production starts them.
+/// Points a Protected or Container `service` at [`test_signer_socket`] in `dir`, not the system-wide socket: a host with
+/// the protected service installed keeps its helper's socket there, and every test service would offer the `tpm` kind
+/// and reach the real helper. A Development service offers no helper, so it is left as production starts it.
 pub fn with_test_tpm_socket<F: StoreFs + Send + Sync + 'static>(
     service: ServiceContext<F>,
     profile: DeploymentProfile,
     dir: &Path,
 ) -> ServiceContext<F> {
     match profile {
-        DeploymentProfile::Protected => service.with_tpm_socket(test_signer_socket(dir)),
+        DeploymentProfile::Protected | DeploymentProfile::Container => service.with_tpm_socket(test_signer_socket(dir)),
         _ => service,
     }
 }

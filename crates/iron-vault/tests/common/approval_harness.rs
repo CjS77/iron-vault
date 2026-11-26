@@ -408,14 +408,14 @@ rate_limit = {{ requests = 100000, per_seconds = 1, burst = 100000 }}
         self.with_own_helper(service, profile)
     }
 
-    /// The path a Protected fixture service looks for the TPM signing helper's socket at; nothing is there unless a test
-    /// puts it there.
+    /// The path a Protected or Container fixture service looks for the TPM signing helper's socket at; nothing is there
+    /// unless a test puts it there.
     pub fn helper_socket(&self) -> PathBuf {
         test_signer_socket(self.dir.path())
     }
 
-    /// Points a Protected `service` at [`helper_socket`](Self::helper_socket), as [`with_test_tpm_socket`] does for every
-    /// test service.
+    /// Points a Protected or Container `service` at [`helper_socket`](Self::helper_socket), as [`with_test_tpm_socket`]
+    /// does for every test service.
     fn with_own_helper<F: StoreFs + Send + Sync + 'static>(
         &self,
         service: ServiceContext<F>,

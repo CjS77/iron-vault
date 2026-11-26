@@ -576,6 +576,7 @@ async fn a_handoff_that_is_not_an_identity_leaves_it_locked_for_the_passphrase(p
 
 on_both_profiles!(
     the_tpm_approver_kind_is_unavailable_without_a_helper,
+    a_service_looks_for_the_helper_at_the_fixture_path,
     an_unseal_failure_file_beside_a_missing_handoff_is_reported,
     anything_but_a_regular_file_of_the_expected_owner_is_absent,
     a_stale_unseal_failure_file_does_not_stop_a_good_handoff,
@@ -893,14 +894,12 @@ async fn the_tpm_approver_kind_is_unavailable_without_a_helper(profile: Deployme
     assert_eq!((exchanged.prompts.len(), sorted_names(&fixture)), (0, before));
 }
 
-/// A Protected fixture service looks for the TPM signing helper at the fixture's own path, never the system-wide one, so
+/// A fixture service looks for the TPM signing helper at the fixture's own path, never the system-wide one, so
 /// [`the_tpm_approver_kind_is_unavailable_without_a_helper`] holds on a host with the protected service installed, and
 /// a socket at that path is seen: the case's refusal is for want of a helper, not for want of looking.
-#[tokio::test]
-async fn a_protected_service_looks_for_the_helper_at_the_fixture_path() {
-    let _turn = TURN.lock().await;
+async fn a_service_looks_for_the_helper_at_the_fixture_path(profile: DeploymentProfile) {
     let fixture = Fixture::new().await;
-    let service = service_on(&fixture, DeploymentProfile::Protected);
+    let service = service_on(&fixture, profile);
     assert_eq!(service.tpm_helper_socket(), None);
 
     fs::write(fixture.helper_socket(), "").unwrap();
