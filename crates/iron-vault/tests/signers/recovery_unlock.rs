@@ -140,6 +140,7 @@ async fn the_recovery_key_unlocks_into_ready_and_after_a_restart_only_the_new_pa
     let (service, key) = locked(&fixture).await;
     let old = operational(&fixture, &key);
     fs::write(fixture.path("state/locked-by-owner"), b"").unwrap();
+    fs::write(fixture.path("state/recover-backup-5c1d.txt~"), b"SECRET-CONTENT").unwrap();
 
     let unlocked = recover(&service, &key, NEW_PASSPHRASE).await.unwrap();
 
@@ -168,6 +169,13 @@ async fn the_recovery_key_unlocks_into_ready_and_after_a_restart_only_the_new_pa
     );
     assert!(logs.has_field("recipient.added", "recipient", &now[0].key().to_string()));
     assert!(logs.has_field("recipient.removed", "recipient", &old[0].key().to_string()));
+    let foreign: Vec<_> = logs
+        .events("vault.foreign-file")
+        .into_iter()
+        .filter(|record| record["file"] == "recover-backup-5c1d.txt~")
+        .collect();
+    assert_eq!(foreign.len(), 1, "{foreign:?}");
+    assert_audit_record(&foreign[0], "WARN", &["file"]);
 
     shutdown(service).await;
     let service = fixture.start();
@@ -176,7 +184,7 @@ async fn the_recovery_key_unlocks_into_ready_and_after_a_restart_only_the_new_pa
     assert!(matches!(unlock_with(&service, NEW_PASSPHRASE).await, AdminResponse::Unlock { .. }));
     assert_eq!(service.state().await, ServiceState::Ready);
     let text = logs.text();
-    [key.as_str(), NEW_PASSPHRASE, "AGE-SECRET-KEY"]
+    [key.as_str(), NEW_PASSPHRASE, "AGE-SECRET-KEY", "SECRET-CONTENT"]
         .iter()
         .for_each(|secret| assert!(!text.contains(secret), "a secret reached the log"));
 }

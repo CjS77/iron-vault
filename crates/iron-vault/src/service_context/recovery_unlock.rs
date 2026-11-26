@@ -30,7 +30,7 @@ use secrecy::SecretString;
 use super::recipients::step_failure_kind;
 use super::recovery::record_check;
 use super::reminder::{ReminderSchedule, SharedSchedule, with_schedule};
-use super::{Inner, ServiceContext, ServiceLocks, UnlockRefusal, owner_lock, refuse_unlock};
+use super::{Inner, ServiceContext, ServiceLocks, UnlockRefusal, log_foreign_files, owner_lock, refuse_unlock};
 use crate::attempt_limit::{AttemptLimiter, AttemptsCoolingDown};
 use crate::audit::AuditEvent;
 use crate::audit::recipient::{Added, ChangeRecovered, InventoryDamaged, Removed};
@@ -188,7 +188,8 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
     }
 
     /// Refuses unless the service is Locked, the vault is Initialized, memory is protected and `attempts`, the recovery
-    /// key attempt limit's answer, allows a try. The shared checks log `vault.unlock-refused`, as for `unlock`.
+    /// key attempt limit's answer, allows a try. The shared checks log `vault.unlock-refused`, and foreign files beside
+    /// the manifest `vault.foreign-file`, as for `unlock`.
     async fn require_recoverable(
         &self,
         state: ServiceState,
@@ -197,7 +198,7 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
         if !state.admin_allows(AdminOperation::Unlock) {
             return Err(refuse_wrong_state(state));
         }
-        self.require_initialized().await.map_err(RecoveryUnlockRefusal::Unlock)?;
+        log_foreign_files(&self.require_initialized().await.map_err(RecoveryUnlockRefusal::Unlock)?);
         self.require_locked_memory().map_err(RecoveryUnlockRefusal::Unlock)?;
         attempts.map_err(RecoveryUnlockRefusal::RateLimited).inspect_err(log_refusal)
     }
