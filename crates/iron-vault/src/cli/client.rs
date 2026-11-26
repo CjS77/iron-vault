@@ -241,6 +241,32 @@ pub fn unlock(socket: Option<&Path>) -> Exit {
     })
 }
 
+/// Runs `unlock --recovery`, answering the key and passphrase prompts from the owner console. Ready goes to stdout; a
+/// flag set to `0` adds a warning on stderr.
+pub fn recovery_unlock(socket: Option<&Path>) -> Exit {
+    run(socket, AdminRequest::RecoveryUnlock, |response| match response {
+        AdminResponse::RecoveryUnlock {
+            owner_lock_removed,
+            recorded,
+            ..
+        } => {
+            println!("the vault is unlocked with the recovery key and has a new vault passphrase: the service is Ready");
+            if !owner_lock_removed {
+                eprintln!(
+                    "iron-vault: warning: the owner-lock file could not be removed, so the next start will stay Locked; see the service log"
+                );
+            }
+            if !recorded {
+                eprintln!(
+                    "iron-vault: warning: the key was proved, but the check time was not saved, so recovery reminders still count from the last recorded check"
+                );
+            }
+            Exit::Success
+        }
+        _ => unexpected(),
+    })
+}
+
 /// Runs `add`. The service decides what to prompt for, by kind, and each answer comes from the owner console, so the
 /// secret never travels as an argument. On success the new record's ID goes to stdout.
 pub fn add(socket: Option<&Path>, name: String, kind: CredentialKind, origins: &[(Host, Port)]) -> Exit {

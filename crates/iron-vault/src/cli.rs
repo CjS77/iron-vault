@@ -164,7 +164,13 @@ pub enum Command {
     /// unusable with its cause. It needs an open vault, and exits 4 while none is open.
     List,
     /// Open the vault: the service prompts for the vault passphrase, read with echo off or from stdin.
-    Unlock,
+    Unlock {
+        /// Open the Locked vault with the recovery key instead, when the vault passphrase is forgotten, and set a new
+        /// vault passphrase in the same step. The service prompts for the key, then the new passphrase twice. Run
+        /// `lock` first if the service is Ready.
+        #[arg(long)]
+        recovery: bool,
+    },
     /// Clear the vault identity and every cached secret from the service's memory, leaving it Locked.
     ///
     /// The lock lasts across restarts: run `unlock` to end it.
@@ -613,6 +619,19 @@ pub fn unlock(socket: Option<&Path>) -> ExitCode {
 /// The client is Linux-only for now, like the service.
 #[cfg(not(target_os = "linux"))]
 pub fn unlock(_socket: Option<&Path>) -> ExitCode {
+    unsupported_platform()
+}
+
+/// `iron-vault unlock --recovery`: sends `unlock --recovery`, answers the key and new passphrase prompts from the owner
+/// console, and shows the state the service settled in.
+#[cfg(target_os = "linux")]
+pub fn recovery_unlock(socket: Option<&Path>) -> ExitCode {
+    client::recovery_unlock(socket).into()
+}
+
+/// The client is Linux-only for now, like the service.
+#[cfg(not(target_os = "linux"))]
+pub fn recovery_unlock(_socket: Option<&Path>) -> ExitCode {
     unsupported_platform()
 }
 
