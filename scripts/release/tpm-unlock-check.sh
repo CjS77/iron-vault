@@ -428,8 +428,8 @@ no_key_on_disk_or_in_environment() {
     out=$(tree_strays /etc /var)
     [ -z "$out" ] || { echo "files holding an age secret key:"; echo "$out"; return 1; }
     pid=$(main_pid)
-    [ -s "/proc/$pid/environ" ] || { echo "cannot read the service's environment"; return 1; }
-    out=$(tr '\0' '\n' <"/proc/$pid/environ")
+    # procfs reports size 0 for environ, so `-s` would always fail; read it and require some content instead.
+    out=$(tr '\0' '\n' <"/proc/$pid/environ") && [ -n "$out" ] || { echo "cannot read the service's environment"; return 1; }
     ! grep -aqE "$KEY_RE" <<<"$out" || { echo "the service's environment holds an age secret key"; return 1; }
 }
 
