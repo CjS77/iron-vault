@@ -245,19 +245,27 @@ async fn wrong_keys_count_apart_from_wrong_passphrases_and_the_sixth_in_a_row_is
     assert_audit_record(&limited, "WARN", &["refusal", "retry_after"]);
     assert!(logs.has_field("vault.recovery-unlock-refused", "refusal", "not_a_recipient"));
 
-    // A wrong passphrase leaves the recovery key count alone, and a cooled-down passphrase limit does not stop the right
-    // key, which clears both counts.
-    service.recovery_attempt_limiter().await.record_success();
+    // A wrong passphrase leaves the recovery key count alone: four wrong keys and one wrong passphrase still allow a try.
+    {
+        let mut keys = service.recovery_attempt_limiter().await;
+        keys.record_success();
+        (0..4).for_each(|_| keys.record_failure(now()));
+    }
     let (code, _) = refusal(unlock_with(&service, "RECOVER-a-wrong-vault-passphrase").await);
     assert_eq!(code, ErrorCode::UnlockDenied);
+    assert!(service.recovery_attempt_limiter().await.check(now()).is_ok());
+
+    // A cooled-down passphrase limit does not stop the right key, which clears both counts.
     {
         let mut passphrases = service.attempt_limiter().await;
         (0..4).for_each(|_| passphrases.record_failure(now()));
         assert!(passphrases.check(now()).is_err());
     }
-    assert!(service.recovery_attempt_limiter().await.check(now()).is_ok());
     recover(&service, &key, NEW_PASSPHRASE).await.unwrap();
     assert!(service.attempt_limiter().await.check(now()).is_ok());
+    let mut keys = service.recovery_attempt_limiter().await;
+    (0..4).for_each(|_| keys.record_failure(now()));
+    assert!(keys.check(now()).is_ok(), "the recovery key count was not cleared");
 }
 
 #[tokio::test]
