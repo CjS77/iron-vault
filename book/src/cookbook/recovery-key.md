@@ -78,6 +78,8 @@ Run the check again whenever you move the key to a new place.
 
 ### 5. If you forget the vault passphrase
 
+*Not yet run against a build: the output below is what the code prints.*
+
 Lock the service if it is Ready, then unlock with the recovery key instead:
 
 ```sh

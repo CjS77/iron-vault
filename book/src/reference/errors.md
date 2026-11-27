@@ -77,7 +77,7 @@ refusal leaves the vault files as they were, and the service Locked.
 |---|---|---|---|
 | `13` | `wrong-state` | The service is not Locked. | Run `iron-vault lock` first, then `unlock --recovery`. |
 | `14` | `unlock-denied` | The key does not open this vault, or opens it but is not one of its recovery keys. | Find this vault's recovery key. If none is left, see [Reset the vault](../cookbook/reset-vault.md). After 5 wrong keys the recovery key attempt limit applies. |
-| `15` | `unlock-failed` | The vault is not initialized, a file could not be read or is malformed, or a write step failed. For a write step, the message says which vault passphrase opens the vault now. | Read the message and the log's `vault.recovery-unlock-failed`. After a failed write step, run `unlock --recovery` again. |
+| `15` | `unlock-failed` | The vault is not initialized, a file could not be read or is malformed, the inventory check could not write, or a write step failed. For a write step, the message says which vault passphrase opens the vault now. | Read the message and the log's `vault.recovery-unlock-failed`. After a failed write step, run `unlock --recovery` again. |
 | `16` | `unlocked-unavailable` | The new vault passphrase is in force, but the config check after it left the service Unavailable. | As for `unlock`: run `status`, and read `config.check-failed` in the log. |
 | `18` | `passphrase-rejected` | The new vault passphrase is under 12 characters, its two copies differ, or it opens an approver key. The message names the rule. | Run the command again with a passphrase that meets the rule. |
 | `27` | `memory-unprotected` | As for `unlock`. | As for `unlock`. |

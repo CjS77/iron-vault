@@ -129,7 +129,7 @@ iron-vault unlock [OPTIONS]
 
 Open the vault: the service prompts for the vault passphrase, read with echo off or from stdin.
 
-- `--recovery`: Open the Locked vault with the recovery key instead, when the vault passphrase is forgotten, and set a new vault passphrase in the same step. The service prompts for the key, then the new passphrase twice. Run `lock` first if the service is Ready.
+- `--recovery`: Open the Locked vault with the recovery key instead, when the vault passphrase is forgotten, and set a new vault passphrase in the same step. The service prompts for the key, then the new passphrase twice. Run `lock` first if the service is Ready or Unavailable.
 
 ## `iron-vault lock`
 

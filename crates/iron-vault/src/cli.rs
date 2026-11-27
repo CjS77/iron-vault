@@ -167,7 +167,7 @@ pub enum Command {
     Unlock {
         /// Open the Locked vault with the recovery key instead, when the vault passphrase is forgotten, and set a new
         /// vault passphrase in the same step. The service prompts for the key, then the new passphrase twice. Run
-        /// `lock` first if the service is Ready.
+        /// `lock` first if the service is Ready or Unavailable.
         #[arg(long)]
         recovery: bool,
     },
