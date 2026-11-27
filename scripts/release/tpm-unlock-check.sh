@@ -21,7 +21,8 @@
 #   1. A fresh Ubuntu 26.04 VM with a TPM 2.0 and the package installed (scripts/build-deb.sh, then sudo apt install ./iron-vault_*.deb)
 #      with the service running and no vault. Also: age (age-keygen), jq, tpm2-tools, cryptsetup-bin, e2fsprogs, util-linux (script,
 #      findmnt, runuser), iproute2 (ss), binutils (strings), initramfs-tools-core and, for item 13's LVM case, lvm2.
-#   2. This repository checked out on the VM, outside /etc and /var (the key scans read those).
+#   2. This repository checked out on the VM, outside /etc and /var (the key scans read those), and no age secret key anywhere under
+#      them: part 1 refuses to start if it finds one.
 #   3. For item 3's reinstall, the same .deb file that is installed: --deb FILE.
 #
 # Run, in order, with the same command each time; the script keeps its place in /var/lib/ivcheck-tpm-unlock-check:
@@ -35,7 +36,8 @@
 # Prints one PASS, FAIL or SKIP line per item (a letter marks the halves of an item that a reboot separates), with the reason under a
 # FAIL, and exits 1 if any item failed (later parts count earlier ones). A SKIP is neither a PASS nor a FAIL and is no evidence;
 # the summary counts them. Exit 2 means the script could not start (bad arguments, not root, no opt-in, the package missing, a
-# missing tool, no TPM, an earlier run's leftovers, no reboot since the last part). That happens before it changes anything.
+# missing tool, no TPM, an earlier run's leftovers, an age secret key already under /etc or /var, no reboot since the last part).
+# That happens before it changes anything.
 # Attach all three parts' output to the ticket: it is the gate's evidence.
 #
 # Items 1 to 14 and how this script covers them:
@@ -310,6 +312,16 @@ preflight_part_one() {
     done
     ! findmnt -n -M "$UNLOCK_DIR" >/dev/null 2>&1 || die "$UNLOCK_DIR is a mount point: a handoff unit is already running"
     [[ $(status_line vault) == "not initialized"* ]] || die "the vault already exists; this check needs a package with no vault"
+    no_stray_keys_yet
+}
+
+# Item 6 fails on any age secret key under /etc or /var, so one there before the run (a container image or a VM disk holding a
+# checkout, say) would fail it whatever the product does.
+no_stray_keys_yet() {
+    local out
+    out=$(tree_strays /etc /var)
+    [ -z "$out" ] || die "files under /etc or /var already hold an age secret key, so item 6 would fail; remove them or use a fresh VM:" \
+        "$(printf '\n%s' "$out")"
 }
 
 banner() {
@@ -419,19 +431,34 @@ reinstall_keeps_it_ready() { same_handoff_still_ready env DEBIAN_FRONTEND=nonint
 tree_strays() { { find "$@" -xdev -type f -exec grep -aHoE "$KEY_RE" {} + 2>/dev/null || true; } | cut -d: -f1 | sort | uniq -c; }
 
 # The scan can only say "none" if it can find one, so a planted key is found first.
-no_key_on_disk_or_in_environment() {
-    local out pid
+no_key_on_disk() {
+    local out
     printf '%s\n' "$CONTROL_KEY" >"$STATE_DIR/control-key"
     out=$(tree_strays /var)
     rm -f "$STATE_DIR/control-key"
     grep -q "$STATE_DIR/control-key" <<<"$out" || { echo "the scanner did not find a planted key, so it is not working"; return 1; }
     out=$(tree_strays /etc /var)
     [ -z "$out" ] || { echo "files holding an age secret key:"; echo "$out"; return 1; }
-    pid=$(main_pid)
+}
+
+no_key_in_environment() {
+    local out
     # procfs reports size 0 for environ, so `-s` would always fail; read it and require some content instead.
-    out=$(tr '\0' '\n' <"/proc/$pid/environ") || out=
+    out=$(tr '\0' '\n' <"/proc/$(main_pid)/environ") || out=
     [ -n "$out" ] || { echo "cannot read the service's environment"; return 1; }
     ! grep -aqE "$KEY_RE" <<<"$out" || { echo "the service's environment holds an age secret key"; return 1; }
+}
+
+# Both halves run whatever the other finds, so a stray file on disk still leaves evidence for the environment.
+no_key_on_disk_or_in_environment() {
+    local rc=0
+    no_key_on_disk || rc=1
+    if no_key_in_environment; then
+        [ "$rc" = 0 ] || echo "the service's environment holds no age secret key"
+    else
+        rc=1
+    fi
+    return $rc
 }
 
 no_key_in_swap() {
@@ -772,16 +799,21 @@ Two items need the hypervisor, not this script. Record their output with the oth
   Power loss. This TPM's TPM2_PT_MAX_AUTH_FAIL is ${max_fail:-unreadable},
     and TPM2_PT_LOCKOUT_COUNTER is $(lockout_counter 2>/dev/null || echo unreadable).
     Item 9 extended PCR 7 on this boot, so first reboot and provision again (the install guide's TPM unlock section). Then, with the
-    service Ready by host unlock (status shows host unlock: unlocked), hard power the machine off: a VM from the hypervisor, not a
-    guest shutdown. Do that more times than TPM2_PT_MAX_AUTH_FAIL, each after a boot's unseal. It passes when
-    TPM2_PT_LOCKOUT_COUNTER (tpm2_getcap properties-variable) is unchanged and the last boot still reaches Ready with no unlock.
+    service Ready by host unlock (status shows host unlock: unlocked), cut the power: on a machine, hold the power button or pull
+    the plug; on the swtpm VM, from the host, kill -KILL its swtpm and then its QEMU (pgrep -af swtpm names the VM's; virsh destroy
+    is not a cut, because QEMU then ends swtpm in order). After each boot, read TPM2_PT_LOCKOUT_COUNTER (tpm2_getcap
+    properties-variable) and status. It passes when each cut adds at most one to the counter, every boot below
+    TPM2_PT_MAX_AUTH_FAIL reaches Ready with no unlock, and a boot in lockout starts Locked with unseal_failed and reaches Ready
+    after the lockout ends (one TPM2_PT_LOCKOUT_INTERVAL of uptime) and systemctl restart iron-vault. On the swtpm VM go past
+    TPM2_PT_MAX_AUTH_FAIL; on a machine's TPM stop well short of it and record the counts.
   Lockout, on an emulated TPM only, never on a real machine's. On the swtpm VM, make a throwaway object protected by
     dictionary-attack lockout and give it wrong authorizations until TPM2_PT_LOCKOUT_COUNTER reaches TPM2_PT_MAX_AUTH_FAIL:
     tpm2_createprimary -C o -c prim.ctx; echo throwaway | tpm2_create -C prim.ctx -i - -p goodauth -a 'fixedtpm|fixedparent|userwithauth'
     -u o.pub -r o.priv (no noda, so wrong guesses count); tpm2_load -C prim.ctx -u o.pub -r o.priv -c o.ctx; then tpm2_unseal -c o.ctx
     -p wrongauth that many times; tpm2_getcap properties-variable shows TPM2_PT_LOCKOUT_COUNTER at TPM2_PT_MAX_AUTH_FAIL.
-    Reboot without clearing it, and check that the service still reaches Ready with no unlock. Only then reset it with
-    tpm2_dictionarylockout --clear-lockout.
+    Reboot without clearing it. It passes when the service starts Locked with unseal_failed, journalctl -b -u $HANDOFF_UNIT
+    shows ErrorCode (0x00000921) and No locks available, and after tpm2_dictionarylockout --clear-lockout, systemctl restart
+    iron-vault reaches Ready with no unlock and no re-provisioning.
 TEXT
 }
 

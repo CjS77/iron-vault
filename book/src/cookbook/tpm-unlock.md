@@ -84,8 +84,9 @@ host unlock: unlocked
 - **`host unlock: unseal_failed`.** The TPM would not unseal the key, as after a Secure Boot or firmware update. Type the
   passphrase with `sudo iron-vault unlock`, then follow
   [After the update](../installation/linux-install.md#after-the-update). If the handoff unit's journal
-  (`journalctl -b -u iron-vault-host-unlock.service`) says `dictionary attack lockout mode` instead, the TPM is in
-  lockout: don't provision again, see [A TPM in lockout](../installation/linux-install.md#other-things-to-know).
+  (`journalctl -b -u iron-vault-host-unlock.service`) shows `ErrorCode (0x00000921)` and `No locks available` instead,
+  the TPM is in lockout: don't provision again, see
+  [A TPM in lockout](../installation/linux-install.md#other-things-to-know).
 - **`host unlock: absent`.** No blob, or the handoff unit did not run. Check `systemctl status iron-vault-host-unlock.service`
   and that `/etc/iron-vault-host/host-unlock.cred` exists.
 - **`host unlock: refused`.** The service would not use the handoff. The `vault.host-unlock`

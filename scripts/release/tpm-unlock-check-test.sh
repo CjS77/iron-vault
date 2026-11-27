@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MPL-2.0
 # Tests that tpm-unlock-check.sh refuses to start before it changes anything: with no opt-in, as an ordinary user, with the package
-# missing, and on the allowed release, Ubuntu 24.04; and that on a release neither supported nor allowed it runs item 14 alone.
+# missing, and on the allowed release, Ubuntu 24.04; and that on a release neither supported nor allowed it runs item 14 alone. It
+# also checks that part 1 refuses a host already holding an age secret key, and that item 6 reads the service's environment when its
+# disk scan fails.
 # Every tool is a stub in a mktemp dir ahead of PATH, and each stub that could change a host leaves a marker, so it needs no root,
 # TPM or VM. The script only defines functions when sourced, so each case sources it and calls main.
 # The stub scripts are single-quoted on purpose; the overrides are called by the sourced script.
@@ -64,4 +66,22 @@ out=$(run 0 "install ok installed" --i-know-this-is-a-disposable-vm); expect "De
 out=$(RELEASE=ubuntu-24.04 run 0 "install ok installed" --i-know-this-is-a-disposable-vm)
 expect "the allowed release is refused: it has no release check" 2 $? "$out" "allowed but has none"
 out=$(run 0 "install ok installed" --i-know-this-is-a-disposable-vm --bogus); expect "an unknown argument is refused" 2 $? "$out" "unknown argument"
+
+# with_strays FUNCTION: calls one of the script's functions with a key scan that finds a stray file beside the planted control key,
+# and the test's own shell standing in for the service, whose environment holds no key.
+with_strays() {
+    rm -f "$marker"
+    (
+        # shellcheck source=/dev/null
+        source "$dir/tpm-unlock-check.sh"
+        STATE_DIR=$stubs
+        tree_strays() { printf '      1 %s\n      1 /var/lib/stray\n' "$STATE_DIR/control-key"; }
+        main_pid() { echo $$; }
+        "$1"
+    ) 2>&1
+}
+
+out=$(with_strays no_stray_keys_yet); expect "part 1 refuses a host that already holds a key" 2 $? "$out" "/var/lib/stray"
+out=$(with_strays no_key_on_disk_or_in_environment)
+expect "item 6 fails on a stray file and still reads the environment" 1 $? "$out" "environment holds no age secret key"
 exit $status

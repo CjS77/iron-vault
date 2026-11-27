@@ -398,7 +398,8 @@ A copy of the blob in a backup still opens on this TPM at this PCR 7. To retire 
 - **A TPM in lockout.** The TPM counts wrong PINs and passwords from every program that uses it, and by the TPM
   specification also an unclean power loss after the boot's unseal. When the count reaches its limit the TPM is in
   lockout, and it then refuses this unseal too: the service starts Locked with `unseal_failed`, and
-  `journalctl -b -u iron-vault-host-unlock.service` says `dictionary attack lockout mode`. Nothing needs
+  `journalctl -b -u iron-vault-host-unlock.service` shows `ErrorCode (0x00000921)` and
+  `Failed to unseal secret using TPM2: No locks available`. Nothing needs
   provisioning again. Type the passphrase with `sudo iron-vault unlock` if callers can't wait. The TPM forgets one
   try per lockout interval while the machine is on (`tpm2_getcap properties-variable` shows `inLockout` and the
   count); once it is out of lockout, `sudo systemctl restart iron-vault` unseals again. A machine that loses power

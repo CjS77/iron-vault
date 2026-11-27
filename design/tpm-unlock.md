@@ -571,9 +571,12 @@ with the passphrase and recovery key working. What it costs is unattended unlock
   the TPM leaves lockout once the counter is below `TPM2_PT_MAX_AUTH_FAIL`. Then `systemctl restart iron-vault`
   starts the handoff unit again (it is failed, not active) and the unseal succeeds. Nothing needs re-provisioning;
   `tpm2_dictionarylockout --clear-lockout` ends it at once, with the lockout authorization, which Linux leaves empty.
-- **Telling it from a policy change.** Both read `unseal_failed`. The handoff unit's journal says
-  `TPM2 device is in dictionary attack lockout mode` for a lockout, and `tpm2_getcap properties-variable` shows
-  `inLockout: 1`. Re-provisioning is the remedy for a PCR 7 change only.
+- **Telling it from a policy change.** Both read `unseal_failed`. For a lockout the handoff unit's journal shows
+  `Esys_Load` failing with `ErrorCode (0x00000921)` (`TPM_RC_LOCKOUT`) and `Failed to unseal secret using TPM2: No
+  locks available` (the `ENOLCK` systemd gives it), and `tpm2_getcap properties-variable` shows `inLockout: 1`. The
+  plainer `TPM2 device is in dictionary attack lockout mode` is logged only at debug level
+  ([evidence](evidence/tpm-unlock-check-2026-11-27-swtpm.md#lockout-recovery)). Re-provisioning is the remedy for a
+  PCR 7 change only.
 
 **Later: systemd v262.** systemd v262 adds credentials pinned to the storage root key
 (`CRED_AES256_GCM_BY_TPM2_HMAC_PINNED_SRK` in `creds-util.h`), sealed under the `noDA` key at `0x81000001`. With
@@ -646,7 +649,9 @@ Two items need the hypervisor rather than the script, and are recorded with its 
   the boot's unseal, reading the counter after each boot. It passes when each power-off adds at most one to the
   counter, every boot below `TPM2_PT_MAX_AUTH_FAIL` reaches Ready with no `unlock`, and a boot in lockout starts
   Locked with `unseal_failed` and reaches Ready after the lockout ends and the service restarts. On the `swtpm` VM go
-  past `TPM2_PT_MAX_AUTH_FAIL`; on a machine's TPM stop well short of it and record the counts.
+  past `TPM2_PT_MAX_AUTH_FAIL`; on a machine's TPM stop well short of it and record the counts. On the VM a power-off
+  is `SIGKILL` to its `swtpm` and then to QEMU: `virsh destroy` lets QEMU end `swtpm` in order, which the TPM does not
+  count ([evidence](evidence/tpm-unlock-check-2026-11-27-swtpm.md#what-does-not-cut-the-tpms-power)).
 - **Lockout (emulated TPM only):** lockout induced with wrong authorizations on a throwaway dictionary-attack-protected
   key, then a reboot starts Locked with `unseal_failed`, the handoff unit's journal names the lockout, and after
   `tpm2_dictionarylockout --clear-lockout` a restart of the service reaches Ready with no re-provisioning. This is
@@ -655,14 +660,22 @@ Two items need the hypervisor rather than the script, and are recorded with its 
 The gate is met by a run on Ubuntu 26.04 in a VM with `swtpm` and OVMF Secure Boot, and a run on Ubuntu 26.04 on a
 machine with a firmware TPM for the non-destructive items and the power-loss item.
 
-**Runs so far.** The gate is not met yet.
+**Runs so far.** The gate is met (2026-11-27), by the three runs below. The owner took the firmware TPM run's
+item 6 and item 13 results in place of a script rerun in the VM.
 
 - [2026-11-26, `swtpm` VM](evidence/tpm-unlock-check-2026-11-26.md): items 1 to 5, 7 to 12, and the swap and disk
   halves of item 6 passed. Two faults in the script left gaps: item 6's environment half was checked by hand (K-435),
   and five item 13 cases need a rerun (K-436). The lockout item showed that lockout stops the unseal, which the
   owner accepted ([Power loss and dictionary-attack state](#power-loss-and-dictionary-attack-state)); the item's
-  expectation above was changed to match, and its recovery half is still to run. The power-loss item is still to come.
-- The firmware TPM run is still to come.
+  expectation above was changed to match. Its recovery half and the power-loss item ran on 2026-11-27 (below).
+- [2026-11-27, Geekom A5 Pro, AMD firmware TPM](evidence/tpm-unlock-check-2026-11-27.md): the firmware TPM run is
+  done. Items 1 to 5 and 7 to 13 passed, with every item 13 case now running its check. Item 6 failed in the script on
+  files that earlier release checks had left on the machine, and both of its halves passed when checked by hand. The
+  power-loss item passed: no power-off added more than one to the counter, and every boot reached Ready. Item 14 was
+  skipped.
+- [2026-11-27, `swtpm` VM, lockout and power loss](evidence/tpm-unlock-check-2026-11-27-swtpm.md): the lockout item's
+  recovery half and the power-loss item passed. `virsh destroy` does not cut the emulated TPM's power; killing
+  `swtpm` and QEMU with `SIGKILL` does.
 
 ## Interactions
 
