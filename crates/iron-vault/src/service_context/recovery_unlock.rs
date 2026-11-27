@@ -140,13 +140,14 @@ struct Recovered {
 
 impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
     /// Runs the checks that come before the recovery key prompt, in `unlock`'s order: the state, the initialization
-    /// state, memory, then the recovery key attempt limit. The vault passphrase attempt limit is not consulted.
+    /// state, memory, then the recovery key attempt limit. The vault passphrase attempt limit is not consulted. Foreign
+    /// files beside the manifest are left for the check under the lock to log, so each is logged once per recovery unlock.
     pub async fn recovery_unlock_allowed(&self) -> Result<(), RecoveryUnlockRefusal> {
         let (state, attempts) = {
             let inner = self.inner.lock().await;
             (inner.state, inner.recovery_attempts.check(tokio::time::Instant::now()))
         };
-        self.require_recoverable(state, attempts).await
+        self.require_recoverable(state, attempts).await.map(drop)
     }
 
     /// Opens the Locked vault with `recovery_key` and makes `new_passphrase` the vault passphrase
@@ -168,8 +169,10 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
         let passphrase = NewPassphrase::new(new_passphrase)?;
         let service_wide = Arc::clone(&self.service_wide).lock_owned().await;
         let inner = Arc::clone(&self.inner).lock_owned().await;
-        self.require_recoverable(inner.state, inner.recovery_attempts.check(tokio::time::Instant::now()))
+        let foreign = self
+            .require_recoverable(inner.state, inner.recovery_attempts.check(tokio::time::Instant::now()))
             .await?;
+        log_foreign_files(&foreign);
         // Read under the lock: the check record's `last_checked` is the time of step 1, not of the request.
         let now = self.clock.now().map_err(|_| RecoveryUnlockRefusal::ClockUnusable)?;
         let (locks, setup, reminders) = (Arc::clone(&self.locks), Arc::clone(&self.setup), Arc::clone(&self.reminders));
@@ -197,19 +200,21 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
     }
 
     /// Refuses unless the service is Locked, the vault is Initialized, memory is protected and `attempts`, the recovery
-    /// key attempt limit's answer, allows a try. The shared checks log `vault.unlock-refused`, and foreign files beside
-    /// the manifest `vault.foreign-file`, as for `unlock`.
+    /// key attempt limit's answer, allows a try, and returns the foreign files beside the manifest. The shared checks log
+    /// `vault.unlock-refused`, as for `unlock`. The foreign files are not logged here, because the check runs twice per
+    /// recovery unlock: the caller under the lock logs them.
     async fn require_recoverable(
         &self,
         state: ServiceState,
         attempts: Result<(), AttemptsCoolingDown>,
-    ) -> Result<(), RecoveryUnlockRefusal> {
+    ) -> Result<Vec<String>, RecoveryUnlockRefusal> {
         if !state.admin_allows(AdminOperation::Unlock) {
             return Err(refuse_wrong_state(state));
         }
-        log_foreign_files(&self.require_initialized().await.map_err(RecoveryUnlockRefusal::Unlock)?);
+        let foreign = self.require_initialized().await.map_err(RecoveryUnlockRefusal::Unlock)?;
         self.require_locked_memory().map_err(RecoveryUnlockRefusal::Unlock)?;
-        attempts.map_err(RecoveryUnlockRefusal::RateLimited).inspect_err(log_refusal)
+        attempts.map_err(RecoveryUnlockRefusal::RateLimited).inspect_err(log_refusal)?;
+        Ok(foreign)
     }
 
     /// Returns the recovery key attempt limiter, so a test can see that a wrong key does not touch the other one.
