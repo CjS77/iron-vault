@@ -339,13 +339,18 @@ pub(super) fn encode_init_result(vault_id: VaultId, version: u64, recipients: &[
     out
 }
 
+/// Reads a vault ID field: exactly 16 bytes that make a valid ID.
+fn read_vault_id(tag: u16, value: &[u8]) -> Result<VaultId, FrameError> {
+    <[u8; 16]>::try_from(value)
+        .ok()
+        .and_then(|bytes| VaultId::from_bytes(bytes).ok())
+        .ok_or(FrameError::InvalidValue(tag))
+}
+
 fn decode_init_result(fields: &[fields::Field<'_>]) -> Result<AdminResponse, FrameError> {
     let [_, vault_id, version, recipients] = exact(fields, [TAG_COMMAND, TAG_VAULT_ID, TAG_COMMITTED, TAG_RECIPIENTS])?;
     Ok(AdminResponse::Init {
-        vault_id: <[u8; 16]>::try_from(vault_id)
-            .ok()
-            .and_then(|bytes| VaultId::from_bytes(bytes).ok())
-            .ok_or(FrameError::InvalidValue(TAG_VAULT_ID))?,
+        vault_id: read_vault_id(TAG_VAULT_ID, vault_id)?,
         version: read_u64(TAG_COMMITTED, version)?,
         recipients: recipients
             .iter()
@@ -368,10 +373,7 @@ pub(super) fn encode_recovery_check_result(vault_id: VaultId, checked_at: u64, r
 fn decode_recovery_check_result(fields: &[fields::Field<'_>]) -> Result<AdminResponse, FrameError> {
     let [_, vault_id, checked_at, recorded] = exact(fields, [TAG_COMMAND, TAG_VAULT_ID, TAG_CHECKED_AT, TAG_RECORDED])?;
     Ok(AdminResponse::RecoveryCheck {
-        vault_id: <[u8; 16]>::try_from(vault_id)
-            .ok()
-            .and_then(|bytes| VaultId::from_bytes(bytes).ok())
-            .ok_or(FrameError::InvalidValue(TAG_VAULT_ID))?,
+        vault_id: read_vault_id(TAG_VAULT_ID, vault_id)?,
         checked_at: read_u64(TAG_CHECKED_AT, checked_at)?,
         recorded: read_flag(TAG_RECORDED, recorded)?,
     })
@@ -392,10 +394,7 @@ fn decode_recovery_unlock_result(fields: &[fields::Field<'_>]) -> Result<AdminRe
     let [_, removed, vault_id, recorded] = exact(fields, [TAG_COMMAND, TAG_OWNER_LOCK_REMOVED, TAG_RECOVERED_VAULT_ID, TAG_RECORDED])?;
     Ok(AdminResponse::RecoveryUnlock {
         owner_lock_removed: read_flag(TAG_OWNER_LOCK_REMOVED, removed)?,
-        vault_id: <[u8; 16]>::try_from(vault_id)
-            .ok()
-            .and_then(|bytes| VaultId::from_bytes(bytes).ok())
-            .ok_or(FrameError::InvalidValue(TAG_RECOVERED_VAULT_ID))?,
+        vault_id: read_vault_id(TAG_RECOVERED_VAULT_ID, vault_id)?,
         recorded: read_flag(TAG_RECORDED, recorded)?,
     })
 }
