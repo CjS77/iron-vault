@@ -10,6 +10,7 @@
 
 use crate::common;
 
+use std::fs;
 use std::sync::Arc;
 
 use common::approval_harness::{Exchanged, assert_audit_record, captured_logs, converse, send, serve_admin};
@@ -193,4 +194,24 @@ async fn a_short_passphrase_mismatched_repeats_and_an_approval_passphrase_are_re
     assert!(logs.has_field("vault.recovery-unlock-refused", "refusal", "passphrase_rejected"));
     let unlocked = recovery_unlock(&service, &[&key, NEW_PASSPHRASE, NEW_PASSPHRASE]).await;
     assert!(matches!(unlocked.response, AdminResponse::RecoveryUnlock { .. }), "{unlocked:?}");
+}
+
+#[tokio::test]
+async fn a_foreign_file_beside_the_manifest_is_logged_once_per_recovery_unlock() {
+    let logs = captured_logs();
+    let fixture = Fixture::new();
+    let (service, key) = locked(&fixture).await;
+    let file = "command-foreign-3e7a.txt~";
+    fs::write(fixture.path(&format!("state/{file}")), b"").unwrap();
+
+    let exchanged = recovery_unlock(&service, &[&key, NEW_PASSPHRASE, NEW_PASSPHRASE]).await;
+
+    assert!(matches!(exchanged.response, AdminResponse::RecoveryUnlock { .. }), "{exchanged:?}");
+    let records: Vec<_> = logs
+        .events("vault.foreign-file")
+        .into_iter()
+        .filter(|record| record["file"] == file)
+        .collect();
+    assert_eq!(records.len(), 1, "{records:?}");
+    assert_audit_record(&records[0], "WARN", &["file"]);
 }
