@@ -224,6 +224,10 @@ pub(super) fn answered(
     }
 }
 
+/// The warning `unlock` and `unlock --recovery` give when the owner-lock file could not be removed.
+const OWNER_LOCK_KEPT: &str =
+    "iron-vault: warning: the owner-lock file could not be removed, so the next start will stay Locked; see the service log";
+
 /// Runs `unlock`, answering the service's passphrase prompt from the owner console, and reports the state it left the
 /// service in: Ready on stdout, or the service's error, which names an Unavailable state's redacted reason, on stderr.
 pub fn unlock(socket: Option<&Path>) -> Exit {
@@ -231,9 +235,7 @@ pub fn unlock(socket: Option<&Path>) -> Exit {
         AdminResponse::Unlock { owner_lock_removed } => {
             println!("the vault is unlocked: the service is Ready");
             if !owner_lock_removed {
-                eprintln!(
-                    "iron-vault: warning: the owner-lock file could not be removed, so the next start will stay Locked; see the service log"
-                );
+                eprintln!("{OWNER_LOCK_KEPT}");
             }
             Exit::Success
         }
@@ -252,13 +254,12 @@ pub fn recovery_unlock(socket: Option<&Path>) -> Exit {
         } => {
             println!("the vault is unlocked with the recovery key and has a new vault passphrase: the service is Ready");
             if !owner_lock_removed {
-                eprintln!(
-                    "iron-vault: warning: the owner-lock file could not be removed, so the next start will stay Locked; see the service log"
-                );
+                eprintln!("{OWNER_LOCK_KEPT}");
             }
             if !recorded {
                 eprintln!(
-                    "iron-vault: warning: the key was proved, but the check time was not saved, so recovery reminders still count from the last recorded check"
+                    "iron-vault: warning: the key was proved, but the check time was not saved, so recovery reminders still count \
+                     from the last recorded check"
                 );
             }
             Exit::Success
