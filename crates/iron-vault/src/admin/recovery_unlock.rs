@@ -18,7 +18,7 @@ use super::principal::AdminPrincipal;
 use super::protocol::{AdminRequest, AdminResponse, ErrorCode, Prompt};
 use super::recovery_check::{KEY_PROMPT, recovery_key};
 use super::server::{Exchange, ExchangeError};
-use super::unlock::{self, state_name};
+use super::unlock::{self, OWNER_LOCK_KEPT, state_name};
 use crate::audit::AuditEvent;
 use crate::audit::vault::RecoveryUnlockRefused;
 use crate::service_context::{RecoveryUnlockRefusal, RecoveryUnlocked, ServiceContext};
@@ -96,8 +96,9 @@ fn settled(unlocked: RecoveryUnlocked) -> AdminResponse {
         other => error(
             ErrorCode::UnlockedUnavailable,
             format!(
-                "the vault unlocked with the recovery key and has a new vault passphrase, but the config check failed: the service is {}",
-                state_name(other)
+                "the vault unlocked with the recovery key and has a new vault passphrase, but the config check failed: the service is {}{}",
+                state_name(other),
+                if unlocked.owner_lock_removed { "" } else { OWNER_LOCK_KEPT },
             ),
         ),
     }
@@ -135,3 +136,6 @@ const fn code(refusal: &RecoveryUnlockRefusal) -> ErrorCode {
 fn error(code: ErrorCode, message: String) -> AdminResponse {
     AdminResponse::Error { code, message }
 }
+
+#[cfg(test)]
+mod tests;
