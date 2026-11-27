@@ -61,12 +61,12 @@ impl<F: StoreFs + Send + Sync + 'static> RecoveryUnlock<F> {
             switchable: false,
         };
         let Some(key) = recovery_key(exchange.prompt(&prompt).await?) else {
-            return Ok(logged(RecoveryUnlockRefusal::InvalidKey, None));
+            return Ok(invalid_key());
         };
         exchange.notice(NOTICE).await?;
         let passphrase = match chosen(exchange, PASSPHRASE_PROMPTS, WhichPassphrase::Vault).await? {
             Ok(passphrase) => passphrase,
-            Err(rule) => return Ok(logged(RecoveryUnlockRefusal::PassphraseRejected, Some(rule))),
+            Err(rule) => return Ok(rule_broken(&rule)),
         };
         Ok(match self.service.recovery_unlock(key, passphrase).await {
             Ok(unlocked) => settled(unlocked),
@@ -75,14 +75,21 @@ impl<F: StoreFs + Send + Sync + 'static> RecoveryUnlock<F> {
     }
 }
 
-/// Logs a refusal the handler makes itself, then answers it; `message` replaces the refusal's own when given, so a
-/// broken passphrase rule is named.
-fn logged(refusal: RecoveryUnlockRefusal, message: Option<String>) -> AdminResponse {
+/// Logs and answers text that is no recovery key. The service context never sees it, so the handler logs it.
+fn invalid_key() -> AdminResponse {
+    let refusal = RecoveryUnlockRefusal::InvalidKey;
     RecoveryUnlockRefused { refusal: &refusal }.emit();
-    match message {
-        Some(message) => error(ErrorCode::PassphraseRejected, format!("{message}; nothing was changed")),
-        None => refused(refusal),
+    refused(refusal)
+}
+
+/// Logs a passphrase rule broken at the prompts as `passphrase_rejected`, and answers with the rule's name, which holds
+/// nothing typed.
+fn rule_broken(rule: &str) -> AdminResponse {
+    RecoveryUnlockRefused {
+        refusal: &RecoveryUnlockRefusal::PassphraseRejected,
     }
+    .emit();
+    error(ErrorCode::PassphraseRejected, format!("{rule}; nothing was changed"))
 }
 
 /// Returns the response for the state the recovery unlock settled in. The new passphrase is in force either way.
@@ -123,6 +130,7 @@ const fn code(refusal: &RecoveryUnlockRefusal) -> ErrorCode {
         RecoveryUnlockRefusal::EmptyPassphrase | RecoveryUnlockRefusal::PassphraseRejected => ErrorCode::PassphraseRejected,
         RecoveryUnlockRefusal::SetInvalid(_) => ErrorCode::RecipientSetInvalid,
         RecoveryUnlockRefusal::InventoryDamaged(_) => ErrorCode::RecipientInventoryDamaged,
+        // `refused` answers a shared check as `unlock` does, so this arm is never asked; memory is code 27 there.
         RecoveryUnlockRefusal::Unlock(_)
         | RecoveryUnlockRefusal::ClockUnusable
         | RecoveryUnlockRefusal::Unavailable(_)
