@@ -1,0 +1,38 @@
+# P3 — Authorization and outgoing request
+
+- Crate: `iron-vault-policy`
+- Review unit: `Route authorization, request-target parsing, upstream canonicalization, target construction, header sanitization and the reserved-header list, slot filling and markers, query encoding, the final outgoing-request check, redirect rewriting, and their tests (authorization, request_target, upstream, upstream_target, outgoing_headers, outgoing_headers/sanitize, outgoing_request and its tests, final_check and its tests, location_rewrite and its tests, marker, query_value, reserved_headers, header_name, header_value, tests/policy/destination, tests/policy/hostile_paths)`
+- Baseline: `05a89b29a896ca8942fdcc8fcaeb224edee26b12`
+- Reviewer: deepseek-v4-1-flash-1017 (`module reviewer`)
+
+## Scores
+
+| Axis | Score | Rationale |
+|---|---:|---|
+| DDD architecture | 5/5 | The whole unit is pure and lives in the policy context: `AuthorizedRequest`, `UpstreamTarget`, `OutgoingRequest` and `CheckedRequest` are stage value objects with private fields and fallible constructors, and no adapter or another context's storage model is reached. |
+| Fit for purpose | 4/5 | Every §8–§9/§11 rule is implemented and hostile input is handled before decoding, but the configured upstream base path is validated less strictly than caller paths for `;`-parameter dot segments and encoded `?`/`#`, so the final "inside the base path" reading can differ from a lenient upstream's. |
+| Parsimony | 5/5 | Small modules with one job each; the test-only `unchecked` constructors are `cfg(test)`, there is no speculative abstraction, and the crate adds no dependency for this unit. |
+| DRY | 5/5 | One escape walker, one query encoder, one reserved-header list, one `decode_name`, one `render_header` and one `has_path` are shared by filling, final checking and redirect rewriting, so filling and checking cannot drift. |
+| Performance/security | 4/5 | No bypass, injection, unbounded read or panic was found; the only exposure is that `AuthorizedRequest`'s derived `Debug` prints the caller's raw query, which the service's own boundary type deliberately redacts. |
+| Documentation | 4/5 | Module docs are precise and matched to the code, except the `outgoing_request` example shows a caller target that `RequestTarget::parse` refuses. |
+| Design intent | 4/5 | Spec §8 steps 2–8, §9 and §11 are followed closely and every final check is re-derived from the assembled request; the upstream base-path asymmetry is the one documented-format rule that is not applied to both parsers. |
+
+**Module overall:** 4.4/5 (mean of the seven axes).
+
+## Assessment
+
+P3 is the request-authorization half of the policy crate's security promise: selecting the route and checking the caller's grant and the route's method and path rules; turning a hostile caller target into one normalized path and query; canonicalizing the configured upstream and building the target through the URL API; sanitizing caller headers against one reserved-header list; filling the route's slot exactly once, with markers and query encoding; and reading the actual URL and headers back in the final check. `location_rewrite` then decides what a caller sees of an upstream redirect.
+
+The unit's strength is that every security fact is re-derived from the assembled request rather than trusted from construction, and that every rejection happens on raw text before decoding. Slot filling, final checking and redirect rewriting share `decode_name`, `render_header`, `has_path` and `encode_query_value`, so they cannot disagree. The tests are unusually strong: property tests run from `RequestTarget::parse` to `final_check` with deliberately miswired upstreams and slots and with omitted origins, hostile path generators mix raw, mixed-case encoded and multi-encoded fragments, redirect decisions are property-tested, and non-vacuity checks keep the generators honest. Weaknesses are local: a module example shows a caller URL the parser rejects, `AuthorizedRequest`'s derived `Debug` exposes the caller query, the upstream base path accepts `;`-parameter dot segments that caller paths refuse, and three reserved-header entries have no test. No authorization bypass, credential leak, injection or panic was found.
+
+## Key findings
+
+- **Low/confirmed — the slot example shows a caller target `RequestTarget::parse` refuses.** The module example sends `GET /fx/latest?access_key={iv:fx_key}&base=USD` ([outgoing_request.rs](../../crates/iron-vault-policy/src/outgoing_request.rs#L9)), but raw `{`/`}` are outside the accepted query characters ([request_target.rs](../../crates/iron-vault-policy/src/request_target.rs#L323)) and produce `ForbiddenQueryCharacter` ([request_target.rs](../../crates/iron-vault-policy/src/request_target.rs#L138)); the query-slot tests use the percent-encoded `%7Biv:fx_key%7D` form ([tests.rs](../../crates/iron-vault-policy/src/outgoing_request/tests.rs#L100)). A reader who follows the example gets `400`.
+- **Low/confirmed — `AuthorizedRequest`'s derived `Debug` prints the caller's query (cross-cutting).** The request plan derives `Debug` over `query: Option<RawQuery>` ([authorization.rs](../../crates/iron-vault-policy/src/authorization.rs#L36), [request_target.rs](../../crates/iron-vault-policy/src/request_target.rs#L280)), while the service redacts the same target text in `RequestHead` because its query may hold caller secrets ([pipeline.rs](../../crates/iron-vault/src/pipeline.rs#L91), [secret-handling.md](../../design/secret-handling.md#L69)), and `Admitted`, which holds the plan, documents a "redacted `Debug` of each part" ([pipeline.rs](../../crates/iron-vault/src/pipeline.rs#L114)). No production path logs it today.
+- **Low/confirmed — the upstream base path accepts traversal forms that caller paths reject.** `upstream::parse_segment` refuses only an exact `.` or `..` ([upstream.rs](../../crates/iron-vault-policy/src/upstream.rs#L221)), so `https://host/a/..;x` and `https://host/a/..%3Bx` are accepted, while a caller segment whose fully decoded text before `;` is `.`, `..` or empty is refused ([request_target.rs](../../crates/iron-vault-policy/src/request_target.rs#L360)). A Tomcat/Spring-style upstream strips `;x` and resolves `..`, serving a path the final check read as inside the base. Encoded `?`/`#` and look-alike escapes are likewise kept in a base segment ([upstream.rs](../../crates/iron-vault-policy/src/upstream.rs#L257)) although caller segments refuse them. Only an approved config can introduce it.
+- **Low/confirmed — three reserved-header entries are not pinned by any test.** `proxy-connection` ([reserved_headers.rs](../../crates/iron-vault-policy/src/reserved_headers.rs#L20)), `via` and `x-real-ip` ([reserved_headers.rs](../../crates/iron-vault-policy/src/reserved_headers.rs#L38)) appear in no assertion; the deny-list tests iterate the list instead of naming every member ([reserved_headers.rs](../../crates/iron-vault-policy/src/reserved_headers.rs#L99), [sanitize.rs](../../crates/iron-vault-policy/src/outgoing_headers/sanitize.rs#L147)), so deleting any of them leaves the suite green.
+- **Preservation/confirmed — the destination invariant and its miswired-case tests must not be weakened.** The properties that a checked request goes only to the selected route upstream's permitted origin, inside the base, with the slot written once and nowhere else ([destination.rs](../../crates/iron-vault-policy/tests/policy/destination.rs#L380), [destination.rs](../../crates/iron-vault-policy/tests/policy/destination.rs#L425)) are the unit's central safety evidence and were built to fail when a rule was deliberately weakened.
+
+## Remediation
+
+[Detailed remediation guide](policy-03-authorization-request-remediation.md)

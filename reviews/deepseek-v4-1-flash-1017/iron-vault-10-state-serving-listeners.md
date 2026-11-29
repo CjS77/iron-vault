@@ -1,0 +1,36 @@
+# A10 — Service state, serving, listeners and request server
+
+- Crate: `iron-vault`
+- Review unit: `crates/iron-vault/src/{service_state,serving_snapshot,service_catalog,request_listeners,request_server,request_socket,listener_tls,listener_failure,socket_activation,socket_file,peer,connection_tags,standing}.rs`, their `tests.rs` files and `socket_activation/adopt.rs`
+- Baseline: `05a89b29a896ca8942fdcc8fcaeb224edee26b12`
+- Reviewer: deepseek-v4-1-flash-1017 (module reviewer, service state and serving)
+
+## Scores
+
+| Axis | Score | Rationale |
+|---|---:|---|
+| DDD architecture | 4/5 | The state model is pure and exact, the snapshot is immutable and the tags and peer identity are unforgeable, but `ListenerProvenance` is a state-derived label rather than the serving set's real provenance. |
+| Fit for purpose | 4/5 | Admission, withdrawal, listener rebuild, socket checks, TLS termination and request limits work and are tested; a changed systemd listener is lost on rebuild and one status category is wrong. |
+| Parsimony | 4/5 | Little speculative machinery, but `ListenerProvenance` has no production consumer and `AdminOperation::Repair` has no command, so both are dead ends today. |
+| DRY | 4/5 | Socket ownership, trusted-path TLS reads and adoption checks are shared; the reader closures and listener-failure matches are duplicated in small, harmless copies. |
+| Performance/security | 5/5 | No authorization bypass, secret disclosure, panic on hostile input or unbounded buffering found; peer credentials, socket ownership, TLS key match and request limits are enforced. |
+| Documentation | 3/5 | Extensive and mostly accurate, but the glossary and book say non-Ready listeners come from the unverified config, which is false after Ready, and `status` mislabels a malformed key. |
+| Design intent | 4/5 | The §15 diagram, admission pause and rebuild order are followed; the exact-config keep rule and the token-slot pruning diverge from the documented behaviour for in-flight requests. |
+
+**Module overall:** 4.0/5 (mean of the seven axes).
+
+## Assessment
+
+This unit is the service's pure state model and its Linux serving layer: the §15 transition table, the snapshot holder that admits, replaces and withdraws policy snapshots as one value, the credential catalog view, the request-listener set and its rebuild, Unix/TCP socket binding and systemd adoption, TLS termination and the HTTP/1.1 request gate. Its strongest parts are the exhaustive state table, the one-load admission design with the pause stored before the approval commit, the deliberate field order and bounded drain that avoid claiming secrets cleared, the fail-closed TLS key match, the exact stream/listening/address/ownership checks for adopted sockets, and the tested header, body and timeout boundaries. There is no `unsafe`, no production `unwrap`/`panic!`, and no secret-bearing `Debug`. The main defect is the rebuild's exact-config keep rule: a systemd-passed listener is discarded whenever its token header or TLS file paths change, cannot be re-adopted, and in a protected install cannot be bound, so an ordinary certificate approval removes the listener until restart while `status` reports the wrong cause. A malformed key PEM is also reported as a certificate problem, and the listener provenance label and book text do not match what a locked or failed service actually has open.
+
+## Key findings
+
+- **Medium/confirmed — A changed systemd-passed listener is discarded and cannot be reopened until restart.** [`RequestListeners::rebuild`](../../crates/iron-vault/src/request_listeners.rs#L222) keeps a listener only on exact [`ListenerConfig` equality](../../crates/iron-vault/src/request_listeners.rs#L224); changing `token_header` or the `tls_certificate`/`tls_key` paths drops the adopted fd, which [`PassedSockets::adopt`](../../crates/iron-vault/src/socket_activation/adopt.rs#L153) no longer holds, so [`open_one`](../../crates/iron-vault/src/request_listeners.rs#L393) falls through to `bind` and fails with `socket-activation-missing` in a protected install (or `address-in-use` where systemd still holds the port). [`states.md`](../../book/src/reference/states.md#L59) says a later approval opens the listener; it cannot, and [`ServiceContext::enter_ready`](../../crates/iron-vault/src/service_context/serving.rs#L112) still enters Ready without it.
+- **Low/confirmed — A malformed private-key PEM is reported as `tls-certificate-invalid`.** [`Source::private_key`](../../crates/iron-vault/src/listener_tls.rs#L264) returns `MalformedPem` for a bad key, and [`ListenerFailureReason::of_tls`](../../crates/iron-vault/src/listener_failure.rs#L142) maps that variant together with the certificate variants to `TlsCertificateInvalid`; `ProtocolVersions` is likewise reported as `TlsKeyUnusable` ([listener_failure.rs:152](../../crates/iron-vault/src/listener_failure.rs#L152)).
+- **Low/confirmed — Listener provenance is state-derived and disagrees with the open listener set after Ready.** [`ServiceState::listener_provenance`](../../crates/iron-vault/src/service_state.rs#L290) returns `Provisional` for every non-Ready state, but [`withdraw`](../../crates/iron-vault/src/service_context.rs#L631) does not rebuild listeners, so after Ready to Locked or a failed reload the listeners are still those verified at the last Ready. The module docs ([service_context.rs:28](../../crates/iron-vault/src/service_context.rs#L28)), the glossary ([glossary.md:145](../../design/glossary.md#L145), [glossary.md:150](../../design/glossary.md#L150)) and [`states.md`](../../book/src/reference/states.md#L55) claim the opposite.
+- **Low/confirmed (cross-cutting) — An old in-flight OAuth request can fail after a successful reload even though it keeps its snapshot.** [`ServingSnapshot::in_epoch`](../../crates/iron-vault/src/serving_snapshot.rs#L162) prunes the epoch's shared token slots to the new snapshot's usable account records, and [`TokenSlots::retain`](../../crates/iron-vault/src/token_slots.rs#L266) forbids a slot for a pruned record ([token_slots.rs:282](../../crates/iron-vault/src/token_slots.rs#L282)); a request admitted before the pause that has not yet acquired its token then gets `TokenUnavailable`, while the module doc ([serving_snapshot.rs:21](../../crates/iron-vault/src/serving_snapshot.rs#L21)) and [config-approval open question 1](../../design/config-approval.md#L615) say requests admitted before the pause finish on the old snapshot.
+- **Low/confirmed (cross-cutting) — Duplicate listener endpoints are not rejected and silently shadow one another.** Two listeners with one Unix path are both "opened": [`socket_file::remove_stale`](../../crates/iron-vault/src/socket_file.rs#L201) unlinks the first listener's live socket (owned by the service) and the second binds the path, so callers are tagged with whichever listener name sorts last in the config map while the first policy is never applied. Policy validation has no duplicate-endpoint check ([validated.rs:249](../../crates/iron-vault-policy/src/validated.rs#L249) and the check list at [validated.rs:187](../../crates/iron-vault-policy/src/validated.rs#L187)).
+
+## Remediation
+
+[Detailed remediation guide](iron-vault-10-state-serving-listeners-remediation.md)
