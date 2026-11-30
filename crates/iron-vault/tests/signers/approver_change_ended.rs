@@ -248,7 +248,7 @@ async fn a_read_back_aborted_before_its_sweep_still_records_the_orphan_it_remove
 fn dropping_the_runtime_mid_write_waits_for_the_change_to_finish() {
     let logs = captured_logs();
     let (dropped, on_dropped) = mpsc::channel();
-    std::thread::spawn(move || {
+    let worker = std::thread::spawn(move || {
         let runtime = || tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         let first = runtime();
         let (fixture, service, second, release) = first.block_on(async {
@@ -263,18 +263,15 @@ fn dropping_the_runtime_mid_write_waits_for_the_change_to_finish() {
         release.send(()).unwrap();
         drop(first);
         dropped.send(second).unwrap();
-        // `shutdown` needs a runtime, and so does dropping the fixture's upstream.
         runtime().block_on(assert_settled(&fixture, service, 1));
-        dropped.send(second).unwrap();
     });
 
     let second = on_dropped.recv_timeout(WAIT).expect("the runtime's drop did not return");
     let recorded = outcomes(&logs, "approver_id", &second.to_string());
     assert_eq!(recorded.len(), 1, "{recorded:?}");
     assert_eq!(recorded[0]["event"], "approver.removed");
-    on_dropped
-        .recv_timeout(WAIT)
-        .expect("the state in memory and on disk differ after the drop");
+    // Joined so its checks count, and so its fixture is removed before the test process ends.
+    worker.join().unwrap();
 }
 
 /// Starts a task that holds the context's mutex until it is dropped, and one that waits for it.
