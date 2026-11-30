@@ -982,8 +982,7 @@ async fn a_protected_install_with_locked_memory_goes_on_to_the_prompts() {
 #[tokio::test]
 async fn a_development_service_with_unlocked_memory_still_inits() {
     let fixture = Fixture::new().await;
-    let unavailable = MemoryProtection::Unavailable(LockUnavailable::LimitTooLow { limit_bytes: 65_536 });
-    let service = Arc::new(fixture.context_as(DeploymentProfile::Development, unavailable));
+    let service = Arc::new(fixture.context_as(DeploymentProfile::Development, common::unprotected_memory()));
 
     init(&service, &COMPLETE).await.vault_id();
 }
