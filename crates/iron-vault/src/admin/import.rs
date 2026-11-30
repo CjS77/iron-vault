@@ -20,6 +20,7 @@
 //! 9  success: the import result; the service stays Locked
 //! ```
 
+use std::future;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -34,7 +35,7 @@ use tokio::sync::mpsc;
 
 use super::dispatch::{AdminHandler, HandlerFuture};
 use super::export::secret_prompt;
-use super::init::{Creating, VAULT_PROMPTS, chosen, error, refused_by, reveal_recovery_key};
+use super::init::{Creating, KeyConfirmation, VAULT_PROMPTS, chosen, error, not_confirmed, refused_by, reveal_recovery_key};
 use super::principal::AdminPrincipal;
 use super::protocol::{AdminRequest, AdminResponse, ErrorCode, ImportResult, OwnerInput};
 use super::server::{Exchange, ExchangeError};
@@ -100,8 +101,10 @@ impl<F: StoreFs + Send + Sync + 'static> Import<F> {
         };
         let (keys, secret) = ImportKeys::generate();
         let keys = checked.host.into_iter().fold(keys, ImportKeys::with_host_unlock);
-        if let Err(declined) = reveal_recovery_key(exchange, &secret).await? {
-            return Ok(declined);
+        // The service-wide lock is not held yet, so no `lock` waits for this prompt.
+        match reveal_recovery_key(exchange, &secret, future::pending()).await? {
+            KeyConfirmation::Confirmed => {}
+            KeyConfirmation::Declined | KeyConfirmation::Cancelled => return Ok(not_confirmed()),
         }
         drop(secret);
         Ok(self.write(exchange, bundle, (keys, passphrase)).await)

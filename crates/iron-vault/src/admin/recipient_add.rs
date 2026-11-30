@@ -20,7 +20,7 @@ use iron_vault_store::{
 };
 
 use super::dispatch::{AdminHandler, HandlerFuture};
-use super::init::reveal_recovery_key;
+use super::init::{KeyConfirmation, not_confirmed, reveal_recovery_key};
 use super::migration_authorization::{NoAuthorization, askable_methods, authorize_with, no_authorization, require_migration_authorization};
 use super::principal::AdminPrincipal;
 use super::protocol::{AdminRequest, AdminResponse, ErrorCode};
@@ -111,7 +111,8 @@ impl<F: StoreFs + Send + Sync + 'static> RecipientAdd<F> {
 
     /// Runs `recipient add --recovery`: generates the key, shows it once before the challenge is issued (a challenge
     /// lives 2 minutes and saving a key can take longer), and enrols it only after the owner confirms and authorizes.
-    /// From the reveal on, every ending says what to do with the key shown.
+    /// From the reveal on, every ending says what to do with the key shown. A `lock` at the confirmation or at the
+    /// authorization prompt ends the command.
     async fn add_recovery(&self, label: &str, exchange: &mut Exchange) -> Result<AdminResponse, ExchangeError> {
         let label = match RecipientLabel::new(label) {
             Ok(label) => label,
@@ -134,8 +135,10 @@ impl<F: StoreFs + Send + Sync + 'static> RecipientAdd<F> {
             Err(none) => return Ok(no_authorization(COMMAND, none)),
         };
         exchange.notice(&summary(&plan, &authorize_with(&methods))).await?;
-        if let Err(declined) = reveal_recovery_key(exchange, &secret).await? {
-            return Ok(declined);
+        match reveal_recovery_key(exchange, &secret, session.lock_requested()).await? {
+            KeyConfirmation::Confirmed => {}
+            KeyConfirmation::Declined => return Ok(not_confirmed()),
+            KeyConfirmation::Cancelled => return Ok(locked_at_confirmation()),
         }
         drop(secret);
         let operation = MigrationOperation::AddRecipient(key.clone());
@@ -264,6 +267,14 @@ fn add_refused(refusal: AddRefusal, unknown: &str) -> AdminResponse {
             format!("the recipient change did not finish; {unknown}"),
         ),
     }
+}
+
+/// Returns the answer when a `lock` cancelled the recovery key confirmation. Its code is the one a `lock` at the
+/// authorization prompt gives. No challenge was issued yet, so there is no closing audit record to write.
+fn locked_at_confirmation() -> AdminResponse {
+    tracing::warn!("recipient add cancelled at its recovery key confirmation by a lock; nothing was enrolled");
+    let message = format!("`{COMMAND}` was cancelled because a `lock` ran while it waited for the recovery key confirmation");
+    key_dead(error(ErrorCode::MigrationUnavailable, format!("{message}; nothing was enrolled")))
 }
 
 /// Appends what to do with the recovery key shown, for an ending that enrolled nothing.

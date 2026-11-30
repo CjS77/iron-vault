@@ -8,10 +8,12 @@
 
 mod common;
 
-use common::approval_harness::captured_logs;
-use common::recipient_harness::{APPROVAL_PASSPHRASE, Fixture, VAULT_PASSPHRASE, exchange, list, listed, ready, refusal};
-use iron_vault::admin::protocol::{AdminRequest, AdminResponse, ErrorCode};
-use iron_vault_store::{RecipientKey, RecipientRole};
+use common::approval_harness::{captured_logs, read_frame, send, spawn_admin};
+use common::recipient_harness::{APPROVAL_PASSPHRASE, Fixture, VAULT_PASSPHRASE, exchange, list, listed, ready, refusal, unlock};
+use iron_vault::admin::protocol::{AdminRequest, AdminResponse, ErrorCode, Frame, Prompt};
+use iron_vault_store::{RecipientKey, RecipientRole, RecoveryKeySecret};
+use secrecy::SecretString;
+use tokio::net::UnixStream;
 
 const LABEL: &str = "recovery key 2026";
 
@@ -84,6 +86,76 @@ async fn a_cancel_at_the_reveal_enrols_nothing_and_leaves_both_files_untouched()
     assert_eq!(reveals.len(), 1);
     assert!(!message.contains(&reveals[0]));
     assert_eq!(fixture.state_files(), before);
+}
+
+/// Reads up to the first prompt and returns it with the one secret revealed before it.
+async fn revealed_before_prompt(stream: &mut UnixStream) -> (String, Prompt) {
+    let mut reveals = Vec::new();
+    let prompt = loop {
+        match read_frame(stream).await {
+            Frame::Notice(_) => {}
+            Frame::Reveal(secret) => reveals.push(String::from_utf8(secret.expose_secret().to_vec()).unwrap()),
+            Frame::Prompt(prompt) => break prompt,
+            other => panic!("unexpected frame {other:?}"),
+        }
+    };
+    let [secret] = <[String; 1]>::try_from(reveals).expect("one reveal");
+    (secret, prompt)
+}
+
+/// `read_frame` waits at most `WAIT`, well below the 5-minute prompt deadline, so a confirmation that a `lock` cannot
+/// cancel fails this test instead of passing once the deadline ends it.
+#[tokio::test]
+async fn a_lock_at_the_confirmation_enrols_nothing_and_calls_the_key_dead() {
+    let logs = captured_logs();
+    let fixture = Fixture::new();
+    let (service, _) = ready(&fixture).await;
+    let before = fixture.state_files();
+    let (path, stop, task) = spawn_admin(&service);
+    let mut add = UnixStream::connect(&path).await.unwrap();
+    send(&mut add, &Frame::Request(request())).await;
+    let (secret, prompt) = revealed_before_prompt(&mut add).await;
+    assert_eq!(prompt.label, "Type yes once you have saved the recovery key");
+
+    let mut lock = UnixStream::connect(&path).await.unwrap();
+    send(&mut lock, &Frame::Request(AdminRequest::Lock)).await;
+
+    let Frame::Response(response) = read_frame(&mut add).await else {
+        panic!("expected the response after the prompt");
+    };
+    let (code, message) = refusal(response);
+    assert_eq!((code as u16, code.name()), (29, "migration-unavailable"));
+    assert!(
+        message.contains("a `lock` ran while it waited for the recovery key confirmation"),
+        "{message}"
+    );
+    assert!(
+        message.ends_with("nothing was enrolled; the recovery key shown opens nothing: discard it"),
+        "{message}"
+    );
+    assert!(!message.contains(&secret));
+    let locked = read_frame(&mut lock).await;
+    assert!(
+        matches!(locked, Frame::Response(AdminResponse::Lock { cleared: true, .. })),
+        "{locked:?}"
+    );
+    let _ = stop.send(());
+    tokio::time::timeout(common::WAIT, task).await.unwrap().unwrap();
+
+    // The unlock removes the owner-lock file, the one file the `lock` wrote.
+    unlock(&service).await;
+    assert_eq!(fixture.state_files(), before);
+    let new_key = RecoveryKeySecret::parse(SecretString::from(secret.clone()))
+        .unwrap()
+        .recipient_key();
+    assert!(!recovery_keys(&listed(list(&service).await)).contains(&new_key));
+    let log = logs.text();
+    assert!(!log.contains(&secret), "the recovery key reached the log");
+    // No challenge was issued and no change was tried, so no migration or recipient event names the key.
+    assert!(
+        !log.contains(&new_key.to_string()),
+        "a record names the key that was never enrolled"
+    );
 }
 
 #[tokio::test]

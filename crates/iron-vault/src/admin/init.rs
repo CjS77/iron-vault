@@ -22,6 +22,7 @@
 //! [s14]: ../../../../design/iron-vault-specification.md#14-recipients-startup-and-memory
 //! [s16]: ../../../../design/iron-vault-specification.md#16-administration-recovery-and-migration
 
+use std::future;
 use std::sync::Arc;
 
 use iron_vault_store::{
@@ -150,16 +151,35 @@ impl<F: StoreFs + Send + Sync + 'static> Init<F> {
 /// Shows the recovery key once, after the notice, and asks the owner to confirm they saved it. Returns the keys to seal
 /// once they answer exactly `yes`, or `declined`. The recovery key's text is dropped as soon as the reveal is written.
 async fn reveal_and_confirm(exchange: &mut Exchange, keys: NewVaultKeys) -> Result<Result<SealingKeys, AdminResponse>, ExchangeError> {
-    let confirmed = reveal_recovery_key(exchange, keys.recovery_secret()).await?;
-    Ok(confirmed.map(|()| keys.into_sealing()))
+    // The service-wide lock is not held yet, so no `lock` waits for this prompt.
+    Ok(
+        match reveal_recovery_key(exchange, keys.recovery_secret(), future::pending()).await? {
+            KeyConfirmation::Confirmed => Ok(keys.into_sealing()),
+            KeyConfirmation::Declined | KeyConfirmation::Cancelled => Err(not_confirmed()),
+        },
+    )
 }
 
-/// Sends the reveal `init` and `recipient add --recovery` share: the notice, the key's text and QR code, and the
-/// confirmation prompt. Anything but exactly `yes` is `declined`, with the advice that the key opens nothing.
+/// How the confirmation after a reveal ended. Only `Confirmed` lets the command go on to write; after either other
+/// outcome the key shown opens nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum KeyConfirmation {
+    /// The owner answered exactly `yes`.
+    Confirmed,
+    /// The owner answered anything else.
+    Declined,
+    /// `cancel` completed before an answer was taken.
+    Cancelled,
+}
+
+/// Sends the reveal `init`, `import` and `recipient add --recovery` share: the notice, the key's text and QR code, and
+/// the confirmation prompt, which `cancel` ends. A command that holds the service-wide lock here passes its session's
+/// `lock_requested`, so a `lock` does not wait for the owner to answer.
 pub(super) async fn reveal_recovery_key(
     exchange: &mut Exchange,
     secret: &RecoveryKeySecret,
-) -> Result<Result<(), AdminResponse>, ExchangeError> {
+    cancel: impl Future<Output = ()>,
+) -> Result<KeyConfirmation, ExchangeError> {
     exchange.notice(RECOVERY_NOTICE).await?;
     exchange.reveal(secret.expose_secret().as_bytes()).await?;
     let confirmation = Prompt {
@@ -167,11 +187,18 @@ pub(super) async fn reveal_recovery_key(
         secret: false,
         switchable: false,
     };
-    if exchange.prompt(&confirmation).await?.expose_secret() != b"yes" {
-        let message = format!("the recovery key was not confirmed as saved, so nothing was written; {DEAD_RECOVERY_KEY}");
-        return Ok(Err(error(ErrorCode::Declined, message)));
-    }
-    Ok(Ok(()))
+    let answer = exchange.prompt_unless(&confirmation, cancel).await?;
+    Ok(match answer.as_ref().map(OwnerInput::expose_secret) {
+        Some(b"yes") => KeyConfirmation::Confirmed,
+        Some(_) => KeyConfirmation::Declined,
+        None => KeyConfirmation::Cancelled,
+    })
+}
+
+/// Returns `declined`, for a recovery key the owner did not confirm, with the advice that the key opens nothing.
+pub(super) fn not_confirmed() -> AdminResponse {
+    let message = format!("the recovery key was not confirmed as saved, so nothing was written; {DEAD_RECOVERY_KEY}");
+    error(ErrorCode::Declined, message)
 }
 
 /// Collects the vault and approval passphrases, each entered twice. Returns the rule one broke as the inner error. Each

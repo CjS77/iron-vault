@@ -921,8 +921,8 @@ pub enum ErrorCode {
     /// `export`, `recipient add`: migration authorization could not be checked. An envelope could not be read or opened
     /// for a reason other than the passphrase, the TPM signing helper refused for a reason other than the PIN or a
     /// lockout, the random source failed, no source-owner method could be asked, or a `lock` cancelled the command at
-    /// its authorization prompt (for `export`, also at either export passphrase prompt); nothing was exported or
-    /// rewrapped.
+    /// its authorization prompt (for `export`, also at either export passphrase prompt; for `recipient add --recovery`,
+    /// also at the recovery key confirmation); nothing was exported or rewrapped.
     MigrationUnavailable = 29,
     /// `recovery check`: the text is not an `AGE-SECRET-KEY-1...` recovery key; the message holds nothing typed.
     RecoveryKeyInvalid = 30,

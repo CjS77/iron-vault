@@ -1,11 +1,46 @@
 // SPDX-License-Identifier: MPL-2.0
-//! How `init`'s refusals and failures are worded: which step failed, and what the owner does with the recovery key.
+//! How `init`'s refusals and failures are worded: which step failed, and what the owner does with the recovery key. Also
+//! how the recovery key confirmation ends, driven through an exchange whose CLI end the test holds.
 
 use std::io;
+use std::time::Duration;
 
 use iron_vault_store::{InitStep, StateFileName, WriteError, WriteStep};
+use tokio::io::AsyncWriteExt;
+use tokio::net::UnixStream;
+use tokio::time::timeout;
+use zeroize::Zeroizing;
 
 use super::*;
+use crate::admin::protocol::{self, Frame};
+use crate::admin::server::Limits;
+
+/// How a confirmation ends when `answer` is already waiting to be read, and `cancel` can end it.
+async fn confirmation(answer: &[u8], cancel: impl Future<Output = ()>) -> KeyConfirmation {
+    let (service, mut cli) = UnixStream::pair().unwrap();
+    let mut bytes = Vec::new();
+    let input = Frame::OwnerInput(OwnerInput::new(Zeroizing::new(answer.to_vec())));
+    protocol::encode(&input, &mut bytes).unwrap();
+    cli.write_all(&bytes).await.unwrap();
+    let mut exchange = Exchange::new(service, Limits::default());
+    let keys = NewVaultKeys::generate().unwrap();
+    let revealed = reveal_recovery_key(&mut exchange, keys.recovery_secret(), cancel);
+    timeout(Duration::from_secs(10), revealed).await.unwrap().unwrap()
+}
+
+#[tokio::test]
+async fn only_exactly_yes_confirms_the_recovery_key() {
+    assert_eq!(confirmation(b"yes", future::pending()).await, KeyConfirmation::Confirmed);
+    assert_eq!(confirmation(b"no", future::pending()).await, KeyConfirmation::Declined);
+    assert_eq!(confirmation(b"YES", future::pending()).await, KeyConfirmation::Declined);
+    assert_eq!(confirmation(b"", future::pending()).await, KeyConfirmation::Declined);
+}
+
+/// A `lock` that waits when the answer arrives wins, so nothing is enrolled after it.
+#[tokio::test]
+async fn a_cancel_wins_over_a_yes_that_arrives_with_it() {
+    assert_eq!(confirmation(b"yes", future::ready(())).await, KeyConfirmation::Cancelled);
+}
 
 fn message(response: &AdminResponse) -> (ErrorCode, &str) {
     match response {
