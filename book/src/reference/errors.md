@@ -178,6 +178,12 @@ scope or origin that breaks its rule or the client's provider definition, `appro
 `tpm-locked-out` when owner presence fails, `random-source-failed`, and `vault-write-failed` and
 `committed-not-active` as `replace` does.
 
+`login` also answers `vault-write-failed`, and writes nothing, when another command removed or replaced the account
+record during the login, or signed an account in under the name while you were at the browser. Run `list` to see what
+the name holds now, then run `login` again if you still need it. A token refresh doesn't count as such a change.
+`name-taken` also covers a name that was free and was taken during the login by another kind of record, or after the
+code was redeemed.
+
 ### `approver add` and `approver remove`
 
 | Code | Name | Meaning | What to do |

@@ -297,7 +297,8 @@ sequenceDiagram
    service parses it as a URL, requires the redirect's scheme, host, port and path, and exactly one `state` and one
    `code`, or an `error`. A state that doesn't match ends the exchange; there is no second try.
 4. **Redemption.** A notice ("exchanging the code") goes out first, so the CLI's read timeout starts again. The
-   service sends one [provider request](#provider-requests) to the token endpoint.
+   service sends one [provider request](#provider-requests) to the token endpoint. It sends nothing if the name no
+   longer holds the account record it held at step 1, by record ID, or is no longer free. A refresh keeps the record ID.
 5. **Verifying the account.**
    - `id_token`: the response must carry an `id_token`. The service decodes its claims and checks `iss` is in
      `issuers`, `aud` is the client ID, `exp` is in the future by the wall clock, and `email_verified` is true. The

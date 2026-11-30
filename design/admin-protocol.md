@@ -737,15 +737,20 @@ The exchange, after the request, follows [oauth.md](oauth.md#login)'s steps:
 3. **Paste.** A prompt, not secret, so the CLI reads it with echo on: `Address your browser was sent to`. An address
    that does not parse, or lacks the redirect's parts, ends the exchange with `address-invalid`; a state that does not
    match ends it with `state-mismatch`; an `error` parameter ends it with `consent-refused`. There is no second try.
-4. **Redemption.** A notice, `exchanging the code`, then the token request. A failed or refused provider request ends
-   the exchange with `provider-request-failed`.
+4. **Redemption.** A notice, `exchanging the code`, then the service reads the client record and the name again,
+   before anything is sent. A name that now holds a record that is damaged or is not an OAuth account record ends the
+   exchange with `name-taken`, and a missing, damaged or changed client record ends it with `client-invalid`. An
+   account record removed or replaced since step 1, or one that appeared under a name that was free then, ends it with
+   `vault-write-failed`. The code is never redeemed in any of these cases, so there is no new grant to revoke. Records
+   are compared by record ID, which a refresh keeps, so a refresh doesn't end the login here. Then comes the token
+   request; a failed or refused provider request ends the exchange with `provider-request-failed`.
 5. **Verifying the account.** An account the service cannot verify ends the exchange with `account-unverified`; a
    verified display name that is not `account` ends it with `account-mismatch`; granted scopes that lack a requested
    one end it with `scopes-missing`. A verified account and client that another account record holds end it with
    `account-taken`.
 6. **Owner presence, when needed.** A login over an account record first takes the service-wide lock (`busy` while it
    is held) and runs `replace`'s step 4 for the name, as an OAuth account record with the requested origins
-   (`credential-in-use`); a record changed or removed since step 1 ends it with `vault-write-failed`, and a verified
+   (`credential-in-use`); a record replaced or removed since step 4 ends it with `vault-write-failed`, and a verified
    account and client that another account record in the serving snapshot holds end it with `account-taken`. When
    the record moves to another account or client, or gains a scope or an origin, the
    [vault change summary](credential-commands.md#vault-change-summary) goes out as notices, followed by the old and
@@ -756,7 +761,8 @@ The exchange, after the request, follows [oauth.md](oauth.md#login)'s steps:
 7. The service takes the service-wide lock, unless step 6 holds it (`busy` while it is held), writes the record, a
    replaced record under a new record ID, and runs the config check. Once the check settles in Ready and the lock is
    released, it revokes an abandoned grant (a failed revocation is a notice, never an error), then answers. The write
-   checks again that the record is the one step 6 planned.
+   checks again that the record is the one step 6 planned. For a name that was free at step 4, a record that has
+   appeared since ends the exchange with `name-taken`.
 
 Each notice restarts the CLI's [read timeout](#cli-client), so the slow steps after the paste each get the whole of it.
 
@@ -787,9 +793,9 @@ name or a fixed byte. Errors specific to `login`:
 
 | Code | When |
 |---|---|
-| `client-invalid` | the client record does not exist, is damaged or is not an OAuth client record |
+| `client-invalid` | the client record does not exist, is damaged or is not an OAuth client record, or changed between steps 1 and 4 |
 | `credential-invalid` | the name, a scope or an origin breaks its rule or the client's provider definition; scopes missing where the definition requires them; the message names the rule |
-| `name-taken` | the name holds a record that is damaged or is not an OAuth account record; a login replaces only a healthy account record |
+| `name-taken` | the name holds a record that is damaged or is not an OAuth account record; a login replaces only a healthy account record; or a record appeared after step 4 under a name that was free then |
 | `credential-in-use` | a login over an account record: a route that uses the name would not activate with the requested origins |
 | `address-invalid` | the pasted address does not parse, is not at the redirect, or lacks exactly one `state` and one `code` |
 | `state-mismatch` | the pasted address's `state` is not the one the service made |
@@ -801,7 +807,8 @@ name or a fixed byte. Errors specific to `login`:
 | `account-taken` | another account record holds the verified account with the same client |
 | `approval-denied`, `approval-unavailable`, `tpm-locked-out` | owner presence failed, could not be checked, or the TPM refused the try, as for `replace` |
 | `random-source-failed` | the operating system's random source failed while making the verifier or the state, before any notice |
-| `vault-write-failed`, `committed-not-active` | as for `replace` |
+| `vault-write-failed` | as for `replace`; also when the account record under the name was removed or replaced during the login, or one appeared between steps 1 and 4 under a name that was free |
+| `committed-not-active` | as for `replace` |
 
 ### Prompt (kind 2)
 
@@ -1115,9 +1122,9 @@ the message itself, and neither the code nor the message ever contains owner inp
 | `17` | `already-initialized` | `init`, `import`: the directories already hold a vault, or files init did not write; nothing was changed. Raised after the reveal, the message says to discard the recovery key shown |
 | `18` | `passphrase-rejected` | `init`, `approver add`, `export`, `import`, `recovery unlock`: a chosen passphrase broke a rule; the message names the rule, never the input |
 | `19` | `init-failed` | `init`: a write failed; the message names the step, says to re-run `init`, which discards the unfinished vault, and says to discard the recovery key shown (at step 9, where the outcome is unknown, to keep it until the re-run decides) |
-| `20` | `name-taken` | `add`: the name is already in the manifest, healthy or damaged; `add` never overwrites; `login`: the name holds a record that is damaged or is not an OAuth account record |
+| `20` | `name-taken` | `add`: the name is already in the manifest, healthy or damaged; `add` never overwrites; `login`: the name holds a record that is damaged or is not an OAuth account record, or was taken after its code was redeemed |
 | `21` | `credential-invalid` | `add`, `replace`, `rm`: the name, an origin or the material breaks its rule; `login`: the name, a scope or an origin breaks its rule or the client's provider definition; the message names the rule, never a typed byte |
-| `22` | `vault-write-failed` | `add`, `replace`, `rm`, `recipient remove`, `login`: the vault write failed; `approver add`, `approver remove`: the approval state did not [read back](approval-signers.md#reading-the-approval-state-back) before any prompt, or the approver change failed; the message says whether it may have committed |
+| `22` | `vault-write-failed` | `add`, `replace`, `rm`, `recipient remove`, `login`: the vault write failed; `login`: the account record under the name changed during the login, or one appeared before its code was redeemed; `approver add`, `approver remove`: the approval state did not [read back](approval-signers.md#reading-the-approval-state-back) before any prompt, or the approver change failed; the message says whether it may have committed |
 | `23` | `unknown-credential` | `replace`, `rm`: the manifest holds no credential of that name |
 | `24` | `credential-in-use` | `replace`, `rm`: a route of the active config uses the name and would not activate after the change, or the record is an OAuth account record's client record; the message names each route and, for `replace`, why, or the account record; `login`: a route that uses the account record would not activate with the requested origins |
 | `25` | `random-source-failed` | `caller-token`: the operating system's random source failed; no token was made; `login`: it failed while making the verifier or the state, before any notice |
