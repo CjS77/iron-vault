@@ -1,6 +1,6 @@
 # Rust workspace review — initial architecture overview
 
-Review date: 2026-11-28. Reviewer: GPT-6 with six delegated review agents. Baseline: `d4ac6625ea71d96449dbe1bd30c0653aaf2d96c5` (initially clean working tree).
+Review dates: 2026-11-28–30. Reviewer: GPT-6 with six delegated review agents. Baseline: `d4ac6625ea71d96449dbe1bd30c0653aaf2d96c5` (initially clean working tree).
 
 Iron Vault is a local credential-injecting proxy. Its mission is to let callers use provider credentials without possessing them. Correctness therefore includes refusing unauthorized egress, protecting secret memory, preserving authorization across crashes, and maintaining independent recovery paths.
 
@@ -16,4 +16,4 @@ Reports link to separate remediation guides with evidence, consequences, smalles
 
 Crate aggregates use unweighted file/module means; project scores use unweighted means of six crate scores. High-severity findings remain visible independently of averages. No production fixes or specification changes are part of this review.
 
-Review tracking: K-439 on the local Kanban board. Final findings and validation are in [the project report](01-project-report.md).
+Current baseline: `9c32432cc1203f02f510502f6be3305126d62264`. Rust source, manifests, README and design are unchanged from the initial baseline; intervening commits contain review documents. Earlier attempts were interrupted by usage limits. Following the user’s restriction, all further writes are confined to this report directory; no code, Kanban, build outputs or other report folders are changed. Final findings are in [the project report](01-project-report.md); evidence is in [validation](03-validation.md).
