@@ -157,7 +157,43 @@ async fn a_removal_aborted_during_its_write_is_still_recorded_once() {
     assert_eq!(change_events(&logs, &key), ["recipient.added", "recipient.removed"]);
 }
 
-/// Checks that the last of `key`'s change events says the task that wrote `change` ended without a result.
+/// `serve` drops its runtime when it returns. The drop waits for the write, so it must neither deadlock with it nor lose
+/// its event.
+#[test]
+fn dropping_the_runtime_during_a_write_waits_for_it_and_its_event() {
+    let (logs, fixture, fs) = (captured_logs(), Fixture::new(), GatedFs::default());
+    let (_, key) = RecoveryKey::generate();
+    let start = || tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let runtime = start();
+    let (service, release) = runtime.block_on(async {
+        let service = ready_on(&fixture, fs.clone()).await;
+        let (armed, on_armed) = oneshot::channel();
+        let (adding, added) = (Arc::clone(&service), key.clone());
+        tokio::spawn(async move { add(&adding, added, || armed.send(fs.arm(READ_BACK)).unwrap()).await.map(drop) });
+        let (reached, release) = tokio::time::timeout(WAIT, on_armed).await.unwrap().unwrap();
+        tokio::time::timeout(WAIT, reached).await.unwrap().unwrap();
+        (service, release)
+    });
+
+    let (dropped, on_dropped) = mpsc::channel();
+    let dropping = std::thread::spawn(move || {
+        drop(runtime);
+        dropped.send(()).unwrap();
+    });
+    assert!(
+        on_dropped.recv_timeout(Duration::from_millis(200)).is_err(),
+        "the drop did not wait"
+    );
+    assert!(change_events(&logs, &key).is_empty());
+    release.send(()).unwrap();
+    on_dropped.recv_timeout(WAIT).unwrap();
+    dropping.join().unwrap();
+
+    assert_eq!(change_events(&logs, &key), ["recipient.added"]);
+    assert!(start().block_on(enrolled(&service, &key)));
+}
+
+/// Checks that `key` has one `recipient.change-failed`, which says the task that wrote `change` ended without a result.
 fn assert_task_ended(logs: &Captured, key: &RecipientKey, change: &str) {
     let failed: Vec<_> = logs
         .events("recipient.change-failed")
