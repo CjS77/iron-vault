@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use http::StatusCode;
 use iron_vault_kinds::{OAuthClient, RefreshMarker};
-use iron_vault_policy::{CheckedProviderRequest, ProviderDefinition};
+use iron_vault_policy::{CheckedProviderRequest, ProviderDefinition, RawQuery};
 
 use super::*;
 use crate::service_catalog::tests::account;
@@ -213,12 +213,13 @@ async fn a_stream_of_401s_refreshes_at_most_once_per_minimum_retry_interval() {
 }
 
 #[test]
-fn debug_of_an_admitted_request_hides_its_header_values_and_records() {
+fn debug_of_an_admitted_request_hides_its_query_header_values_and_records() {
     let sources = oauth_sources();
     let token = bearer();
+    let query = "qname-7c1e=qvalue-9f2b&k=%5Aescaped";
     let request = head(
         "GET",
-        "/mail/users/me/messages",
+        &format!("/mail/users/me/messages?{query}"),
         &[("Proxy-Authorization", token.as_str()), ("X-Note", MARKER)],
     );
 
@@ -231,9 +232,11 @@ fn debug_of_an_admitted_request_hides_its_header_values_and_records() {
     )
     .unwrap();
 
+    assert_eq!(admitted.authorized.query().map(RawQuery::as_str), Some(query));
+    assert!(admitted.headers.iter().any(|(_, value)| value.as_bytes() == MARKER.as_bytes()));
     assert_hides_marker(&admitted);
-    let debug = format!("{admitted:?}");
-    [REFRESH_TOKEN, CLIENT_SECRET]
+    let hidden = ["qname-7c1e", "qvalue-9f2b", "%5Aescaped", "Zescaped", REFRESH_TOKEN, CLIENT_SECRET];
+    [format!("{admitted:?}"), format!("{admitted:#?}")]
         .iter()
-        .for_each(|secret| assert!(!debug.contains(secret), "{debug}"));
+        .for_each(|debug| hidden.iter().for_each(|text| assert!(!debug.contains(text), "{debug}")));
 }

@@ -111,7 +111,8 @@ pub struct Identified {
 /// A request admission accepted: authorized, sanitized and charged, with its credential record looked up. Only
 /// [`build`] turns it into a [`Prepared`], after [`acquire`] for an OAuth account record.
 ///
-/// The headers may hold caller secrets, so it has no `Clone`, and its `Debug` is the redacted `Debug` of each part.
+/// The headers and the query may hold caller secrets, so it has no `Clone`, and its `Debug` is the `Debug` of each part,
+/// none of which shows a header value, the query or a record's material.
 #[derive(Debug)]
 pub struct Admitted<'s> {
     route: &'s RouteConfig,
