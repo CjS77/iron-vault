@@ -35,7 +35,6 @@ Out of scope:
   common to both.
 - **Development mode.** The helper needs a TPM device and a system account. A dev-mode build offers only
   `software` approvers, as now.
-- **Windows and macOS**, whose platform providers are a later phase.
 
 ## The adapter
 
@@ -59,10 +58,9 @@ dictionary-attack counter that every PIN-protected key on the machine shares ([�
 says the same of containers). Option (c) has the same exposure, adds a parser of another program's output on the
 security path, and needs the PIN on a pipe or in a file the tool reads.
 
-[§4](iron-vault-specification.md#4-installation-and-ownership)'s Linux row names "an in-service adapter with a TPM
-PIN in a later phase". That is the unlock PIN, not this one, and §4 names no adapter for approval signing. This helper
-is the Linux adapter for approval signing; whether §4's row should name it is
-[open question 6](#open-questions).
+[§4](iron-vault-specification.md#4-installation-and-ownership)'s key integration names "an in-service adapter with a
+TPM PIN in a later phase". That is the unlock PIN, not this one, and §4 names no adapter for approval signing. This
+helper is the Linux adapter for approval signing; whether §4 should name it is [open question 6](#open-questions).
 
 The helper is the service's adapter, not a second authority: it holds no state, makes no decision about a config, and
 signs only the three fixed payloads [below](#what-the-helper-signs), each only under a PIN the owner typed. The service
@@ -671,6 +669,6 @@ All six were decided by the owner on 2026-11-11, who accepted the default of eac
    ([Offered](#the-helper-process)). The package declares `Recommends: tpm-udev` ([linux-package.md](linux-package.md#tpm-signing-helper)): it owns the group and
    the rule. The `libtss2-esys` and `libtss2-tctildr` packages the helper links `Depend:` on it, so it is always installed and the
    `tss` group always exists; the recommendation states the package's own need.
-6. **§4's Linux row.** It names the unlock adapters and "an in-service adapter with a TPM PIN in a later phase", and no
-   adapter for approval signing. *Decided (owner, 2026-11-11):* no spec edit in this ticket. That later unlock PIN, if it
-   comes, should go through a helper too, since §14 keeps the service account away from the TPM.
+6. **§4's key integration.** It names the unlock adapters and "an in-service adapter with a TPM PIN in a later
+   phase", and no adapter for approval signing. *Decided (owner, 2026-11-11):* no spec edit in this ticket. That later
+   unlock PIN, if it comes, should go through a helper too, since §14 keeps the service account away from the TPM.

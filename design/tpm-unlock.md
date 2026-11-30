@@ -6,7 +6,7 @@ which recipient role it enrols, how a portable machine gets its second secret, w
 does, how power loss affects the TPM's dictionary-attack state, and what the release check must show. The passphrase
 and the offline recovery key stay as they are: TPM unlock adds a way in, it replaces none.
 
-The owner confirmed these decisions on 2026-11-11. The specification follows them: §4's Linux row and §14's TPM
+The owner confirmed these decisions on 2026-11-11. The specification follows them: §4's key integration and §14's TPM
 unlock bullets and method table in [`iron-vault-specification.md`](iron-vault-specification.md), the "TPM unlock
 binding" and "Host unlock handoff" gates in [`implementation-specification.md`](implementation-specification.md), and
 the service unit in [linux-package.md](linux-package.md#service-unit).
@@ -27,7 +27,6 @@ Out of scope:
   and the [`unseal_failed` outcome](#reporting-a-failed-unseal) reach it too.
 - **The TPM approval signer** (EP-33). §14 keeps the approval key separate from the unlocking key; nothing here signs.
 - **A TPM PIN.** The chosen adapter has none ([Portable machines](#portable-machines-and-the-second-secret)).
-- **Windows and macOS**, whose platform providers are a later phase.
 - **Signed PCR 11 policies and `systemd-pcrlock`**, which could survive Secure Boot updates
   ([Firmware and Secure Boot updates](#firmware-and-secure-boot-updates)); the implementation spec defers them.
 
@@ -136,8 +135,8 @@ is accepted. The `--host-unlock` flag of `init` becomes visible in a default bui
 `Development` stays excluded: it runs as the invoking user, with no root-owned handoff unit to trust.
 
 Role code 4, `tpm`, stays reserved, still refused by the decoder. It is for a TPM the service opens itself: a later
-in-service adapter with a TPM PIN, or the Windows platform provider. Such a role would be "configured" by something the
-service can see, such as a sealed object in its state directory, which a host-held blob is not.
+in-service adapter with a TPM PIN. Such a role would be "configured" by something the service can see, such as a sealed
+object in its state directory, which a host-held blob is not.
 
 **Alternative: a separate `tpm` role.** Accept code 4 for the package and `host-unlock` for Compose, with
 `init --tpm` and `recipient add --tpm`. The two would be the same key kind, sealed by the same tool and read from the
