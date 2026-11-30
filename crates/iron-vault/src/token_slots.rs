@@ -9,13 +9,21 @@
 //!
 //! ```text
 //! acquire(account, client)
-//!   │ the record or its slot needs login ───────────────────── NeedsLogin(cause)
-//!   │ the set is closed ────────────────────────────────────── TokenUnavailable
-//!   │ rotation = "always" ──────────────────────────────────── the rotation transaction (rotation.rs)
-//!   │ a token with more than the refresh margin left ───────── that token
-//!   │ the last attempt started within the minimum retry interval ── a still-valid token, else TokenUnavailable
+//!   │ not an account record of this client ──────────────────────────── TokenUnavailable
+//!   │ a marked record with no slot ──────────────────────────────────── NeedsLogin(cause)
+//!   │ the set is closed, or the record was pruned ───────────────────── TokenUnavailable
+//!   │ wait for the slot's mutex
+//!   │ the set has closed ────────────────────────────────────────────── TokenUnavailable
+//!   │ the slot learnt why it needs login ────────────────────────────── NeedsLogin(cause)
+//!   │ a marked record whose slot has no refresh token ───────────────── NeedsLogin(cause)
+//!   │ a token with more than the refresh margin left, not held back ─── that token
+//!   │ rotation = "always" ───────────────────────────────────────────── the rotation transaction (rotation.rs), with its own retry check
+//!   │ the last attempt started within the minimum retry interval ────── a still-valid token, else TokenUnavailable
 //!   ▼ one refresh, under the slot's mutex: acquires that arrive meanwhile wait, then use its token
 //! ```
+//!
+//! An answer from below the last needs-login check is returned only if the set is still open. If it has closed by then,
+//! the slot's tokens are dropped and the answer is `TokenUnavailable`.
 //!
 //! A marked record needs login unless its slot holds a refresh token of its own. A serving snapshot lends a marked record
 //! only when a failed completion write left its slot holding the access token back as the config check ran
@@ -108,7 +116,9 @@ struct SlotState {
     /// Whether the provider's answer carried the refresh token waiting for a write, which `credential.refreshed`
     /// reports once a retried write stores it.
     rotated: bool,
-    /// Whether a rotating refresh request was sent and its acquire dropped before the answer was read.
+    /// Whether a rotating refresh's exchange started and has not ended, whether or not its request was sent: it is still
+    /// running, or it was dropped. The exchange runs under the slot's mutex, so an acquire that finds this set knows it was
+    /// dropped.
     in_flight: bool,
     /// When the last refresh attempt started, whatever its outcome.
     last_attempt: Option<Instant>,
@@ -177,10 +187,22 @@ impl TokenSlots {
     /// Returns an access token for the account record `account`, whose client record is `client`, refreshing it
     /// through `provider` when the slot holds none worth using.
     ///
-    /// Refused with [`AcquireRefusal::NeedsLogin`] when the record's refresh marker is set and its slot holds no refresh
-    /// token of its own, or its slot learnt that the provider refused its refresh token or left a rotation uncertain.
-    /// Refused with [`AcquireRefusal::TokenUnavailable`] when `account` is not an account record of `client`, the set is
-    /// closed, or the record is not one the last [`retain`](Self::retain) kept.
+    /// Before it looks for a token, it checks for a refusal in this order:
+    ///
+    /// 1. [`AcquireRefusal::TokenUnavailable`] when `account` is not an account record of `client`.
+    /// 2. [`AcquireRefusal::NeedsLogin`] when the record's refresh marker is set and it has no slot, even if the set is
+    ///    closed or the record was pruned.
+    /// 3. [`AcquireRefusal::TokenUnavailable`] when the set is closed, or the record was pruned: it is not one the last
+    ///    [`retain`](Self::retain) kept.
+    /// 4. After waiting for the slot's mutex, [`AcquireRefusal::TokenUnavailable`] when the set has closed.
+    /// 5. [`AcquireRefusal::NeedsLogin`] when the slot learnt that the provider refused its refresh token or left a
+    ///    rotation uncertain.
+    /// 6. [`AcquireRefusal::NeedsLogin`] when the record's refresh marker is set and its slot holds no refresh token of
+    ///    its own.
+    ///
+    /// After these checks, it is refused with [`AcquireRefusal::TokenUnavailable`] when neither the slot nor a refresh
+    /// gives a token it may use, and with [`AcquireRefusal::NeedsLogin`] when the slot learns a cause. If the set has
+    /// closed by then, the answer is [`AcquireRefusal::TokenUnavailable`] whatever the outcome was.
     pub async fn acquire(
         &self,
         account: &CredentialRecord,

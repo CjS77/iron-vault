@@ -4,6 +4,7 @@
 //!
 //! ```text
 //! a refresh is due, rotation = "always"
+//!   │ an earlier exchange started and was dropped ───────────────── NeedsLogin(uncertain)
 //!   │ the service-wide lock is busy ─────────────────────────────── a still-valid token, else TokenUnavailable
 //!   │ a held-back token: retry the completion write ─── fails ───── TokenUnavailable
 //!   │ the request check refuses ─────────────────────────────────── a still-valid token, else TokenUnavailable
@@ -97,7 +98,8 @@ impl TokenSlots {
         now: Instant,
     ) -> Result<AcquiredToken, AcquireRefusal> {
         if state.in_flight {
-            // An acquire dropped while its request was out (a caller that went away) may have had the token retired.
+            // An earlier exchange started and was dropped (its caller went away), whether or not its request was sent. The
+            // slot can't tell which, so the provider may have retired the token.
             return Err(learn_needs_login(slot, state, pair, NeedsLoginCause::Uncertain));
         }
         let Some(locked) = self.try_lock_writer() else {
