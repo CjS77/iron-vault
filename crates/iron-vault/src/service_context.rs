@@ -306,8 +306,9 @@ pub struct ServiceContext<F = OsFs> {
     import_slot: Arc<Mutex<()>>,
     /// How many `lock` calls are waiting for the service-wide lock. An approval at a prompt ends while it is non-zero.
     lock_requests: watch::Sender<usize>,
-    /// Shared for the same reason as `service_wide`: the task that settles a check, and init's write task, own their
-    /// guards, so a dropped caller can neither strand Checking nor release the lock while the task still writes.
+    /// Shared for the same reason as `service_wide`: the task that settles a check, and the write tasks of `init`,
+    /// `import` and `add`, own their guards, so a dropped caller can neither strand Checking nor release the lock while
+    /// the task still writes.
     inner: Arc<Mutex<Inner>>,
     /// The time every record this context writes is stamped with.
     clock: Arc<dyn WallClock>,

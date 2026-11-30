@@ -28,6 +28,7 @@ use std::sync::Arc;
 use iron_vault_kinds::CredentialMaterial;
 use iron_vault_policy::{CredentialKind, CredentialName, RouteName};
 use iron_vault_store::{PermittedOrigins, RecordId, StoreFs, Vault, VaultError, VaultIdentity};
+use tokio::sync::OwnedMutexGuard;
 
 use super::{Inner, ServiceContext, ServiceLocks};
 use crate::audit::AuditEvent;
@@ -139,43 +140,52 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
         material: CredentialMaterial,
         origins: PermittedOrigins,
     ) -> Result<RecordId, VaultChangeRefusal> {
-        let _service_wide = self.service_wide.try_lock().map_err(|_| VaultChangeRefusal::Busy)?;
-        let mut inner = self.inner.lock().await;
+        let service_wide = Arc::clone(&self.service_wide)
+            .try_lock_owned()
+            .map_err(|_| VaultChangeRefusal::Busy)?;
+        let inner = Arc::clone(&self.inner).lock_owned().await;
         let identity = match &inner.identity {
             Some(identity) if inner.state.admin_allows(AdminOperation::VaultChange) => Arc::clone(identity),
             _ => return Err(VaultChangeRefusal::WrongState(inner.state)),
         };
-        // `add` refuses an account record, the one kind that names another record.
-        let summary = RecordSummary::of(&material, &origins, |_| None);
-        let written = self.write_on_blocking_pool(identity, name.clone(), material, origins).await;
-        match written {
-            Written::Added(record_id) => {
-                log_added(&name, record_id, &summary);
-                show_healthy(&mut inner, name, record_id, summary);
-                Ok(record_id)
-            }
-            Written::AddedUncertain(record_id) => {
-                log_added(&name, record_id, &summary);
-                show_healthy(&mut inner, name, record_id, summary);
-                Err(VaultChangeRefusal::Uncertain { present: Some(true) })
-            }
+        let record = NewRecord { name, material, origins };
+        match self.add_on_blocking_pool((service_wide, inner), identity, record).await {
+            Written::Added(record_id) => Ok(record_id),
+            Written::AddedUncertain(_) => Err(VaultChangeRefusal::Uncertain { present: Some(true) }),
             Written::Refused(refusal) => Err(refusal),
         }
     }
 
-    /// Opens a fresh vault, adds the record and drops the vault, on the blocking pool, since it reads, decrypts and
-    /// fsyncs vault files. If this future is dropped first, the task still runs to its end.
-    async fn write_on_blocking_pool(
+    /// Adds `record` through a fresh vault on the blocking pool, since it reads, decrypts and fsyncs vault files.
+    ///
+    /// The task owns `held`, both guards, and waits for no other task, so nothing blocked on them can block it. If this
+    /// future is dropped first, as `abort_all` does at shutdown, the task still runs to its end, and no approval, other
+    /// vault write or config check can start while it writes.
+    ///
+    /// The task logs and lists the new record itself, while it holds the guards. A dropped caller would do neither, so
+    /// the vault would hold a credential with no audit event, which `list`, `replace` and `rm` would not find until the
+    /// next config check.
+    async fn add_on_blocking_pool(
         &self,
+        held: (OwnedMutexGuard<()>, OwnedMutexGuard<Inner>),
         identity: Arc<VaultIdentity>,
-        name: CredentialName,
-        material: CredentialMaterial,
-        origins: PermittedOrigins,
+        record: NewRecord,
     ) -> Written {
         let (locks, setup) = (Arc::clone(&self.locks), Arc::clone(&self.setup));
-        tokio::task::spawn_blocking(move || add_record(&locks, &setup.fs, identity, NewRecord { name, material, origins }, |_| Ok(())))
-            .await
-            .unwrap_or(Written::Refused(VaultChangeRefusal::Uncertain { present: None }))
+        tokio::task::spawn_blocking(move || {
+            let (_service_wide, mut inner) = held;
+            let name = record.name.clone();
+            // `add` refuses an account record, the one kind that names another record.
+            let summary = RecordSummary::of(&record.material, &record.origins, |_| None);
+            let written = add_record(&locks, &setup.fs, identity, record, |_| Ok(()));
+            if let Written::Added(record_id) | Written::AddedUncertain(record_id) = written {
+                log_added(&name, record_id, &summary);
+                show_healthy(&mut inner, name, record_id, summary);
+            }
+            written
+        })
+        .await
+        .unwrap_or(Written::Refused(VaultChangeRefusal::Uncertain { present: None }))
     }
 }
 

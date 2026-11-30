@@ -13,23 +13,29 @@ mod common;
 
 use std::fs;
 use std::sync::Arc;
+use std::time::Duration;
 
 use common::WAIT;
 use common::approval_harness::{APPROVAL_PASSPHRASE, Fixture, WRONG_PASSPHRASE, approval_passphrase, captured_logs, get};
 use common::gated_fs::GatedFs;
 use iron_vault::service_context::{ApprovalEnd, CredentialChanged, DenialKind, PresenceRefusal, ServiceContext, VaultChangeRefusal};
-use iron_vault::service_state::{ServiceState, UnavailableReason};
+use iron_vault::service_state::{ServiceEvent, ServiceState, UnavailableReason};
 use iron_vault::serving_snapshot::{Admission, ServingSnapshot};
 use iron_vault::vault_change_check::PlannedChange;
 use iron_vault_kinds::CredentialMaterial;
 use iron_vault_policy::Port;
-use iron_vault_store::{ApproverId, PermittedOrigins, SoftwareSigner, StoreFs, UtcSecond, seal_signer_key_for_tests};
+use iron_vault_store::{ApproverId, PermittedOrigins, SoftwareSigner, StateFileName, StoreFs, UtcSecond, seal_signer_key_for_tests};
 
 /// Adds `old_key`, which no route uses.
 async fn add_unused<F: StoreFs + Send + Sync + 'static>(service: &ServiceContext<F>) {
+    add_named(service, "old_key").await;
+}
+
+/// Adds the static credential `name`, which no route uses.
+async fn add_named<F: StoreFs + Send + Sync + 'static>(service: &ServiceContext<F>, name: &str) {
     let origins = PermittedOrigins::new([("old.example".parse().unwrap(), Port::HTTPS)].into()).unwrap();
     let material = CredentialMaterial::Static { key: "old-secret".into() };
-    service.add_credential("old_key".parse().unwrap(), material, origins).await.unwrap();
+    service.add_credential(name.parse().unwrap(), material, origins).await.unwrap();
 }
 
 fn remove(name: &str) -> PlannedChange {
@@ -332,4 +338,56 @@ async fn a_change_aborted_during_its_config_check_still_settles_out_of_checking(
         .collect();
     assert_eq!(names, ["fx_key"]);
     assert_eq!(get(&fixture, "fx").await.status, 200);
+}
+
+/// An `add` aborted just before its manifest commits keeps both locks until its write ends: the blocking task owns them.
+/// The task also lists and logs the new credential, so both happen although nothing awaits its result.
+#[tokio::test]
+async fn an_add_aborted_during_its_write_holds_the_locks_until_it_is_stored_and_logged_once() {
+    // Every test logs into one buffer, so this test's credential has a name of its own.
+    const NAME: &str = "aborted_add_key";
+    let logs = captured_logs();
+    let added = || {
+        logs.events("credential.added")
+            .iter()
+            .filter(|event| event["credential"] == NAME)
+            .count()
+    };
+    let fixture = Fixture::new().await;
+    let fs = GatedFs::default();
+    let service = fixture.ready_on(fs.clone()).await;
+    let (reached, release) = fs.arm(StateFileName::manifest().temp_name());
+    let adding = tokio::spawn({
+        let service = Arc::clone(&service);
+        async move { add_named(&service, NAME).await }
+    });
+    tokio::time::timeout(WAIT, reached).await.unwrap().unwrap();
+
+    adding.abort();
+    let aborted = tokio::time::timeout(WAIT, adding).await.unwrap();
+    assert!(aborted.unwrap_err().is_cancelled());
+    // Busy is answered before the plan waits for the context mutex, which the write holds too, so the time limit only
+    // bounds a plan that finds the service-wide lock free.
+    let planned = tokio::time::timeout(WAIT, service.plan_vault_change(remove("fx_key")))
+        .await
+        .unwrap();
+    assert!(matches!(planned, Err(VaultChangeRefusal::Busy)));
+    assert!(
+        tokio::time::timeout(Duration::ZERO, service.state()).await.is_err(),
+        "the write holds the context mutex"
+    );
+    assert_eq!(added(), 0, "the add has not committed");
+    release.send(()).unwrap();
+
+    let names = || async {
+        let listed = tokio::time::timeout(WAIT, service.list()).await.unwrap().unwrap();
+        listed.into_iter().map(|standing| standing.name.to_string()).collect::<Vec<_>>()
+    };
+    assert_eq!(names().await, [NAME, "fx_key"]);
+    assert_eq!(added(), 1);
+    // The config check opens the vault from disk, so what it lists is what the write stored.
+    let reloaded = tokio::time::timeout(WAIT, service.recheck(ServiceEvent::Reload)).await.unwrap();
+    assert_eq!(reloaded.unwrap(), ServiceState::Ready);
+    assert_eq!(names().await, [NAME, "fx_key"]);
+    assert_eq!(added(), 1, "{}", logs.text());
 }
