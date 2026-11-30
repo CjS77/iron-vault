@@ -19,9 +19,10 @@ use tokio::time::Instant;
 
 use super::{BindingDigest, MigrationChallenge, MigrationOperation, MigrationRefusal};
 
-/// A challenge is already pending, so no other is issued. The exchange ends with `busy` and records no migration event.
+/// No challenge is issued, because the service-wide lock is held when the exchange tries it (step 2) or a challenge is
+/// already pending (step 5). The exchange ends with `busy` and records no migration event.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
-#[error("a migration challenge is already pending")]
+#[error("another operation holds the service-wide lock, or a migration challenge is already pending; try again")]
 pub struct ChallengeBusy;
 
 /// The slot holding at most one pending migration challenge.

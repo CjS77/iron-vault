@@ -137,7 +137,7 @@ pub enum MigrationRefusal {
         /// The helper's status label.
         status: &'static str,
     },
-    /// A challenge is already pending, so no other is issued.
+    /// The service-wide lock is held, or a challenge is already pending, so no challenge is issued.
     #[error(transparent)]
     Busy(#[from] ChallengeBusy),
 }

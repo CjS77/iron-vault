@@ -211,6 +211,14 @@ async fn an_expired_challenge_blocks_issue_until_it_is_taken() {
 }
 
 #[test]
+fn busy_names_both_the_service_wide_lock_and_a_pending_challenge() {
+    assert_eq!(
+        MigrationRefusal::Busy(ChallengeBusy).to_string(),
+        "another operation holds the service-wide lock, or a migration challenge is already pending; try again"
+    );
+}
+
+#[test]
 fn issue_is_allowed_again_after_take_or_retire() {
     let now = Instant::now();
     let mut pending = PendingMigration::new(now);
