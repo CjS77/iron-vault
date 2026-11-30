@@ -411,8 +411,9 @@ fn admit_from<'s>(
     let authorized = authorize_request(policy, &caller, &method, &target)
         .inspect_err(|refusal| identified.route = refused_route(policy, refusal))
         .map_err(|refusal| needs_login(sources, refusal))?;
-    // Looked up before sanitizing, so every later refusal can name the route and credential, and before the charge, so
-    // nothing that can fail runs after it except the record lookup and the steps after it.
+    // The route is looked up before sanitizing, so every later refusal can name the route and credential, and before the
+    // charge, because this lookup can fail. A request that reaches the charge has had no record looked up. After the
+    // charge, only that record lookup and the steps after it, such as resolving the credential, can fail.
     let route = selected_route(policy, &authorized)?;
     identified.route = Some(selected(authorized.route(), route));
     let mut headers = sanitize(headers, &token_header(policy, tags.listener())?)?;

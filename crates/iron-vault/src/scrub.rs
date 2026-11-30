@@ -231,7 +231,9 @@ impl fmt::Debug for Scrubber<'_> {
 /// matching rule. Header names are not scrubbed: a secret in a name is implausible, and rewriting names would change
 /// semantics. A value that is not UTF-8 is scrubbed as bytes. `Location` is scrubbed like any other header.
 ///
-/// The relay rewrites `Location` before this call, so the scrub is the last transform on every emitted byte.
+/// The relay rewrites `Location` before this call, so the value it sends is scrubbed. Later steps add nothing from the
+/// upstream's response: [`rewrite_headers`](crate::content_coding::rewrite_headers) only removes headers or adds fixed
+/// text, and hyper adds only connection and framing headers and, if there is none, a `Date` from its clock.
 pub fn scrub_headers(headers: &mut HeaderMap, patterns: &ScrubPatterns) -> u64 {
     scrub_header_values(headers, || Scrubber::new(patterns))
 }

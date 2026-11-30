@@ -84,8 +84,9 @@ pub(super) fn relay(
     // A scrub may replace bytes, so a scrubbed body is changed even when no coding is: its length and integrity headers
     // could no longer be trusted, and its strong `ETag` no longer promises byte identity.
     let body_changed = coding.is_some() || emitted.is_some() || !context.patterns.is_empty();
-    // A response with no body gets the headers its `GET` would, so `Content-Encoding` and `Content-Length` describe that
-    // body; with nothing to decode or encode it needs neither a decoder nor an encoder.
+    // A response with no body gets the headers its `GET` would: `Content-Encoding` describes that body, and
+    // `Content-Length` is dropped if that body would be changed. With nothing to decode or encode it needs neither a
+    // decoder nor an encoder.
     rewrite_headers(&mut headers, emitted, body_changed);
     let codings = match has_no_body(context.method == Method::Head, status) {
         true => BodyCodings::default(),
