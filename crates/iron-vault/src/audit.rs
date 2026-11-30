@@ -14,7 +14,10 @@
 //! Each event is a struct whose fields are domain types, and its [`AuditEvent::emit`] makes one `tracing` call under
 //! [`AUDIT_TARGET`] with its event name, its level, a fixed message and exactly its own fields, each turned into a
 //! `&str`, `u64` or `bool`. A header value, a URL or a library error's text has no field to go into. Every value from a
-//! fixed vocabulary is written as a snake_case label from this module, never as a type's `Debug` output. The record's
+//! fixed vocabulary is written as a fixed label, never as a type's `Debug` output; the
+//! [field rules](../../../design/audit-logging.md#field-rules) call for snake_case. Some labels come from this module and
+//! others from the code that defines the vocabulary, such as the store's
+//! [`RecordDamage`](iron_vault_store::RecordDamage), so changing a label there changes the records too. The record's
 //! constant fields are the formatter's job ([`crate::logging::RecordFormat`]), so no event may use one of
 //! [`CONSTANT_FIELDS`] as a field name.
 
