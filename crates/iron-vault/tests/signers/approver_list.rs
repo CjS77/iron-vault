@@ -10,7 +10,6 @@ use std::sync::Arc;
 use common::approval_harness::{Answer, Fixture, converse_switching, error_code, read_frame, send, serve_admin};
 use iron_vault::admin::protocol::{AdminRequest, AdminResponse, ApproverEntry, ErrorCode, Frame, ProposedConfig};
 use iron_vault::deployment::DeploymentProfile;
-use iron_vault::hardening::MemoryProtection;
 use iron_vault::logging::LogSwitch;
 use iron_vault::path_metadata::invoking_user;
 use iron_vault_store::{ApproverId, OsFs, UtcSecond};
@@ -63,7 +62,7 @@ async fn the_active_marker_follows_a_new_approval() {
 async fn the_list_is_refused_while_locked() {
     let fixture = Fixture::new().await;
     let log = LogSwitch::stdout_for_tests(invoking_user().unwrap()).unwrap();
-    let service = Arc::new(fixture.start_as(OsFs, log, DeploymentProfile::Development, MemoryProtection::Unsupported));
+    let service = Arc::new(fixture.start_as(OsFs, log, DeploymentProfile::Development, common::unprotected_memory()));
     let (path, _stop) = serve_admin(&service);
 
     let response = request(&path, AdminRequest::ApproverList).await;

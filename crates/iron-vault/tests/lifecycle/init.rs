@@ -105,7 +105,7 @@ impl Fixture {
     }
 
     fn context(&self) -> ServiceContext {
-        self.context_as(DeploymentProfile::Development, MemoryProtection::Unsupported)
+        self.context_as(DeploymentProfile::Development, common::unprotected_memory())
     }
 
     /// The service as a `profile` install whose hardening left `memory`.
@@ -954,9 +954,11 @@ async fn assert_memory_refused(profile: DeploymentProfile, memory: MemoryProtect
 
 #[tokio::test]
 async fn a_protected_install_without_locked_memory_refuses_init_before_any_prompt_or_write() {
-    let unavailable = MemoryProtection::Unavailable(LockUnavailable::LimitTooLow { limit_bytes: 65_536 });
+    let lock_failed = MemoryProtection::Unavailable(LockUnavailable::LockFailed {
+        error: "Cannot allocate memory".to_owned(),
+    });
     for profile in [DeploymentProfile::Protected, DeploymentProfile::Container] {
-        for memory in [unavailable.clone(), MemoryProtection::Unsupported] {
+        for memory in [common::unprotected_memory(), lock_failed.clone()] {
             for host_unlock in [false, true] {
                 assert_memory_refused(profile, memory.clone(), host_unlock).await;
             }

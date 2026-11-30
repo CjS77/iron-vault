@@ -33,7 +33,6 @@ use common::recipient_harness;
 use common::tpm_helper::serve_real;
 use iron_vault::admin::protocol::{AdminRequest, AdminResponse, ErrorCode, Frame, OwnerInput, RequestedOrigin, RequestedSignerKind};
 use iron_vault::deployment::DeploymentProfile;
-use iron_vault::hardening::MemoryProtection;
 use iron_vault::logging::LogSwitch;
 use iron_vault::path_metadata::invoking_user;
 use iron_vault::service_context::ServiceContext;
@@ -121,7 +120,7 @@ async fn unenrolled(max_tries: u32) -> Machine {
     let software = fixture.approver_id();
     serve_real(&fixture.path("helper.sock"), helper_binary(), tcti());
     let log = LogSwitch::stdout_for_tests(invoking_user().unwrap()).unwrap();
-    let service = fixture.start_as(OsFs, log, DeploymentProfile::Development, MemoryProtection::Unsupported);
+    let service = fixture.start_as(OsFs, log, DeploymentProfile::Development, common::unprotected_memory());
     let service = Arc::new(service.with_tpm_socket(fixture.path("helper.sock")));
     service.enter_checking(identity()).await.unwrap();
     let (path, stop) = serve_admin(&service);
@@ -560,7 +559,7 @@ async fn a_recorded_tcti_trace_holds_neither_the_pin_nor_the_authorization_value
     let trace = fixture.path("trace.log");
     serve_traced(&fixture.path("helper.sock"), &trace);
     let log = LogSwitch::stdout_for_tests(invoking_user().unwrap()).unwrap();
-    let service = fixture.start_as(OsFs, log, DeploymentProfile::Development, MemoryProtection::Unsupported);
+    let service = fixture.start_as(OsFs, log, DeploymentProfile::Development, common::unprotected_memory());
     let service = Arc::new(service.with_tpm_socket(fixture.path("helper.sock")));
     service.enter_checking(identity()).await.unwrap();
     let (path, _stop) = serve_admin(&service);

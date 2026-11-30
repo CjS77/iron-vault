@@ -42,7 +42,7 @@ use iron_vault::admin::socket::AdminSocket;
 use iron_vault::attempt_limit::FAILURE_THRESHOLD;
 use iron_vault::config_check::UpstreamSettings;
 use iron_vault::deployment::{DeploymentProfile, PasswdSource};
-use iron_vault::hardening::{CoreDumps, HardeningReport, LockUnavailable, MemoryProtection};
+use iron_vault::hardening::{CoreDumps, HardeningReport, MemoryProtection};
 use iron_vault::listener_failure::{ListenerFailure, ListenerFailureReason};
 use iron_vault::migration_authorization::{MigrationOperation, MigrationRefusal};
 use iron_vault::path_metadata::invoking_user;
@@ -269,7 +269,7 @@ rate_limit = {{ requests = 100000, per_seconds = 1, burst = 100000 }}
         fs: F,
         passed: PassedSockets,
     ) -> Result<Arc<ServiceContext<F>>, StartError> {
-        self.start_as(fs, passed, DeploymentProfile::Development, MemoryProtection::Unsupported)
+        self.start_as(fs, passed, DeploymentProfile::Development, common::unprotected_memory())
     }
 
     /// [`start_passing`](Self::start_passing) as a `profile` install whose hardening left `memory`.
@@ -855,7 +855,10 @@ async fn status_while_locked_reports_the_sealed_values_as_unknown() {
     assert_eq!(report.state, ServiceState::Locked);
     assert_eq!(report.profile, DeploymentProfile::Development);
     assert_eq!(report.vault, VaultStatus::Locked);
-    assert_eq!(report.memory, MemoryStatus::Unsupported);
+    assert_eq!(
+        report.memory,
+        MemoryStatus::Unavailable("RLIMIT_MEMLOCK soft limit is 65536 bytes, not unlimited".to_owned())
+    );
 }
 
 /// Removes every file of the vault from the fixture's state directory, leaving the lock file the service holds.
@@ -1104,7 +1107,7 @@ async fn a_protected_service_looks_for_the_helper_in_the_fixture_directory() {
             OsFs,
             PassedSockets::default(),
             DeploymentProfile::Protected,
-            MemoryProtection::Unsupported,
+            common::unprotected_memory(),
         )
         .unwrap();
     let socket = test_signer_socket(fixture.dir.path());
@@ -1115,17 +1118,31 @@ async fn a_protected_service_looks_for_the_helper_in_the_fixture_directory() {
     assert_eq!(service.tpm_helper_socket(), Some(socket));
 }
 
+/// Held by each test that makes a service refuse for unprotected memory. The refusals all carry the same labels in the
+/// shared log, so a test can count its own only while no other is written.
+static MEMORY_REFUSAL_TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Every unlock refusal recorded so far for an unavailable memory lock.
+fn memory_refusals(logs: &Captured) -> Vec<serde_json::Value> {
+    logs.events("vault.unlock-refused")
+        .into_iter()
+        .filter(|record| record["refusal"] == "memory_unprotected" && record["memory_protection"] == "unavailable")
+        .collect()
+}
+
 /// A protected service on a [`GatedFs`] armed on `operational.age` whose memory is not locked, with an admin session the
 /// test's account can use, left Locked by a host unlock that finds no handoff. Returns the service, the session and the
 /// signal that the passphrase envelope was read.
-async fn protected_without_locked_memory(
-    fixture: &Fixture,
-    memory: MemoryProtection,
-) -> (Arc<ServiceContext<GatedFs>>, AdminSession, oneshot::Receiver<()>) {
+async fn protected_without_locked_memory(fixture: &Fixture) -> (Arc<ServiceContext<GatedFs>>, AdminSession, oneshot::Receiver<()>) {
     let fs = GatedFs::default();
     let (reached, _release) = fs.arm("operational.age");
     let service = fixture
-        .start_as(fs, PassedSockets::default(), DeploymentProfile::Protected, memory)
+        .start_as(
+            fs,
+            PassedSockets::default(),
+            DeploymentProfile::Protected,
+            common::unprotected_memory(),
+        )
         .unwrap();
     service.unlock_at_start(&fixture.path("no-handoff")).await;
     let session = AdminSession::open_for(&service, DeploymentProfile::Development);
@@ -1134,9 +1151,9 @@ async fn protected_without_locked_memory(
 
 #[tokio::test]
 async fn a_protected_install_without_locked_memory_refuses_recovery_check_before_any_prompt_and_reads_nothing() {
+    let _turn = MEMORY_REFUSAL_TURN.lock().await;
     let fixture = approved().await;
-    // Unsupported, not Unavailable: the other memory test counts the refusals recorded for an unavailable lock.
-    let memory = MemoryProtection::Unsupported;
+    let memory = common::unprotected_memory();
     let fs = GatedFs::default();
     let (mut reached, _release) = fs.arm("identity.age");
     let service = fixture
@@ -1168,10 +1185,11 @@ async fn a_protected_install_without_locked_memory_refuses_recovery_check_before
 
 #[tokio::test]
 async fn a_protected_install_without_locked_memory_refuses_unlock_before_any_prompt_and_stays_locked() {
+    let _turn = MEMORY_REFUSAL_TURN.lock().await;
     let logs = captured_logs();
+    let before = memory_refusals(&logs).len();
     let fixture = approved().await;
-    let memory = MemoryProtection::Unavailable(LockUnavailable::LimitTooLow { limit_bytes: 65_536 });
-    let (service, session, mut reached) = protected_without_locked_memory(&fixture, memory).await;
+    let (service, session, mut reached) = protected_without_locked_memory(&fixture).await;
 
     let (_, prompts, response) = converse(&session.socket, AdminRequest::Unlock, PASSPHRASE.to_owned()).await;
 
@@ -1192,24 +1210,19 @@ async fn a_protected_install_without_locked_memory_refuses_unlock_before_any_pro
         report.memory,
         MemoryStatus::Unavailable("RLIMIT_MEMLOCK soft limit is 65536 bytes, not unlimited".to_owned())
     );
-    // Only this test refuses for an unavailable memory lock, so the shared buffer holds its three refusals alone: the
-    // startup host unlock's, the handler's and the context's.
-    let refusals: Vec<_> = logs
-        .events("vault.unlock-refused")
-        .into_iter()
-        .filter(|record| record["refusal"] == "memory_unprotected" && record["memory_protection"] == "unavailable")
-        .collect();
-    assert_eq!(refusals.len(), 3, "{}", logs.text());
+    // The startup host unlock's refusal, the handler's and the context's.
+    assert_eq!(memory_refusals(&logs).len(), before + 3, "{}", logs.text());
     assert_no_passphrase_logged(&logs);
     session.close().await;
 }
 
 #[tokio::test]
 async fn an_uninitialized_protected_install_names_init_before_its_memory() {
+    let _turn = MEMORY_REFUSAL_TURN.lock().await;
     let fixture = Fixture::new().await;
     fs::remove_dir_all(fixture.path("state")).unwrap();
     mkdir(&fixture.path("state"), 0o700);
-    let (_service, session, _reached) = protected_without_locked_memory(&fixture, MemoryProtection::Unsupported).await;
+    let (_service, session, _reached) = protected_without_locked_memory(&fixture).await;
 
     let response = session.send(AdminRequest::Unlock, PASSPHRASE).await.unwrap();
 

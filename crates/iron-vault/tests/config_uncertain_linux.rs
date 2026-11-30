@@ -22,7 +22,7 @@ use common::proxy_harness::TempDir;
 use iron_vault::admin::protocol::{AdminResponse, ApprovalResult};
 use iron_vault::config_check::UpstreamSettings;
 use iron_vault::deployment::{DeploymentProfile, PasswdSource};
-use iron_vault::hardening::{CoreDumps, HardeningReport, MemoryProtection};
+use iron_vault::hardening::{CoreDumps, HardeningReport};
 use iron_vault::path_metadata::invoking_user;
 use iron_vault::service_context::{InitRefusal, ServiceContext, ServiceLocks, ServiceSetup};
 use iron_vault::socket_activation::PassedSockets;
@@ -225,7 +225,7 @@ impl InitFixture {
             upstream: UpstreamSettings::new(DeploymentProfile::Development, invoking_user().unwrap()),
             hardening: HardeningReport {
                 core_dumps: CoreDumps::Disabled,
-                memory: MemoryProtection::Unsupported,
+                memory: common::unprotected_memory(),
             },
             log: iron_vault::logging::LogSwitch::stdout_for_tests(invoking_user().unwrap()).unwrap(),
         };

@@ -258,7 +258,7 @@ impl AdminHandler for FixedStatus {
             state: self.0,
             profile: DeploymentProfile::Protected,
             vault: VaultStatus::Locked,
-            memory: MemoryStatus::Unsupported,
+            memory: MemoryStatus::Unavailable("mlockall failed: Cannot allocate memory".to_owned()),
             recovery: RecoveryStatus::Unknown {
                 detail: "no check record yet".to_owned(),
                 due: false,

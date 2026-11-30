@@ -78,7 +78,7 @@ impl Dest {
     }
 
     fn start(&self) -> Arc<ServiceContext> {
-        Arc::new(self.context_as(DeploymentProfile::Development, MemoryProtection::Unsupported))
+        Arc::new(self.context_as(DeploymentProfile::Development, common::unprotected_memory()))
     }
 
     fn context_as(&self, profile: DeploymentProfile, memory: MemoryProtection) -> ServiceContext {
@@ -710,12 +710,14 @@ async fn a_failed_write_step_leaves_an_unfinished_import_that_the_next_import_di
 #[tokio::test(flavor = "multi_thread")]
 async fn a_protected_install_without_locked_memory_refuses_import_before_any_prompt_or_write() {
     let (_one, source, _logs) = begin().await;
-    let unavailable = MemoryProtection::Unavailable(LockUnavailable::LimitTooLow { limit_bytes: 65_536 });
+    let lock_failed = MemoryProtection::Unavailable(LockUnavailable::LockFailed {
+        error: "Cannot allocate memory".to_owned(),
+    });
     let handoff = HandoffDir::new();
     let untrusted = handoff.write(RecoveryKey::generate().0.expose_secret());
     fs::set_permissions(&untrusted, fs::Permissions::from_mode(0o644)).unwrap();
     for profile in [DeploymentProfile::Protected, DeploymentProfile::Container] {
-        for memory in [unavailable.clone(), MemoryProtection::Unsupported] {
+        for memory in [common::unprotected_memory(), lock_failed.clone()] {
             for host_unlock in [false, true] {
                 let dest = Dest::new();
                 let service = dest.context_as(profile, memory.clone()).with_handoff_path(untrusted.clone());

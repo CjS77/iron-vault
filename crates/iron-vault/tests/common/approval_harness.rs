@@ -303,7 +303,7 @@ rate_limit = {{ requests = 100000, per_seconds = 1, burst = 100000 }}
         log: LogSwitch,
         clock: Arc<dyn WallClock>,
     ) -> Arc<ServiceContext<F>> {
-        let service = self.start_as(fs, log, DeploymentProfile::Development, MemoryProtection::Unsupported);
+        let service = self.start_as(fs, log, DeploymentProfile::Development, super::unprotected_memory());
         enter_checking(service, clock).await
     }
 
@@ -325,7 +325,7 @@ rate_limit = {{ requests = 100000, per_seconds = 1, burst = 100000 }}
             OsFs,
             log,
             profile,
-            MemoryProtection::Unsupported,
+            super::unprotected_memory(),
             passwd,
             STAND_IN_SERVICE_UID,
             upstream,
@@ -344,7 +344,7 @@ rate_limit = {{ requests = 100000, per_seconds = 1, burst = 100000 }}
         let owner = invoking_user().unwrap().uid;
         let profile = DeploymentProfile::Development;
         let passed = PassedSockets::default();
-        let service = self.start_resolving(OsFs, log, profile, MemoryProtection::Unsupported, "", owner, upstream, passed);
+        let service = self.start_resolving(OsFs, log, profile, super::unprotected_memory(), "", owner, upstream, passed);
         let service = enter_checking(service, Arc::new(SystemClock)).await;
         assert_eq!(service.state().await, ServiceState::Ready);
         service

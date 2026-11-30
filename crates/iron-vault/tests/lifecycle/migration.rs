@@ -72,7 +72,7 @@ impl Dest {
 
     /// The development service on this destination's directories through `fs`.
     fn start_on<F: StoreFs + Send + Sync + 'static>(&self, source: &Source, fs: F) -> Arc<ServiceContext<F>> {
-        Arc::new(self.context_as(source, DeploymentProfile::Development, MemoryProtection::Unsupported, fs))
+        Arc::new(self.context_as(source, DeploymentProfile::Development, common::unprotected_memory(), fs))
     }
 
     /// The service of `profile` on this destination's directories through `fs`, trusting the source's test upstream.

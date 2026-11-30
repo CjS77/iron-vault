@@ -42,7 +42,7 @@ const PIN: &str = "correct horse";
 /// A service in Ready whose `tpm` kind is offered with the helper socket at `socket`, with its admin socket served.
 async fn ready(fixture: &Fixture, socket: &Path) -> (Arc<ServiceContext>, PathBuf, tokio::sync::oneshot::Sender<()>) {
     let log = LogSwitch::stdout_for_tests(invoking_user().unwrap()).unwrap();
-    let service = fixture.start_as(OsFs, log, DeploymentProfile::Development, MemoryProtection::Unsupported);
+    let service = fixture.start_as(OsFs, log, DeploymentProfile::Development, common::unprotected_memory());
     let service = Arc::new(service.with_tpm_socket(socket.to_owned()));
     service.enter_checking(identity()).await.unwrap();
     let (path, stop) = serve_admin(&service);
@@ -209,7 +209,7 @@ async fn a_development_install_does_not_offer_the_kind() {
 async fn the_kind_is_not_offered_while_the_helper_socket_is_missing() {
     let fixture = Fixture::new().await;
     let log = LogSwitch::stdout_for_tests(invoking_user().unwrap()).unwrap();
-    let service = fixture.start_as(OsFs, log, DeploymentProfile::Development, MemoryProtection::Unsupported);
+    let service = fixture.start_as(OsFs, log, DeploymentProfile::Development, common::unprotected_memory());
     let service = Arc::new(service.with_tpm_socket(fixture.path("missing.sock")));
     service.enter_checking(identity()).await.unwrap();
     assert_kind_not_offered(&fixture, &service).await;

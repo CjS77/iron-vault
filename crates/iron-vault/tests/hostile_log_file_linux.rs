@@ -39,7 +39,7 @@ use common::scrub_stream::url_forms;
 use iron_vault::admin::protocol::{AdminRequest, AdminResponse, Frame, OwnerInput};
 use iron_vault::config_check::UpstreamSettings;
 use iron_vault::deployment::{DeploymentProfile, PasswdSource};
-use iron_vault::hardening::{CoreDumps, HardeningReport, MemoryProtection};
+use iron_vault::hardening::{CoreDumps, HardeningReport};
 use iron_vault::logging::{LogDir, LogFailure, LogFile, LogSwitch, subscriber_at};
 use iron_vault::path_metadata::invoking_user;
 use iron_vault::service_context::{ServiceContext, ServiceLocks, ServiceSetup};
@@ -579,7 +579,7 @@ fn uninitialized_service(dir: &TempDir, ca: &TestCa) -> Arc<ServiceContext> {
         upstream: UpstreamSettings::new(DeploymentProfile::Development, invoking_user().unwrap()).with_pinned_trust(ca.trust()),
         hardening: HardeningReport {
             core_dumps: CoreDumps::Disabled,
-            memory: MemoryProtection::Unsupported,
+            memory: common::unprotected_memory(),
         },
         log: LogSwitch::stdout_for_tests(invoking_user().unwrap()).unwrap(),
     };
