@@ -7,7 +7,8 @@
 //! owner to the provider. The verifier and the state live in this exchange alone. The client record is read from the
 //! vault before the consent URL and again after the paste, and its copy is dropped in between, so no client secret is
 //! held while the owner is at the browser. The provider requests race the serving snapshot's withdrawal, so a `lock`
-//! ends them and drops the copy at once.
+//! ends them and drops the copy at once. The second read must also find the name as the first did, free or holding the
+//! same account record by ID, or nothing is sent.
 //!
 //! A name that holds a record that is damaged or not an account record answers `name-taken`. A login over an account
 //! record is written by [`again`], with owner presence when it changes the record's account or client or widens it.
@@ -105,11 +106,20 @@ fn refused(code: ErrorCode, message: impl Into<String>) -> Stop {
     Stop::Refused(code, message.into())
 }
 
+/// The refusal of a login whose credential `name` no longer holds the record it did, or is no longer free.
+fn credential_changed(name: &CredentialName) -> Stop {
+    let message = format!("credential {name} changed during the login; nothing was written");
+    refused(ErrorCode::VaultWriteFailed, message)
+}
+
 /// What the checks before any notice established, kept across the paste prompt. Nothing here is secret.
 struct Checked {
     name: CredentialName,
     client: CredentialName,
     client_record: iron_vault_kinds::RecordId,
+    /// The account record under the name, or `None` when the name was free. Only the ID is kept: it shows whether
+    /// another command changed the record, and holds no part of the grant while the owner is at the browser.
+    over: Option<iron_vault_kinds::RecordId>,
     redirect: Redirect,
     scopes: BTreeSet<Scope>,
     origins: PermittedOrigins,
@@ -214,6 +224,7 @@ impl<F: StoreFs + Send + Sync + 'static> Login<F> {
             name,
             client,
             client_record: read.record_id,
+            over: read.over.as_ref().map(|held| held.record_id),
             redirect: definition.redirect(),
             scopes,
             origins,
@@ -231,8 +242,9 @@ impl<F: StoreFs + Send + Sync + 'static> Login<F> {
         })
     }
 
-    /// Redeems the code and checks the account with a fresh copy of the client record, returning the token answer, the
-    /// account record's material and the account record it would replace, as that read found it. The serving snapshot's
+    /// Redeems the code and checks the account with a fresh copy of the client record, once the client record and the
+    /// record under the name, if any, are found to be the ones in `checked`. Returns the token answer, the account
+    /// record's material and the account record it would replace, as that read found it. The serving snapshot's
     /// withdrawal, on a `lock` or a failed config check, ends the login at once, dropping the copy and any token.
     async fn redeem(
         &self,
@@ -246,11 +258,15 @@ impl<F: StoreFs + Send + Sync + 'static> Login<F> {
             Admission::Refuse(_) => return Err(not_ready("it is not serving")),
         };
         let work = async {
-            // Read again, so a name that came to hold another kind of record while the owner was at the browser is refused
-            // before the code is spent.
+            // Read again, so a change to either name while the owner was at the browser is refused before the code is
+            // spent: the provider issues no grant, which would be left to revoke.
             let read = self.client(&checked.client, &checked.name).await?;
             if read.record_id != checked.client_record {
                 return Err(refused(ErrorCode::ClientInvalid, "the client record changed during the login"));
+            }
+            // A refresh keeps the record ID, so it never ends a login here.
+            if read.over.as_ref().map(|held| held.record_id) != checked.over {
+                return Err(credential_changed(&checked.name));
             }
             let http = (self.clients)().map_err(|error| failed("token", format!("it was not sent: {error}")))?;
             let tokens = redeem_code(&http, &read, code, verifier).await?;

@@ -2,8 +2,9 @@
 //! `login` over an OAuth account record (design/oauth.md § Login steps 6 and 8): the same account replaces the record
 //! with no owner presence; another account or client, or an added scope or origin, shows the change and needs owner
 //! presence, and leaves the record as it was without it. A name holding another kind of record is refused, and `rm` and
-//! `replace` refuse a client record an account record names, even one that needs login. An approval summary shows the
-//! verified account a route reaches through an account record.
+//! `replace` refuse a client record an account record names, even one that needs login. A login whose name changed while
+//! the owner was at the browser is refused before its code is redeemed, but a refresh in that time does not stop it. An
+//! approval summary shows the verified account a route reaches through an account record.
 
 use crate::common;
 
@@ -12,26 +13,30 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use common::approval_harness::{
-    APPROVAL_PASSPHRASE, Fixture, WRONG_PASSPHRASE, approve, captured_logs, converse, error_code, identity, send, serve_admin,
+    APPROVAL_PASSPHRASE, Captured, Fixture, WRONG_PASSPHRASE, approve, captured_logs, converse, error_code, identity, send, serve_admin,
 };
 use iron_vault::admin::protocol::{AdminRequest, AdminResponse, ErrorCode, Frame, LoginOutcome, RequestedOrigin};
 use iron_vault::service_context::ServiceContext;
 use iron_vault::service_state::ServiceState;
+use iron_vault::serving_snapshot::Admission;
 use iron_vault::standing::Standing;
 use iron_vault_kinds::{CredentialMaterial, OAuthAccount, OAuthClient, RefreshMarker, VerifiedAccount};
 use iron_vault_policy::{CredentialKind, Port, ProviderDefinition};
 use iron_vault_store::{CredentialRecord, OsFs, PermittedOrigins, RecordId, Vault};
-use secrecy::SecretString;
+use secrecy::{ExposeSecret, SecretString};
 use tokio::net::UnixStream;
 
 use super::login::{
-    CLIENT_ID, GMAIL, GOOGLE_GRANTED, LoggedIn, Provider, assert_account_record, assert_no_login_secret, consented, enroll, events_for,
-    google_claims, jwt, login, name, paste_prompt, record_named, refusal_reason, run, run_present, token_answer,
+    CLIENT_ID, GMAIL, GOOGLE_GRANTED, LoggedIn, Provider, REFRESH_TOKEN, assert_account_record, assert_no_login_secret, consented, enroll,
+    events_for, google_claims, jwt, login, name, paste_prompt, record_named, refusal_reason, run, run_held, run_present, token_answer,
 };
+use super::revocation::{assert_revoked_token, rm};
 
 const DRIVE: &str = "https://www.googleapis.com/auth/drive.readonly";
 const NAOMI: &str = "naomi@example.com";
 const AMOS: &str = "amos@example.com";
+/// The refresh token another login, or a rotating refresh, gets while a login is held at its paste prompt.
+const MEANWHILE_REFRESH: &str = "MEANWHILE-REFRESH-d41b07";
 
 /// Google's answer for `email` with the subject `subject`, granting [`GMAIL`], the scopes Google adds, and `extra`.
 fn answer_for(email: &str, subject: &str, extra: &[&str]) -> String {
@@ -354,6 +359,190 @@ async fn rm_and_replace_refuse_a_client_record_an_account_record_that_needs_logi
     );
 
     assert_client_in_use(&fixture, &service, client, CREDENTIAL).await;
+}
+
+/// `answer` with [`MEANWHILE_REFRESH`] as its refresh token.
+fn meanwhile_answer(answer: &str) -> String {
+    answer.replace(REFRESH_TOKEN, MEANWHILE_REFRESH)
+}
+
+/// The record ID and refresh token of `credential`'s account record.
+fn held_grant(fixture: &Fixture, credential: &str) -> (RecordId, String) {
+    let record = account_record(fixture, credential);
+    let CredentialMaterial::OAuthAccount(account) = record.material() else {
+        panic!("not an account record: {:?}", record.kind());
+    };
+    (record.id(), account.refresh_token().expose_secret().to_owned())
+}
+
+/// Checks that `held` ended with `code` and `message` once the address was pasted, and sent `provider` nothing: no token
+/// request and no revocation.
+fn assert_never_redeemed(held: &LoggedIn, logs: &Captured, provider: &Provider, credential: &str, (code, message): (ErrorCode, &str)) {
+    assert_eq!(held.error(), code, "{held:?}");
+    assert!(
+        held.shown().contains(&format!("message: \"credential {credential} {message}\"")),
+        "{held:?}"
+    );
+    assert_eq!(held.prompts, [paste_prompt()]);
+    assert!(provider.requests().is_empty(), "{:?}", provider.requests());
+    assert_eq!(refusal_reason(logs, credential), code.name());
+    assert_no_login_secret(held, logs, provider);
+    assert!(!format!("{}{}", held.shown(), logs.text()).contains(MEANWHILE_REFRESH));
+}
+
+const CHANGED: (ErrorCode, &str) = (ErrorCode::VaultWriteFailed, "changed during the login; nothing was written");
+
+#[tokio::test]
+async fn a_login_whose_record_was_removed_meanwhile_is_refused_before_redemption() {
+    const CREDENTIAL: &str = "gmail_removed_meanwhile";
+    let logs = captured_logs();
+    let fixture = Fixture::new().await;
+    let (service, _) = signed_in(&fixture, CREDENTIAL, &[]).await;
+    let provider = Provider::start(fixture.ca(), naomi(&[]), String::new()).await;
+    let removing = Provider::start(fixture.ca(), String::new(), String::new()).await;
+    let again = login(CREDENTIAL, "google_client", &[GMAIL], "gmail.googleapis.com", NAOMI);
+
+    let held = run_held(&service, &provider, again, APPROVAL_PASSPHRASE, async {
+        let removed = rm(&service, &removing, CREDENTIAL).await;
+        assert!(matches!(removed.response, AdminResponse::Success), "{removed:?}");
+    })
+    .await;
+
+    assert_never_redeemed(&held, &logs, &provider, CREDENTIAL, CHANGED);
+    assert!(record_named(&fixture, CREDENTIAL).is_none());
+    assert_revoked_token(&removing, REFRESH_TOKEN);
+    assert_eq!(removing.requests().len(), 1);
+    assert_eq!(service.state().await, ServiceState::Ready);
+}
+
+#[tokio::test]
+async fn a_login_whose_record_was_replaced_meanwhile_is_refused_before_redemption() {
+    const CREDENTIAL: &str = "gmail_replaced_meanwhile";
+    let logs = captured_logs();
+    let fixture = Fixture::new().await;
+    let (service, _) = signed_in(&fixture, CREDENTIAL, &[]).await;
+    let (before, _) = held_grant(&fixture, CREDENTIAL);
+    let provider = Provider::start(fixture.ca(), naomi(&[]), String::new()).await;
+    let amos = meanwhile_answer(&answer_for(AMOS, "2222", &[]));
+    let replacing = Provider::start(fixture.ca(), amos, String::new()).await;
+    let again = |account| login(CREDENTIAL, "google_client", &[GMAIL], "gmail.googleapis.com", account);
+    let mut replaced = None;
+
+    let held = run_held(&service, &provider, again(NAOMI), APPROVAL_PASSPHRASE, async {
+        let other = run_present(&service, &replacing, again(AMOS), APPROVAL_PASSPHRASE).await;
+        assert_eq!(other.result().outcome, LoginOutcome::AccountChanged, "{other:?}");
+        replaced = Some(held_grant(&fixture, CREDENTIAL));
+    })
+    .await;
+
+    assert_never_redeemed(&held, &logs, &provider, CREDENTIAL, CHANGED);
+    let (id, refresh_token) = held_grant(&fixture, CREDENTIAL);
+    assert_ne!(id, before, "the other login kept the record ID");
+    assert_eq!(refresh_token, MEANWHILE_REFRESH);
+    assert_eq!(replaced, Some((id, refresh_token)));
+    // The other login's own: its token request, and the revocation of the grant it replaced.
+    assert_revoked_token(&replacing, REFRESH_TOKEN);
+    assert_eq!(replacing.requests().len(), 2);
+    assert_eq!(service.state().await, ServiceState::Ready);
+}
+
+#[tokio::test]
+async fn a_login_whose_free_name_was_signed_in_meanwhile_is_refused_before_redemption() {
+    const CREDENTIAL: &str = "gmail_appeared_meanwhile";
+    let logs = captured_logs();
+    let fixture = Fixture::new().await;
+    let service = fixture.ready().await;
+    enroll(&service, "google_client", ProviderDefinition::shipped("google").unwrap()).await;
+    let provider = Provider::start(fixture.ca(), naomi(&[]), String::new()).await;
+    let adding = Provider::start(fixture.ca(), meanwhile_answer(&naomi(&[])), String::new()).await;
+    let first = || login(CREDENTIAL, "google_client", &[GMAIL], "gmail.googleapis.com", NAOMI);
+    let mut added = None;
+
+    let held = run_held(&service, &provider, first(), APPROVAL_PASSPHRASE, async {
+        let other = run(&service, &adding, first(), Some(consented)).await;
+        assert_eq!(other.result().outcome, LoginOutcome::Added, "{other:?}");
+        added = Some(held_grant(&fixture, CREDENTIAL));
+    })
+    .await;
+
+    assert_never_redeemed(&held, &logs, &provider, CREDENTIAL, CHANGED);
+    let (id, refresh_token) = held_grant(&fixture, CREDENTIAL);
+    assert_eq!(refresh_token, MEANWHILE_REFRESH);
+    assert_eq!(added, Some((id, refresh_token)));
+    // The other login's own token request, and no revocation.
+    assert_eq!(adding.requests().len(), 1);
+    assert!(adding.revocations().is_empty());
+    assert_eq!(service.state().await, ServiceState::Ready);
+}
+
+#[tokio::test]
+async fn a_login_whose_free_name_took_another_kind_of_record_meanwhile_is_refused_before_redemption() {
+    const CREDENTIAL: &str = "static_meanwhile";
+    let logs = captured_logs();
+    let fixture = Fixture::new().await;
+    let service = fixture.ready().await;
+    enroll(&service, "google_client", ProviderDefinition::shipped("google").unwrap()).await;
+    let provider = Provider::start(fixture.ca(), naomi(&[]), String::new()).await;
+    let first = login(CREDENTIAL, "google_client", &[GMAIL], "gmail.googleapis.com", NAOMI);
+    let mut added = None;
+
+    let held = run_held(&service, &provider, first, APPROVAL_PASSPHRASE, async {
+        let origins = PermittedOrigins::new([("gmail.googleapis.com".parse().unwrap(), Port::HTTPS)].into()).unwrap();
+        let material = CredentialMaterial::Static {
+            key: "static-secret".into(),
+        };
+        added = Some(service.add_credential(name(CREDENTIAL), material, origins).await.unwrap());
+    })
+    .await;
+
+    let not_account = "holds a record that is damaged or is not an OAuth account record; `login` replaces only an account record";
+    assert_never_redeemed(&held, &logs, &provider, CREDENTIAL, (ErrorCode::NameTaken, not_account));
+    assert_eq!(Some(account_record(&fixture, CREDENTIAL).id()), added);
+}
+
+/// Refreshes `credential` through the service's token slots, as a request on a route that names it would, its one
+/// provider request going to `provider`.
+async fn refresh(fixture: &Fixture, service: &ServiceContext, provider: &Provider, credential: &str) {
+    let Admission::Serve(snapshot) = service.holder().load() else {
+        panic!("the service is not serving");
+    };
+    let (account, client) = (account_record(fixture, credential), account_record(fixture, "google_client"));
+    let sender = provider.clients()().unwrap();
+    snapshot.token_slots().acquire(&account, &client, &sender).await.unwrap();
+    assert_eq!(provider.requests().len(), 1, "{:?}", provider.requests());
+}
+
+#[tokio::test]
+async fn a_refresh_while_the_owner_is_at_the_browser_does_not_stop_the_login() {
+    const CREDENTIAL: &str = "gmail_refreshed_meanwhile";
+    let fixture = Fixture::new().await;
+    let service = fixture.ready().await;
+    // Rotating, so the refresh writes its new refresh token into the record.
+    let rotating = ProviderDefinition::shipped("google")
+        .unwrap()
+        .replace("rotation = \"never\"", "rotation = \"always\"");
+    let client = enroll(&service, "google_client", &rotating).await;
+    let signing_in = Provider::start(fixture.ca(), naomi(&[]), String::new()).await;
+    let request = |account| login(CREDENTIAL, "google_client", &[GMAIL], "gmail.googleapis.com", account);
+    run(&service, &signing_in, request(NAOMI), Some(consented)).await.result();
+    let before = held_grant(&fixture, CREDENTIAL);
+    assert_eq!(before.1, REFRESH_TOKEN);
+    let refreshing = Provider::start(fixture.ca(), meanwhile_answer(&token_answer(None, None)), String::new()).await;
+    let provider = Provider::start(fixture.ca(), answer_for(AMOS, "2222", &[]), String::new()).await;
+
+    let held = run_held(&service, &provider, request(AMOS), APPROVAL_PASSPHRASE, async {
+        refresh(&fixture, &service, &refreshing, CREDENTIAL).await;
+        assert_eq!(held_grant(&fixture, CREDENTIAL), (before.0, MEANWHILE_REFRESH.to_owned()));
+    })
+    .await;
+
+    assert_eq!(held.result().outcome, LoginOutcome::AccountChanged, "{held:?}");
+    assert_ne!(held_grant(&fixture, CREDENTIAL).0, before.0, "the login kept the record ID");
+    assert_account_record(&fixture, CREDENTIAL, client, &GOOGLE_GRANTED);
+    // The old grant is the one the refresh stored, read at the write and not when the login began.
+    assert_revoked_token(&provider, MEANWHILE_REFRESH);
+    assert!(signing_in.revocations().is_empty() && refreshing.revocations().is_empty());
+    assert_eq!(service.state().await, ServiceState::Ready);
 }
 
 /// Waits for the admin handlers to drop their references to `service`, then drops it without a `stop`, as an in-process

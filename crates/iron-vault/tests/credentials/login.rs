@@ -9,6 +9,7 @@
 use crate::common;
 
 use std::fs;
+use std::future::ready;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -252,13 +253,25 @@ impl LoggedIn {
 /// Runs `request` against `service`, its provider requests going to `provider`, answering the paste prompt with
 /// `paste` of the consent URL, or not at all.
 pub(super) async fn run(service: &Arc<ServiceContext>, provider: &Provider, request: AdminRequest, paste: Option<Paste>) -> LoggedIn {
-    run_within(service, provider, request, paste, None, Limits::default()).await
+    run_within(service, provider, request, paste, None, Limits::default(), ready(())).await
 }
 
 /// Runs `request` as [`run`] does with the consented address pasted, answering an owner presence prompt with
 /// `passphrase`.
 pub(super) async fn run_present(service: &Arc<ServiceContext>, provider: &Provider, request: AdminRequest, passphrase: &str) -> LoggedIn {
-    run_within(service, provider, request, Some(consented), Some(passphrase), Limits::default()).await
+    run_held(service, provider, request, passphrase, ready(())).await
+}
+
+/// Runs `request` as [`run_present`] does, holding it at the paste prompt until `meanwhile` has ended.
+pub(super) async fn run_held(
+    service: &Arc<ServiceContext>,
+    provider: &Provider,
+    request: AdminRequest,
+    passphrase: &str,
+    meanwhile: impl Future<Output = ()>,
+) -> LoggedIn {
+    let limits = Limits::default();
+    run_within(service, provider, request, Some(consented), Some(passphrase), limits, meanwhile).await
 }
 
 async fn run_within(
@@ -268,7 +281,9 @@ async fn run_within(
     paste: Option<Paste>,
     presence: Option<&str>,
     limits: Limits,
+    meanwhile: impl Future<Output = ()>,
 ) -> LoggedIn {
+    let mut meanwhile = Some(meanwhile);
     let handlers = Handlers::for_service(service).with_provider_clients(service, Arc::clone(&provider.clients));
     let (path, stop) = serve_admin_with(service, handlers, limits);
     let mut stream = UnixStream::connect(path).await.unwrap();
@@ -292,6 +307,9 @@ async fn run_within(
             Frame::Prompt(prompt) => {
                 let secret = prompt.secret;
                 logged_in.prompts.push(prompt);
+                if let Some(meanwhile) = meanwhile.take() {
+                    meanwhile.await;
+                }
                 let pasted = match (secret, presence, paste) {
                     (true, Some(passphrase), _) => passphrase.to_owned(),
                     (false, _, Some(paste)) => paste(logged_in.consent.as_ref().expect("a prompt before the consent URL")),
@@ -641,7 +659,7 @@ async fn the_prompt_deadline_closes_the_exchange_and_sends_nothing() {
         ..Limits::default()
     };
 
-    let logged_in = run_within(&service, &provider, request, None, None, limits).await;
+    let logged_in = run_within(&service, &provider, request, None, None, limits, ready(())).await;
 
     assert!(logged_in.response.is_none(), "{logged_in:?}");
     assert_eq!(logged_in.prompts, [paste_prompt()]);

@@ -17,10 +17,10 @@ use iron_vault_policy::{CredentialKind, escaped};
 use iron_vault_store::StoreFs;
 
 use super::super::owner_presence::{no_presence_error, require_owner_presence};
-use super::super::protocol::{AdminResponse, ErrorCode, LoginOutcome};
+use super::super::protocol::{AdminResponse, LoginOutcome};
 use super::super::revocation::{not_serving, revoke};
 use super::super::server::Exchange;
-use super::{Checked, Login, Stop, ended, logged_in, refused, write_ended};
+use super::{Checked, Login, Stop, credential_changed, ended, logged_in, refused, write_ended};
 use crate::service_context::{HeldAccount, NewAccount, OwnerPresence, RefusedChange, VaultChangePlan, VaultChangeRefusal};
 use crate::vault_change_check::PlannedChange;
 
@@ -48,10 +48,7 @@ impl<F: StoreFs + Send + Sync + 'static> Login<F> {
         let plan = match self.service.plan_vault_change(change).await {
             Ok(plan) if plan.summary().current().record_id == held.record_id => plan,
             Ok(_) => {
-                let stop = refused(
-                    ErrorCode::VaultWriteFailed,
-                    format!("credential {} changed during the login; nothing was written", checked.name),
-                );
+                let stop = credential_changed(&checked.name);
                 return Err(ended(tokens, &account, names, abandons, stop));
             }
             Err(refusal) => return Err(write_ended(refusal, tokens, &account, names, abandons)),

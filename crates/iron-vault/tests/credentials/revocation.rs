@@ -57,7 +57,7 @@ async fn signed_in(fixture: &Fixture, credential: &str) -> Arc<ServiceContext> {
 }
 
 /// Runs `rm credential`, answering owner presence with the approval passphrase, its provider requests going to `provider`.
-async fn rm(service: &Arc<ServiceContext>, provider: &Provider, credential: &str) -> Exchanged {
+pub(super) async fn rm(service: &Arc<ServiceContext>, provider: &Provider, credential: &str) -> Exchanged {
     let handlers = Handlers::for_service(service).with_provider_clients(service, provider.clients());
     let (path, stop) = serve_admin_with(service, handlers, Limits::default());
     let mut stream = UnixStream::connect(path).await.unwrap();
@@ -98,7 +98,7 @@ fn assert_told_not_serving(logs: &Captured, credential: &str, notices: &str) {
 }
 
 /// Checks that one revocation request carried `token` and the client's credentials, form-encoded.
-fn assert_revoked_token(provider: &Provider, token: &str) {
+pub(super) fn assert_revoked_token(provider: &Provider, token: &str) {
     let revocations = provider.revocations();
     let [body] = revocations.as_slice() else {
         panic!("expected one revocation request: {revocations:?}");
