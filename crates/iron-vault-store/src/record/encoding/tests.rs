@@ -115,22 +115,6 @@ fn basic_records_round_trip() {
 }
 
 #[test]
-fn version_1_static_and_basic_payloads_decode_to_the_records_of_their_version_2_encodings() {
-    [static_record(), basic_record()].iter().for_each(|record| {
-        let v2 = encode(record).unwrap();
-        let mut v1 = v2.clone();
-        v1[4] = 1;
-        assert_eq!(*encode_v1_for_tests(record).unwrap(), *v1);
-        assert_eq!(decode_versioned(&v2).unwrap().1, PayloadVersion::V2);
-        let (decoded, version) = decode_versioned(&v1).unwrap();
-        assert_eq!(version, PayloadVersion::V1);
-        // A record has one encoding, so equal re-encodings mean an equal ID, name, material, origins and source.
-        assert_eq!(*encode(&decoded).unwrap(), *v2);
-        assert_eq!(*encode(&decode(&v1).unwrap()).unwrap(), *v2);
-    });
-}
-
-#[test]
 fn encoding_is_deterministic_and_independent_of_insertion_order() {
     let key = || CredentialMaterial::Static { key: "k".into() };
     let forward = record(key(), &[("a.example", 443), ("b.example", 443), ("a.example", 8443)]);
@@ -182,6 +166,30 @@ fn wrong_magic_and_other_versions_are_rejected() {
         assert_eq!(other.decode().err(), Some(RecordError::UnknownVersion(version)));
     });
     assert_eq!(decode(b"").err(), Some(RecordError::Truncated));
+}
+
+/// A well-formed static and a well-formed Basic payload, valid but for their version byte `01`.
+#[test]
+fn version_1_static_and_basic_payloads_are_refused_as_an_unknown_version() {
+    let id = [
+        0x7c, 0x9e, 0x66, 0x79, 0x74, 0x25, 0x40, 0xde, 0x94, 0x4b, 0xe0, 0x7f, 0xc1, 0xf9, 0x0a, 0xe7,
+    ];
+    let static_fields: &[u8] = b"\x01\0\0\0\0\0\0\0\x01k";
+    let basic_fields: &[u8] = b"\x02\0\0\0\0\0\0\0\x05alice\0\0\0\0\0\0\0\x02pw";
+    [static_fields, basic_fields].into_iter().for_each(|material| {
+        let payload = [
+            b"IVCR\x01",
+            &id[..],
+            b"\0\0\0\0\0\0\0\x06fx_key",
+            material,
+            b"\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x0bapi.example\x01\xbb\x01",
+        ]
+        .concat();
+        assert_eq!(decode(&payload).err(), Some(RecordError::UnknownVersion(1)));
+        // With version byte 02 the same bytes decode, so only the version is refused.
+        let as_version_2 = [b"IVCR\x02", &payload[5..]].concat();
+        assert_eq!(*encode(&decode(&as_version_2).unwrap()).unwrap(), as_version_2);
+    });
 }
 
 #[test]

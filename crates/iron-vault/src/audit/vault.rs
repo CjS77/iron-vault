@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Audit events about the vault: its initialization, unlock refusals, lock drains, record upgrades and the facts of a write report
+//! Audit events about the vault: its initialization, unlock refusals, lock drains and the facts of a write report
 //! ([audit logging: catalogue, "Credentials and vault writes" and "Initialization"](../../../../design/audit-logging.md#catalogue)).
 
 mod service_events;
@@ -9,8 +9,6 @@ mod recovery_unlock;
 pub use recovery_unlock::{RecoveryUnlockFailed, RecoveryUnlockRefused, RecoveryUnlocked};
 mod reset;
 pub use reset::{ResetConfirmed, ResetFailed, VaultReset};
-mod upgrade;
-pub use upgrade::{RecordUpgradeFailed, RecordUpgraded};
 
 use iron_vault_policy::CredentialName;
 use iron_vault_store::{ApprovalStateError, ErrorKindLabel, RecipientRole, StateFileName, VaultError, VaultId, WriteError, WriteReport};

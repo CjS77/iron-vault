@@ -16,10 +16,6 @@
 //!                                           04 oauth_refresh: refresh token, client record ID (16), scope count (u64),
 //!                                              scopes, issuer, subject, display name, refresh marker (1)
 //! ```
-//!
-//! Payload version 1, which 0.6.0-alpha wrote, is the same layout with version byte `01`, and held only the static and
-//! basic kinds. It is still read, for those two tags only, so a [record upgrade](../../../../design/glossary.md#terms)
-//! can rewrite it as version 2; nothing writes it.
 
 use std::collections::BTreeSet;
 
@@ -38,10 +34,8 @@ use crate::wire::{Reader, WireError};
 
 /// The first bytes of every record payload, so a payload of another type is never read as a record.
 const MAGIC: [u8; 4] = *b"IVCR";
-/// The payload version this code writes.
+/// The payload version this code writes and the only one it reads.
 const VERSION: u8 = 2;
-/// The payload version 0.6.0-alpha wrote, read only so a record upgrade can rewrite it.
-const VERSION_1: u8 = 1;
 /// The width of the length prefix before each variable-length field and of the origin and scope counts.
 const LEN_WIDTH: usize = 8;
 const TAG_STATIC: u8 = 1;
@@ -130,15 +124,6 @@ pub enum RecordError {
     UnknownSourceTag(u8),
 }
 
-/// The record payload version a payload was read as.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PayloadVersion {
-    /// Version 1, from 0.6.0-alpha: a static or Basic record that a record upgrade rewrites.
-    V1,
-    /// Version 2, the version this code writes.
-    V2,
-}
-
 /// One run of bytes in an encoding, so the buffer can be sized exactly before anything is written.
 enum Piece<'a> {
     Byte(u8),
@@ -183,39 +168,22 @@ pub fn encode(record: &CredentialRecord) -> Result<Zeroizing<Vec<u8>>, RecordErr
     Ok(out)
 }
 
-/// Decodes the record a v2 or v1 payload holds, validated with the same value objects that build a record any other way.
+/// Decodes the record a v2 payload holds, validated with the same value objects that build a record any other way.
 pub fn decode(payload: &[u8]) -> Result<CredentialRecord, RecordError> {
-    decode_versioned(payload).map(|(record, _)| record)
-}
-
-/// Decodes as [`decode`] does, and says which payload version was read, so the vault can list the records a record
-/// upgrade rewrites. A version 1 payload is read only with the static or basic tag, the only kinds version 1 held.
-pub(crate) fn decode_versioned(payload: &[u8]) -> Result<(CredentialRecord, PayloadVersion), RecordError> {
     let mut reader = Reader::new(payload);
     if reader.take(MAGIC.len())? != MAGIC {
         return Err(RecordError::BadMagic);
     }
-    let version = match reader.u8()? {
-        VERSION => PayloadVersion::V2,
-        VERSION_1 => PayloadVersion::V1,
-        version => return Err(RecordError::UnknownVersion(version)),
-    };
-    decode_body(&mut reader, version).map(|record| (record, version))
+    match reader.u8()? {
+        VERSION => decode_v2(&mut reader),
+        version => Err(RecordError::UnknownVersion(version)),
+    }
 }
 
-/// Encodes `record` as a version 1 payload, as 0.6.0-alpha wrote it: the v2 bytes with the version byte set to 1. Only
-/// a static or Basic record has a version 1 encoding, so tests build vaults that need a record upgrade.
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) fn encode_v1_for_tests(record: &CredentialRecord) -> Result<Zeroizing<Vec<u8>>, RecordError> {
-    let mut payload = encode(record)?;
-    payload[MAGIC.len()] = VERSION_1;
-    Ok(payload)
-}
-
-fn decode_body(reader: &mut Reader<'_>, version: PayloadVersion) -> Result<CredentialRecord, RecordError> {
+fn decode_v2(reader: &mut Reader<'_>) -> Result<CredentialRecord, RecordError> {
     let id = RecordId::from_bytes(reader.array()?)?;
     let name = CredentialName::try_from(read_text(reader, "name")?)?;
-    let material = read_material(reader, version)?;
+    let material = read_material(reader)?;
     let origins = read_origins(reader)?;
     let source = read_source(reader)?;
     reader.finish()?;
@@ -292,11 +260,8 @@ fn source_tag(source: Source) -> u8 {
     }
 }
 
-/// Reads the material. Version 1 knew only the static and basic tags, so it refuses any other as unknown: no version 1
-/// payload with an OAuth tag was ever written.
-fn read_material(reader: &mut Reader<'_>, version: PayloadVersion) -> Result<CredentialMaterial, RecordError> {
+fn read_material(reader: &mut Reader<'_>) -> Result<CredentialMaterial, RecordError> {
     match reader.u8()? {
-        tag @ (TAG_OAUTH_CLIENT | TAG_OAUTH_REFRESH) if version == PayloadVersion::V1 => Err(RecordError::UnknownMaterialTag(tag)),
         TAG_STATIC => Ok(CredentialMaterial::Static {
             key: read_secret(reader, "key")?,
         }),

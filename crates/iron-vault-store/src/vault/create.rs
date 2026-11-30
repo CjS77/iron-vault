@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Creating an empty vault for `init`: the first manifest, which every later write builds on.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use super::{Vault, VaultError, classify_missing_manifest, list_state_dir, write::commit_manifest};
 use crate::{StateDirLock, StateFileName, StoreFs, VaultId, VaultIdentity, VaultManifest, seal_manifest};
@@ -39,7 +39,6 @@ impl Vault {
             identity: identity.into(),
             manifest,
             healthy: BTreeMap::new(),
-            to_upgrade: BTreeSet::new(),
         })
     }
 }

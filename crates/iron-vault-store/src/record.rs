@@ -12,9 +12,6 @@ use iron_vault_policy::{AuthorizedRequest, CredentialKind, CredentialName, Slot}
 
 use crate::permitted_origins::PermittedOrigins;
 
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) use encoding::encode_v1_for_tests;
-pub(crate) use encoding::{PayloadVersion, decode_versioned};
 pub use encoding::{RecordError, decode, encode};
 pub use resolved::ResolvedCredential;
 

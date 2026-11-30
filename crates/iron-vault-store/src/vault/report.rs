@@ -67,8 +67,7 @@ pub struct DamagedRecord {
     pub error_kind: Option<ErrorKindLabel>,
 }
 
-/// The damaged records and unindexed record files found while opening the vault, for `status` and the audit log, and
-/// the records a record upgrade rewrites.
+/// The damaged records and unindexed record files found while opening the vault, for `status` and the audit log.
 ///
 /// It holds names, file names and damage only, never file contents, so `Debug` is safe to log.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -77,7 +76,6 @@ pub struct OpenReport {
     damaged_records: Vec<DamagedRecord>,
     unindexed: BTreeSet<StateFileName>,
     approval_state_unrecorded: bool,
-    to_upgrade: BTreeSet<RecordId>,
 }
 
 impl OpenReport {
@@ -87,20 +85,7 @@ impl OpenReport {
             damaged_records,
             unindexed,
             approval_state_unrecorded,
-            to_upgrade: BTreeSet::new(),
         }
-    }
-
-    pub(super) fn with_records_to_upgrade(mut self, to_upgrade: BTreeSet<RecordId>) -> Self {
-        self.to_upgrade = to_upgrade;
-        self
-    }
-
-    /// The healthy records read as record payload version 1, in record ID order. The service rewrites each as version 2
-    /// with [`Vault::upgrade_record`](super::Vault::upgrade_record): a
-    /// [record upgrade](../../../../design/glossary.md#terms).
-    pub fn records_to_upgrade(&self) -> &BTreeSet<RecordId> {
-        &self.to_upgrade
     }
 
     /// Returns `true` if and only if `approval.age` exists but the manifest does not record it: an approval state

@@ -445,6 +445,40 @@ fn a_file_matching_its_digest_that_does_not_open_is_unreadable() {
 }
 
 #[test]
+fn a_version_1_record_is_unreadable_alone_and_neither_an_open_nor_a_write_changes_its_file() {
+    let fixture = Fixture::new("vault-version-1");
+    let (keep, refused) = (record("keep"), record("fx_key"));
+    let mut payload = encode(&refused).unwrap();
+    payload[4] = 1;
+    let bytes = seal(&identity().public_key(), &payload).unwrap();
+    let entry = fixture.write_file(refused.id(), "fx_key", &bytes);
+    fixture.write_manifest([fixture.write_record(&keep), entry]);
+    let path = fixture.record_path(refused.id());
+
+    let (opened, events) = fixture.open();
+    let (mut vault, report) = opened.unwrap();
+    assert_eq!(report.damaged(), &damage(&[("fx_key", RecordDamage::Unreadable)]));
+    assert_eq!(report.damaged_records()[0].error_kind, None);
+    assert!(report.unindexed().is_empty());
+    assert_eq!(vault.entry(&n("fx_key")), CatalogEntry::Unusable);
+    assert!(matches!(vault.entry(&n("keep")), CatalogEntry::Usable { .. }));
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+
+    // Every vault write first removes the unindexed files; this one is indexed.
+    let material = CredentialMaterial::Static {
+        key: secret("fresh").into(),
+    };
+    let (_, written) = vault
+        .add(&fixture.lock, &OsFs, n("fresh"), material, keep.origins().clone())
+        .unwrap();
+    assert!(written.removed_unindexed().is_empty());
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    let (_, report) = Vault::open(&fixture.lock, &OsFs, identity()).unwrap();
+    assert_eq!(report.damaged(), &damage(&[("fx_key", RecordDamage::Unreadable)]));
+    assert_no_secret_logged(&events, &["keep", "fx_key"]);
+}
+
+#[test]
 fn a_planted_record_is_unindexed_and_never_loaded() {
     let (fixture, _) = Fixture::vault("vault-planted", &["fx_key"]);
     let planted = record("planted");

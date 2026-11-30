@@ -39,7 +39,6 @@ impl LibraryError for VaultError {
             VaultError::SharedStateDamaged { .. } => ErrorKindLabel::fixed("shared_state_damaged"),
             VaultError::UnknownRecord(_) => ErrorKindLabel::fixed("unknown_record"),
             VaultError::RecordDamaged(_) => ErrorKindLabel::fixed("record_damaged"),
-            VaultError::NotUpgradable(_) => ErrorKindLabel::fixed("not_upgradable"),
             _ => ErrorKindLabel::fixed("vault_refused"),
         }
     }
@@ -94,7 +93,7 @@ impl LibraryError for tokio::task::JoinError {
 
 #[cfg(test)]
 mod tests {
-    use iron_vault_store::{RecordId, WriteError};
+    use iron_vault_store::WriteError;
 
     use super::*;
 
@@ -105,10 +104,6 @@ mod tests {
         };
         assert_eq!(VaultError::CommitUncertain(failed).kind_label().as_str(), "storage_full");
         assert_eq!(VaultError::NotInitialized.kind_label().as_str(), "not_initialized");
-        assert_eq!(
-            VaultError::NotUpgradable(RecordId::new_random()).kind_label().as_str(),
-            "not_upgradable"
-        );
         assert_eq!(VaultError::ReopenRequired.kind_label().as_str(), "vault_refused");
     }
 
