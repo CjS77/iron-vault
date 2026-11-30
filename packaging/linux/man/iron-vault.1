@@ -77,7 +77,7 @@ iron\-vault\-approver(1)
 Manage the approvers that sign configuration approvals
 .TP
 iron\-vault\-forget\-machine(1)
-Check that a retired machine\*(Aqs recipient key is gone from the vault, then print how to decommission the machine. Run it on the vault that stays, with the key `recipient list` showed for the machine. It exits 1 with `machine\-not\-forgotten`, telling you to run `recipient remove`, while the key is still enrolled. It warns when the vault no longer meets the independence rule or no recovery check has run lately. It changes nothing and runs no TPM tool: you run every step it prints
+Check that a retired machine\*(Aqs recipient key is gone from the vault, then print how to decommission the machine. Run it on the vault that stays, with the key `recipient list` showed for the machine. It exits 1 with `machine\-not\-forgotten`, telling you to run `recipient remove`, while the key is still enrolled. It warns when the vault no longer meets the independence rule or no recovery check has run lately. Its inventory check may finish or discard a staged recipient change, even if the command then fails. It changes nothing else in the vault and runs no TPM tool: you run every step it prints
 .TP
 iron\-vault\-completions(1)
 Print a shell completion script to stdout. It never contacts the service, so it also runs at build time

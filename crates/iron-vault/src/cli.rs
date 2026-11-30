@@ -295,7 +295,9 @@ pub enum Command {
     /// Check that a retired machine's recipient key is gone from the vault, then print how to decommission the machine. Run it
     /// on the vault that stays, with the key `recipient list` showed for the machine. It exits 1 with `machine-not-forgotten`,
     /// telling you to run `recipient remove`, while the key is still enrolled. It warns when the vault no longer meets the
-    /// independence rule or no recovery check has run lately. It changes nothing and runs no TPM tool: you run every step it prints.
+    /// independence rule or no recovery check has run lately. Its inventory check may finish or discard a staged recipient
+    /// change, even if the command then fails. It changes nothing else in the vault and runs no TPM tool: you run every step it
+    /// prints.
     ForgetMachine {
         /// The retired machine's `age1...` recipient key.
         recipient: String,

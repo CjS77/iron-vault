@@ -3,7 +3,8 @@
 //! ([spec §16](../../../../design/iron-vault-specification.md#16-administration-recovery-and-migration);
 //! [forget-machine](../../../../design/forget-machine.md)).
 //!
-//! It is read-only and runs no process. The service answers with the facts; the CLI prints the decommission guidance,
+//! Its inventory check may finish or discard a staged recipient change, even if the command then fails. It changes nothing
+//! else in the vault and runs no process. The service answers with the facts; the CLI prints the decommission guidance,
 //! which the administrator carries out.
 
 use std::sync::Arc;
