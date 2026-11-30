@@ -4,7 +4,8 @@
 //! Unix sockets live in a fresh `0711` directory under the system temp directory, which the runtime-directory rule
 //! accepts. A TLS listener's certificate and key cannot: their rules refuse a shared sticky ancestor such as `/tmp`,
 //! and the worktree's own ancestors are group-writable. So the TLS files come from a fake disk that runs the real
-//! trusted-path check on each file's mode, with root-owned `0755` directories above it.
+//! trusted-path check on each file's mode, with root-owned `0755` directories above it. A rebuild always reads the real
+//! disk, so its tests keep their TLS files in a [`TrustedDir`] instead.
 //!
 //! The request server's tests open their listeners through [`ThreeListeners`] too.
 
@@ -517,4 +518,445 @@ async fn a_passed_socket_that_fails_its_checks_is_held_for_a_later_rebuild() {
     let Rebuilt { listeners, failures, .. } = listeners.rebuild(&config, &paths, &mut passed);
     assert!(failures.is_empty(), "{failures:?}");
     assert_eq!(listeners.names().cloned().collect::<Vec<_>>(), [name("local"), name("loopback")]);
+}
+
+/// A directory for real TLS files, removed on drop, in the first base whose ancestors the trusted-path rules accept for a
+/// protected install: the test binary's own directory, else `$XDG_RUNTIME_DIR`.
+struct TrustedDir(PathBuf);
+
+impl TrustedDir {
+    fn new() -> Self {
+        let bases = [
+            std::env::current_exe().unwrap().parent().map(Path::to_path_buf),
+            std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from),
+        ];
+        bases
+            .into_iter()
+            .flatten()
+            .map(|base| Self::create(&base))
+            .find(Self::is_trusted)
+            .expect("no base directory whose ancestors the trusted-path rules accept for listener TLS files")
+    }
+
+    fn create(base: &Path) -> Self {
+        let n = NEXT.fetch_add(1, AtomicOrdering::Relaxed);
+        let dir = base.join(format!("iv-rl-tls-{}-{n}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir(&dir).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+        Self(dir)
+    }
+
+    fn is_trusted(&self) -> bool {
+        self.write("probe.crt", "", 0o644);
+        admin_file::read(
+            AdminFile::Certificate,
+            DeploymentProfile::Protected,
+            me(),
+            &self.0.join("probe.crt"),
+        )
+        .is_ok()
+    }
+
+    fn write(&self, file: &str, contents: &str, mode: u32) {
+        fs::write(self.0.join(file), contents).unwrap();
+        fs::set_permissions(self.0.join(file), fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    /// Writes `ca`'s leaf and its key as `<stem>.crt` and `<stem>.key`, and returns the config lines naming them.
+    fn install(&self, stem: &str, ca: &TestCa) -> String {
+        self.write(&format!("{stem}.crt"), &ca.leaf.pem(), 0o644);
+        self.write(&format!("{stem}.key"), &ca.key.serialize_pem(), 0o600);
+        self.lines(stem)
+    }
+
+    /// The config lines that name `<stem>.crt` and `<stem>.key`.
+    fn lines(&self, stem: &str) -> String {
+        let base = self.0.join(stem);
+        format!("tls_certificate = \"{0}.crt\"\ntls_key = \"{0}.key\"", base.display())
+    }
+}
+
+impl Drop for TrustedDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// TCP listeners `(name, address, other lines)`.
+fn tcp_listeners(listeners: &[(&str, SocketAddr, &str)]) -> BTreeMap<ListenerName, ListenerConfig> {
+    let tables: String = listeners
+        .iter()
+        .map(|(listener, address, extra)| format!("[listeners.{listener}]\naddress = \"{address}\"\n{extra}\n"))
+        .collect();
+    let toml = format!("schema_version = 1\n{tables}");
+    ParsedConfig::from_toml(toml.as_bytes()).unwrap().listeners().clone()
+}
+
+/// The kernel's identity of the socket `listener` is open on, which no other socket has while it is open.
+fn socket_inode(listeners: &RequestListeners, listener: &str) -> u64 {
+    let open = listeners.open.iter().find(|open| open.name == name(listener)).unwrap();
+    rustix::fs::fstat(open.socket.as_fd()).unwrap().st_ino
+}
+
+/// The TCP listener `wide` of a protected install, open on a socket systemd passed.
+struct AdoptedWide {
+    dir: RuntimeDir,
+    address: SocketAddr,
+    inode: u64,
+    listeners: RequestListeners,
+    /// What systemd passed and no listener took: nothing, since it passed one socket.
+    passed: PassedSockets,
+}
+
+impl AdoptedWide {
+    /// `wide` on loopback with the config lines `extra`.
+    fn open(extra: &str) -> Self {
+        Self::open_on("127.0.0.1:0", extra)
+    }
+
+    /// `wide` on a port of `host_port` the kernel picks, with the config lines `extra`.
+    fn open_on(host_port: &str, extra: &str) -> Self {
+        let socket = std::net::TcpListener::bind(host_port).unwrap();
+        let address = socket.local_addr().unwrap();
+        let dir = RuntimeDir::new();
+        let mut passed = PassedSockets::from(BTreeMap::from([(name("wide"), AdoptedSocket::Tcp(socket))]));
+        let config = tcp_listeners(&[("wide", address, extra)]);
+        let (listeners, failures) = RequestListeners::open_each(&config, &dir.paths(DeploymentProfile::Protected), &mut passed);
+        assert_eq!(failures, []);
+        let inode = socket_inode(&listeners, "wide");
+        Self {
+            dir,
+            address,
+            inode,
+            listeners,
+            passed,
+        }
+    }
+
+    /// Rebuilds against `config`, and returns the listeners it left unchanged and its failures.
+    fn rebuild(&mut self, config: &BTreeMap<ListenerName, ListenerConfig>) -> (BTreeSet<ListenerName>, Vec<OpenError>) {
+        let paths = self.dir.paths(DeploymentProfile::Protected);
+        let current = std::mem::replace(&mut self.listeners, RequestListeners::empty());
+        let rebuilt = current.rebuild(config, &paths, &mut self.passed);
+        assert_eq!(self.passed.names().count(), 0, "a socket went back to the passed sockets");
+        self.listeners = rebuilt.listeners;
+        (rebuilt.unchanged, rebuilt.failures)
+    }
+
+    /// Rebuilds for `wide` at its own address with the lines `extra`, and checks that it stayed open on the same socket
+    /// with exactly that configuration, and is not among the listeners whose connections may stay open.
+    fn change_to(&mut self, extra: &str) {
+        let config = tcp_listeners(&[("wide", self.address, extra)]);
+        let (unchanged, failures) = self.rebuild(&config);
+        assert_eq!(failures, []);
+        assert_eq!(self.listeners.names().cloned().collect::<Vec<_>>(), [name("wide")]);
+        assert_eq!(socket_inode(&self.listeners, "wide"), self.inode, "the adopted socket was replaced");
+        assert_eq!(self.listeners.open[0].config, config[&name("wide")]);
+        assert_eq!(unchanged, BTreeSet::new(), "old connections would outlive the old settings");
+    }
+
+    /// Rebuilds against `config`, checks that `wide`'s socket was closed, and returns the failures.
+    fn closed_by(mut self, config: &BTreeMap<ListenerName, ListenerConfig>) -> Vec<OpenError> {
+        let waiting = Waiting::on(self.address);
+        let (unchanged, failures) = self.rebuild(config);
+        assert_eq!(self.listeners.names().count(), 0, "{:?}", self.listeners);
+        assert_eq!(unchanged, BTreeSet::new());
+        waiting.assert_reset();
+        failures
+    }
+}
+
+/// Where a client reaches a listener on `address` over loopback.
+fn over_loopback(address: SocketAddr) -> SocketAddr {
+    if address.ip().is_unspecified() {
+        SocketAddr::from(([127, 0, 0, 1], address.port()))
+    } else {
+        address
+    }
+}
+
+async fn connect(address: SocketAddr) -> TcpStream {
+    tokio::time::timeout(WAIT, TcpStream::connect(over_loopback(address)))
+        .await
+        .expect("a connection opens")
+        .unwrap()
+}
+
+/// Accepts the next connection, checks it arrived on plain TCP, and exchanges bytes with `client` on it.
+async fn serve_plain(listeners: &RequestListeners, client: &mut TcpStream) {
+    let connection = accept(listeners).await;
+    assert_eq!(connection.listener(), &name("wide"));
+    let mut server = tokio::time::timeout(WAIT, connection.establish()).await.unwrap().unwrap();
+    assert!(matches!(server, RequestStream::Tcp(_)), "{server:?}");
+    tokio::time::timeout(WAIT, exchange(&mut server, client)).await.unwrap();
+}
+
+/// A connection waiting in a TCP listener's backlog. It is reset when the listener closes: proof it closed that holds
+/// even if another test takes the port straight afterwards.
+struct Waiting(std::net::TcpStream);
+
+impl Waiting {
+    fn on(address: SocketAddr) -> Self {
+        let stream = std::net::TcpStream::connect_timeout(&over_loopback(address), WAIT).unwrap();
+        stream.set_read_timeout(Some(WAIT)).unwrap();
+        Self(stream)
+    }
+
+    fn assert_reset(mut self) {
+        let read = std::io::Read::read(&mut self.0, &mut [0; 1]);
+        assert!(
+            matches!(&read, Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset),
+            "the TCP listener is still open: {read:?}"
+        );
+    }
+}
+
+/// Runs a TLS handshake over loopback as a client that trusts only `ca`. Returns the certificate the listener served, or
+/// the client's error.
+async fn served_certificate(listeners: &RequestListeners, address: SocketAddr, ca: &TestCa) -> io::Result<Vec<u8>> {
+    let raw = connect(address).await;
+    let client = ca.client();
+    let handshake = tokio::spawn(async move { client.connect(ServerName::try_from("localhost").unwrap(), raw).await });
+    let connection = accept(listeners).await;
+    let _server = tokio::time::timeout(WAIT, connection.establish()).await.unwrap();
+    let stream = tokio::time::timeout(WAIT, handshake).await.unwrap().unwrap()?;
+    Ok(stream.get_ref().1.peer_certificates().unwrap()[0].to_vec())
+}
+
+/// Checks that a new handshake on `listeners` gets `new`'s certificate and that a client trusting only `old` refuses it.
+async fn assert_serves_only(listeners: &RequestListeners, address: SocketAddr, new: &TestCa, old: &TestCa) {
+    let served = served_certificate(listeners, address, new).await.unwrap();
+    assert_eq!(served, new.leaf.der().to_vec());
+    let refused = served_certificate(listeners, address, old).await.unwrap_err();
+    assert_eq!(refused.kind(), io::ErrorKind::InvalidData, "{refused}");
+}
+
+#[tokio::test]
+async fn a_token_header_change_keeps_an_adopted_tcp_socket_and_its_waiting_connections() {
+    let mut wide = AdoptedWide::open("");
+    let mut waiting = connect(wide.address).await;
+
+    wide.change_to("token_header = \"X-Iron-Vault-Token\"");
+
+    serve_plain(&wide.listeners, &mut waiting).await;
+}
+
+#[tokio::test]
+async fn a_tls_path_change_keeps_an_adopted_tcp_socket_and_serves_only_the_new_certificate() {
+    let (files, old, new) = (TrustedDir::new(), TestCa::new(), TestCa::new());
+    let mut wide = AdoptedWide::open(&files.install("old", &old));
+    assert_serves_only(&wide.listeners, wide.address, &old, &new).await;
+
+    wide.change_to(&files.install("new", &new));
+
+    assert_serves_only(&wide.listeners, wide.address, &new, &old).await;
+}
+
+#[tokio::test]
+async fn an_adopted_tcp_socket_off_loopback_is_kept_when_its_tls_paths_change() {
+    let (files, old, new) = (TrustedDir::new(), TestCa::new(), TestCa::new());
+    let mut wide = AdoptedWide::open_on("0.0.0.0:0", &files.install("old", &old));
+
+    wide.change_to(&files.install("new", &new));
+
+    assert_serves_only(&wide.listeners, wide.address, &new, &old).await;
+}
+
+#[tokio::test]
+async fn new_tls_files_that_do_not_load_close_an_adopted_listener_instead_of_serving_the_old_certificate() {
+    let (files, old, new) = (TrustedDir::new(), TestCa::new(), TestCa::new());
+    let wide = AdoptedWide::open(&files.install("old", &old));
+    files.write("new.crt", &new.leaf.pem(), 0o644);
+    files.write("new.key", &old.key.serialize_pem(), 0o600);
+    let config = tcp_listeners(&[("wide", wide.address, &files.lines("new"))]);
+
+    let failures = wide.closed_by(&config);
+
+    assert!(
+        matches!(failures.as_slice(), [OpenError::Tls(ListenerTlsError::KeyMismatch { listener, certificate, .. })]
+            if *listener == name("wide") && *certificate == files.0.join("new.crt")),
+        "{failures:?}"
+    );
+}
+
+#[tokio::test]
+async fn new_tls_files_that_break_the_trusted_path_rules_close_an_adopted_listener() {
+    let (files, old, new) = (TrustedDir::new(), TestCa::new(), TestCa::new());
+    let wide = AdoptedWide::open(&files.install("old", &old));
+    let lines = files.install("new", &new);
+    files.write("new.key", &new.key.serialize_pem(), 0o644);
+    let config = tcp_listeners(&[("wide", wide.address, &lines)]);
+
+    let failures = wide.closed_by(&config);
+
+    assert!(
+        matches!(failures.as_slice(), [OpenError::Tls(ListenerTlsError::Unreadable { listener, source: AdminFileError::Unsafe(unsafe_path) })]
+            if *listener == name("wide") && unsafe_path.path == files.0.join("new.key")),
+        "{failures:?}"
+    );
+}
+
+/// Three changes in a row: the listener is still treated as adopted after each rebuild.
+#[tokio::test]
+async fn an_adopted_tcp_socket_on_loopback_is_kept_while_tls_goes_on_and_off_again() {
+    let (files, ca, other) = (TrustedDir::new(), TestCa::new(), TestCa::new());
+    let mut wide = AdoptedWide::open("");
+    serve_plain(&wide.listeners, &mut connect(wide.address).await).await;
+
+    wide.change_to(&files.install("server", &ca));
+    assert_serves_only(&wide.listeners, wide.address, &ca, &other).await;
+
+    wide.change_to("token_header = \"X-Iron-Vault-Token\"");
+    serve_plain(&wide.listeners, &mut connect(wide.address).await).await;
+
+    wide.change_to("");
+    serve_plain(&wide.listeners, &mut connect(wide.address).await).await;
+}
+
+#[tokio::test]
+async fn turning_tls_off_for_an_adopted_listener_off_loopback_closes_it() {
+    let (files, ca) = (TrustedDir::new(), TestCa::new());
+    let wide = AdoptedWide::open_on("0.0.0.0:0", &files.install("server", &ca));
+    let address = wide.address;
+
+    let failures = wide.closed_by(&tcp_listeners(&[("wide", address, "")]));
+
+    assert_eq!(
+        failures,
+        [OpenError::PlainOffLoopback {
+            listener: name("wide"),
+            address
+        }]
+    );
+}
+
+#[tokio::test]
+async fn turning_tls_on_off_loopback_adopts_the_socket_the_plain_listener_never_took() {
+    let (files, ca, other, dir) = (TrustedDir::new(), TestCa::new(), TestCa::new(), RuntimeDir::new());
+    let paths = dir.paths(DeploymentProfile::Protected);
+    let socket = std::net::TcpListener::bind("0.0.0.0:0").unwrap();
+    let address = socket.local_addr().unwrap();
+    let mut passed = PassedSockets::from(BTreeMap::from([(name("wide"), AdoptedSocket::Tcp(socket))]));
+    let plain = tcp_listeners(&[("wide", address, "")]);
+    let (listeners, failures) = RequestListeners::open_each(&plain, &paths, &mut passed);
+    assert!(matches!(failures.as_slice(), [OpenError::PlainOffLoopback { .. }]), "{failures:?}");
+
+    let with_tls = tcp_listeners(&[("wide", address, &files.install("server", &ca))]);
+    let Rebuilt { listeners, failures, .. } = listeners.rebuild(&with_tls, &paths, &mut passed);
+
+    assert_eq!(failures, []);
+    assert_serves_only(&listeners, address, &ca, &other).await;
+}
+
+#[tokio::test]
+async fn an_unchanged_listener_serves_the_new_contents_of_its_tls_files_and_keeps_its_connections() {
+    let (files, old, new) = (TrustedDir::new(), TestCa::new(), TestCa::new());
+    let lines = files.install("server", &old);
+    let mut wide = AdoptedWide::open(&lines);
+    let (address, inode) = (wide.address, wide.inode);
+    files.install("server", &new);
+
+    let (unchanged, failures) = wide.rebuild(&tcp_listeners(&[("wide", address, &lines)]));
+
+    assert_eq!(failures, []);
+    assert_eq!(unchanged, BTreeSet::from([name("wide")]));
+    assert_eq!(socket_inode(&wide.listeners, "wide"), inode);
+    assert_serves_only(&wide.listeners, address, &new, &old).await;
+}
+
+#[tokio::test]
+async fn an_adopted_tcp_socket_is_closed_when_its_listener_is_removed_renamed_or_moved() {
+    let missing = |listener: &str| vec![OpenError::NotActivated(NotActivated { listener: name(listener) })];
+
+    let wide = AdoptedWide::open("");
+    assert_eq!(wide.closed_by(&BTreeMap::new()), []);
+
+    let wide = AdoptedWide::open("");
+    let renamed = tcp_listeners(&[("renamed", wide.address, "")]);
+    assert_eq!(wide.closed_by(&renamed), missing("renamed"));
+
+    let wide = AdoptedWide::open("");
+    let (elsewhere, _held) = loopback_listener();
+    let moved = tcp_listeners(&[("wide", elsewhere, "")]);
+    assert_eq!(wide.closed_by(&moved), missing("wide"));
+}
+
+#[tokio::test]
+async fn adopted_listeners_that_swap_addresses_are_both_closed() {
+    let dir = RuntimeDir::new();
+    let paths = dir.paths(DeploymentProfile::Protected);
+    let ((first, first_socket), (second, second_socket)) = (loopback_listener(), loopback_listener());
+    let mut passed = PassedSockets::from(BTreeMap::from([(name("one"), first_socket), (name("two"), second_socket)]));
+    let before = tcp_listeners(&[("one", first, ""), ("two", second, "")]);
+    let (listeners, failures) = RequestListeners::open_each(&before, &paths, &mut passed);
+    assert_eq!(failures, []);
+    let waiting = [first, second].map(Waiting::on);
+
+    let after = tcp_listeners(&[("one", second, ""), ("two", first, "")]);
+    let Rebuilt { listeners, failures, .. } = listeners.rebuild(&after, &paths, &mut passed);
+
+    assert_eq!(listeners.names().count(), 0);
+    let missing = ["one", "two"].map(|listener| OpenError::NotActivated(NotActivated { listener: name(listener) }));
+    assert_eq!(failures, missing);
+    waiting.into_iter().for_each(Waiting::assert_reset);
+}
+
+#[tokio::test]
+async fn one_adopted_socket_never_serves_two_listeners_of_the_same_address() {
+    let mut wide = AdoptedWide::open("");
+    let (address, inode) = (wide.address, wide.inode);
+    let both = tcp_listeners(&[("twin", address, ""), ("wide", address, "")]);
+
+    let (_, failures) = wide.rebuild(&both);
+
+    assert_eq!(wide.listeners.names().cloned().collect::<Vec<_>>(), [name("wide")]);
+    assert_eq!(socket_inode(&wide.listeners, "wide"), inode);
+    assert_eq!(failures, [OpenError::NotActivated(NotActivated { listener: name("twin") })]);
+}
+
+#[tokio::test]
+async fn a_token_header_change_replaces_a_tcp_socket_the_service_bound() {
+    let dir = RuntimeDir::new();
+    let paths = dir.paths(DeploymentProfile::Development);
+    // Bound and released for the service to bind, on a loopback address no other test uses, so none can take the port.
+    let address = std::net::TcpListener::bind("127.9.4.60:0").unwrap().local_addr().unwrap();
+    let before = tcp_listeners(&[("wide", address, "")]);
+    let (listeners, failures) = RequestListeners::open_each(&before, &paths, &mut PassedSockets::default());
+    assert_eq!(failures, []);
+    let waiting = Waiting::on(address);
+
+    let after = tcp_listeners(&[("wide", address, "token_header = \"X-Iron-Vault-Token\"")]);
+    let Rebuilt {
+        listeners,
+        unchanged,
+        failures,
+    } = listeners.rebuild(&after, &paths, &mut PassedSockets::default());
+
+    assert_eq!(failures, []);
+    assert_eq!(listeners.names().cloned().collect::<Vec<_>>(), [name("wide")]);
+    assert_eq!(unchanged, BTreeSet::new());
+    waiting.assert_reset();
+}
+
+#[tokio::test]
+async fn a_token_header_change_closes_an_adopted_unix_socket() {
+    let Activated { dir, sockets, .. } = Activated::new();
+    let paths = dir.paths(DeploymentProfile::Protected);
+    let mut passed = PassedSockets::from(sockets);
+    let before = unix_listeners(&dir, &[("local", "activated.sock", "")]);
+    let (listeners, failures) = RequestListeners::open_each(&before, &paths, &mut passed);
+    assert_eq!(failures, []);
+    let mut waiting = std::os::unix::net::UnixStream::connect(dir.socket("activated.sock")).unwrap();
+    waiting.set_read_timeout(Some(WAIT)).unwrap();
+
+    let after = unix_listeners(&dir, &[("local", "activated.sock", "token_header = \"X-Iron-Vault-Token\"")]);
+    let Rebuilt { unchanged, .. } = listeners.rebuild(&after, &paths, &mut passed);
+
+    assert_eq!(unchanged, BTreeSet::new());
+    let read = std::io::Read::read(&mut waiting, &mut [0; 1]);
+    assert!(
+        matches!(&read, Ok(0)) || matches!(&read, Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset),
+        "the Unix socket is still open: {read:?}"
+    );
 }
