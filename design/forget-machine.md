@@ -109,8 +109,10 @@ held one of two things, and the text covers both rather than asking which:
 >   name with `iron-vault add NEW_CLIENT --kind oauth-client --provider PROVIDER`.
 > - For each OAuth account, revoke the app's access at the provider before signing in again. Then run
 >   `iron-vault login NAME --client NEW_CLIENT --origin ORIGIN --account ACCOUNT` for the same name. Repeat `--origin` for each
->   origin, and add `--scope SCOPE` for each scope the account needs, if its provider takes scopes. Once that login has succeeded,
->   do not revoke the app's access again, even if the login tells you to: that could end the new sign-in.
+>   origin, and add `--scope SCOPE` for each scope the account needs, if its provider takes scopes.
+>   That login may tell you to revoke the app's access for an account. If you already revoked this app's access for that account
+>   before signing in, and the provider confirmed it, do not revoke it again: that could end the new sign-in.
+>   Otherwise, revoke it now, then run the same login again.
 >
 > If the machine held only an added or recovery key, there is no TPM step: delete that key where it was kept.
 

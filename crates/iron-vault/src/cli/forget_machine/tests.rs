@@ -41,7 +41,9 @@ fn the_guidance_names_the_host_unlock_steps_and_the_lost_machine_case() {
         "`iron-vault add NEW_CLIENT --kind oauth-client --provider PROVIDER`",
         "revoke the app's access at the provider before signing in again",
         "`iron-vault login NAME --client NEW_CLIENT --origin ORIGIN --account ACCOUNT`",
-        "do not revoke the app's access again",
+        "If you already revoked this app's access for that account",
+        "before signing in, and the provider confirmed it, do not revoke it again",
+        "Otherwise, revoke it now, then run the same login again.",
     ]
     .iter()
     .for_each(|needle| assert!(GUIDANCE.contains(needle), "guidance lacks {needle}"));

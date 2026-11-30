@@ -102,8 +102,9 @@ list) or OAuth account records (`oauth_refresh`). For those:
    iron-vault login NAME --client NEW_CLIENT --origin ORIGIN --account ACCOUNT
    ```
 
-   Once that login has succeeded, do not revoke the app's access again, even if the login tells you to: that could end
-   the new sign-in.
+   That login may tell you to revoke the app's access for an account. If you already revoked this app's access for that
+   account before signing in, and the provider confirmed it, do not revoke it again: that could end the new sign-in.
+   Otherwise, revoke it now, then run the same login again.
 
 See [sign in an OAuth account](oauth.md) for both commands.
 
