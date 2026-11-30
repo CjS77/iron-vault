@@ -270,6 +270,19 @@ mod tests {
     }
 
     #[test]
+    fn debug_hides_the_query() {
+        let query = "qname-7c1e=qvalue-9f2b&k=%5Aescaped";
+        let ok = request(&policy(&[]), "fx-mcp", Method::Get, &format!("/fx/latest?{query}")).unwrap();
+        assert_eq!(ok.query().map(RawQuery::as_str), Some(query));
+        [format!("{ok:?}"), format!("{ok:#?}")].iter().for_each(|debug| {
+            ["qname-7c1e", "qvalue-9f2b", "%5Aescaped", "Zescaped"]
+                .iter()
+                .for_each(|part| assert!(!debug.contains(part), "{debug}"));
+            assert!(debug.contains("latest") && debug.contains("RawQuery(<redacted>)"), "{debug}");
+        });
+    }
+
+    #[test]
     fn upstream_path_starts_with_the_base_path() {
         let ok = request(&policy(&[]), "naomi-backoffice", Method::Post, "/venice/chat/completions").unwrap();
         assert_eq!(ok.upstream_segments(), ["api", "v1", "chat", "completions"]);

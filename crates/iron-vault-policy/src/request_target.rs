@@ -277,7 +277,10 @@ impl fmt::Display for NormalizedPath {
 /// It contains only [RFC 3986](https://www.rfc-editor.org/rfc/rfc3986#section-3.4) query characters other than `'`, and
 /// well-formed escapes; structural parsing belongs to query slots. `'` is excluded because the `url` crate escapes it
 /// in `https` queries, so the forwarded query would differ from the validated one.
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// The query may hold caller secrets, such as a key the caller sends as a parameter, so `Debug` shows none of it, not
+/// even its length. [`Display`](fmt::Display) and [`as_str`](Self::as_str) give its full text, for forwarding.
+#[derive(Clone, PartialEq, Eq)]
 pub struct RawQuery(String);
 
 impl RawQuery {
@@ -304,6 +307,12 @@ impl RawQuery {
 impl fmt::Display for RawQuery {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
+    }
+}
+
+impl fmt::Debug for RawQuery {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("RawQuery(<redacted>)")
     }
 }
 
@@ -413,6 +422,18 @@ mod tests {
         assert_eq!(target.path().segments(), ["fx", "latest"]);
         assert_eq!(target.query().map(RawQuery::as_str), Some("base=USD"));
         assert_eq!(parse("/a?x=%2e%2E&y=/?%25").query().map(RawQuery::as_str), Some("x=%2e%2E&y=/?%25"));
+    }
+
+    #[test]
+    fn debug_of_a_query_is_redacted() {
+        let target = parse("/fx?qname-7c1e=qvalue-9f2b&k=%5Aescaped");
+        let query = target.query().unwrap();
+        [format!("{query:?}"), format!("{query:#?}")].iter().for_each(|debug| {
+            ["qname-7c1e", "qvalue-9f2b", "%5Aescaped", "Zescaped"]
+                .iter()
+                .for_each(|part| assert!(!debug.contains(part), "{debug}"));
+            assert_eq!(debug, "RawQuery(<redacted>)");
+        });
     }
 
     #[test]
