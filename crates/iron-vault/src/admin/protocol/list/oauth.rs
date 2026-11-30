@@ -10,11 +10,11 @@
 //! ```
 
 use iron_vault_kinds::{MAX_TEXT_LEN, Scope};
-use iron_vault_policy::{CredentialKind, CredentialName, Host, Rotation};
+use iron_vault_policy::{CredentialKind, CredentialName, Rotation};
 
 use super::super::FrameError;
 use super::super::status::{put_name, take_in, take_name_in};
-use super::{INVALID_ENTRIES, TAG_ENTRIES, put_host};
+use super::{INVALID_ENTRIES, TAG_ENTRIES, put_host, take_host};
 use crate::standing::{AccountSummary, ClientSummary, OAuthSummary, RecordSummary};
 
 const ROTATION_NEVER: u8 = 1;
@@ -54,7 +54,7 @@ pub(super) fn take(kind: CredentialKind, rest: &mut &[u8]) -> Result<Option<OAut
     match kind {
         CredentialKind::Static | CredentialKind::Basic => Ok(None),
         CredentialKind::OAuthClient => Ok(Some(OAuthSummary::Client(ClientSummary {
-            token_host: take_name_in::<Host>(TAG_ENTRIES, rest)?,
+            token_host: take_host(rest)?,
             rotation: read_rotation(take_in(TAG_ENTRIES, rest, 1)?.first().copied().ok_or(INVALID_ENTRIES)?)?,
         }))),
         CredentialKind::OAuthRefresh => take_account(rest).map(|account| Some(OAuthSummary::Account(account))),

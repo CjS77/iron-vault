@@ -1,12 +1,23 @@
 // SPDX-License-Identifier: MPL-2.0
 use proptest::prelude::*;
 
-use super::super::{Decoded, Frame, FrameKind, put_frame};
+use super::super::{Decoded, Frame, FrameKind, HEADER_LEN, put_frame};
 use super::*;
 use iron_vault_store::RecordDamage;
 
 use crate::standing::{AccountSummary, ClientSummary, NeedsLoginCause, OAuthSummary, Standing, UnusableCause};
 use iron_vault_policy::Rotation;
+
+/// Spellings `Host` accepts but changes, each with its canonical form: case, a trailing dot, IDNA and IPv6 forms.
+const RESPELLED_HOSTS: [(&str, &str); 7] = [
+    ("API.example.com", "api.example.com"),
+    ("api.example.com.", "api.example.com"),
+    ("192.0.2.1.", "192.0.2.1"),
+    ("bücher.example", "xn--bcher-kva.example"),
+    ("[2001:DB8::1]", "[2001:db8::1]"),
+    ("[2001:db8:0:0:0:0:0:1]", "[2001:db8::1]"),
+    ("[::ffff:192.0.2.1]", "[::ffff:c000:201]"),
+];
 
 fn response_frame(entries: &[u8], open: u8) -> Vec<u8> {
     let mut body = Vec::new();
@@ -73,6 +84,59 @@ fn account_summary(client: Option<&str>, scopes: &[&str]) -> AccountSummary {
         issuer: "https://accounts.google.com".to_owned(),
         scopes: scopes.iter().map(|scope| (*scope).to_owned().try_into().unwrap()).collect(),
     }
+}
+
+/// A static entry whose one origin has `host`.
+fn entry_with_origin_host(host: &str) -> CredentialStanding {
+    healthy_entry("a", CredentialKind::Static, &[(host, 443)])
+}
+
+/// An OAuth client entry whose token host is `host`, and whose one origin has another host.
+fn entry_with_token_host(host: &str) -> CredentialStanding {
+    let mut entry = healthy_entry("a", CredentialKind::OAuthClient, &[("h", 443)]);
+    entry.summary.as_mut().unwrap().oauth = Some(OAuthSummary::Client(ClientSummary {
+        token_host: host.parse().unwrap(),
+        rotation: Rotation::Never,
+    }));
+    entry
+}
+
+/// `host` as an entry carries it: its length, then its bytes.
+fn host_bytes(host: &str) -> Vec<u8> {
+    [&[u8::try_from(host.len()).unwrap()], host.as_bytes()].concat()
+}
+
+/// The valid encoded `frame` with its one host `from` written as `to`. The host, field and body lengths are right for
+/// `to`, so only its spelling can make a decoder refuse the result.
+fn with_host_respelled(frame: &[u8], from: &str, to: &str) -> Vec<u8> {
+    let fields = fields::parse(&frame[HEADER_LEN..]).unwrap();
+    let [_, _, entries] = exact(&fields, [TAG_COMMAND, TAG_OPEN, TAG_ENTRIES]).unwrap();
+    let from = host_bytes(from);
+    let starts = (0..entries.len())
+        .filter(|at| entries[*at..].starts_with(&from))
+        .collect::<Vec<_>>();
+    let [start] = starts[..] else {
+        panic!("expected the host once, found it at {starts:?}")
+    };
+    response_frame(&[&entries[..start], &host_bytes(to), &entries[start + from.len()..]].concat(), 1)
+}
+
+/// Checks that each canonical host in the entry `entry_with` makes round-trips, and that its other spelling, which
+/// `Host` accepts, is refused.
+fn assert_only_canonical_hosts_decode(entry_with: fn(&str) -> CredentialStanding) {
+    RESPELLED_HOSTS.into_iter().for_each(|(spelling, canonical)| {
+        let entry = entry_with(canonical);
+        let frame = encoded(Some(vec![entry.clone()])).unwrap();
+        let unchanged = with_host_respelled(&frame, canonical, canonical);
+        assert_eq!(unchanged, frame, "{canonical}");
+        let credentials = listed(decoded(&unchanged).unwrap());
+        assert_eq!(credentials, Some(vec![entry]), "{canonical}");
+        assert_eq!(encoded(credentials).unwrap(), frame, "{canonical}");
+
+        assert_eq!(spelling.parse::<Host>().unwrap().as_str(), canonical);
+        let respelled = with_host_respelled(&frame, canonical, spelling);
+        assert_eq!(decoded(&respelled).err(), Some(FrameError::InvalidValue(3)), "{spelling}");
+    });
 }
 
 /// The bytes an account entry `a` with one origin `h:443` carries, `details` after its origins.
@@ -172,6 +236,16 @@ fn a_name_of_length_zero_or_sixty_five_is_refused() {
         entries.extend([1, 1, 1, 1, b'h', 0x01, 0xbb]);
         assert_eq!(decoded(&response_frame(&entries, 1)).err(), Some(INVALID_ENTRIES), "length {len}");
     }
+}
+
+#[test]
+fn an_origin_host_decodes_only_in_its_canonical_form() {
+    assert_only_canonical_hosts_decode(entry_with_origin_host);
+}
+
+#[test]
+fn a_token_host_decodes_only_in_its_canonical_form() {
+    assert_only_canonical_hosts_decode(entry_with_token_host);
 }
 
 #[test]

@@ -75,6 +75,16 @@ pub(super) fn put_host(out: &mut Vec<u8>, host: &Host) -> Result<(), FrameError>
     Ok(())
 }
 
+/// Takes a host as [`put_host`] writes it. [`Host`] parses other spellings too, such as uppercase or a trailing dot,
+/// and each is refused: accepting one would give the host a second encoding.
+pub(super) fn take_host(rest: &mut &[u8]) -> Result<Host, FrameError> {
+    let text = take_name_in::<String>(TAG_ENTRIES, rest)?;
+    text.parse::<Host>()
+        .ok()
+        .filter(|host| host.as_str() == text)
+        .ok_or(INVALID_ENTRIES)
+}
+
 fn decode_entries(mut rest: &[u8]) -> Result<Vec<CredentialStanding>, FrameError> {
     std::iter::from_fn(|| (!rest.is_empty()).then(|| take_entry(&mut rest))).collect()
 }
@@ -103,7 +113,7 @@ fn take_entry(rest: &mut &[u8]) -> Result<CredentialStanding, FrameError> {
 }
 
 fn take_origin(rest: &mut &[u8]) -> Result<(Host, Port), FrameError> {
-    let host = take_name_in::<Host>(TAG_ENTRIES, rest)?;
+    let host = take_host(rest)?;
     let port = <[u8; 2]>::try_from(take_in(TAG_ENTRIES, rest, 2)?).map_err(|_| INVALID_ENTRIES)?;
     Ok((host, Port::try_from(u16::from_be_bytes(port)).map_err(|_| INVALID_ENTRIES)?))
 }
