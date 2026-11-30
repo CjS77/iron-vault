@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: MPL-2.0
 //! The approver prompt (spec [§6][s6], [§12][s12]): `config approve` asks it before signing, and `replace`, `rm`,
-//! `recipient remove`, `approver add` and `approver remove` ask it as owner presence
+//! `recipient remove`, `approver add`, `approver remove`, and a `login` that moves a record to another account or
+//! client or widens its scopes or origins, ask it as owner presence
 //! ([credential commands: Owner presence](../../../../design/credential-commands.md#owner-presence)). All of them use this one prompt and
 //! the service context's one key check, so they cannot drift apart. A software approver is asked for its approval
 //! passphrase and a TPM approver for its TPM approval PIN.
 //!
-//! With more than one approver pinned, the prompt is switchable: each switch frame moves to the next approver, wrapping
-//! after the last, under one prompt deadline. With approvers "laptop" (software) and "tpm" (TPM):
+//! When more than one approver can be asked, the prompt is switchable: each switch frame moves to the next approver,
+//! wrapping after the last, under one prompt deadline. With approvers "laptop" (software) and "tpm" (TPM):
 //!
 //! ```text
 //! service: Approval passphrase for "laptop"     CLI: switch
@@ -64,8 +65,8 @@ pub(super) enum NoPresence {
 }
 
 /// Asks for an approval passphrase with the approver prompt: it names the first of `approvers` by its label, and when
-/// more than one is pinned the owner may switch, which moves to the next and wraps after the last. Returns the approver
-/// the answer is for, so the caller checks that approver's key and names it in its audit event, or `None` when
+/// more than one approver can be asked the owner may switch, which moves to the next and wraps after the last. Returns
+/// the approver the answer is for, so the caller checks that approver's key and names it in its audit event, or `None` when
 /// `approvers` is empty. `lock_requested` is called once per prompt, and the future it returns ends that prompt.
 ///
 /// One prompt deadline covers every switch (`Exchange::prompt_or_switch_unless`), and a wrong answer is never retried
@@ -96,7 +97,7 @@ pub(super) async fn ask_approval_passphrase<'a, L: Future<Output = ()>>(
 
 /// A change that holds the service-wide lock while the owner proves presence: what the prompt needs of it.
 pub(super) trait PresencePlan {
-    /// The pinned approvers in approver order, the first of which owner presence asks.
+    /// The approvers that can be asked, in approver order. Owner presence asks the first.
     fn approvers(&self) -> &[PinnedApprover];
     /// Completes once a `lock` is waiting for the lock the plan holds.
     fn lock_requested(&self) -> impl Future<Output = ()> + Send;

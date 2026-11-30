@@ -565,8 +565,8 @@ pub struct Prompt {
     pub secret: bool,
     /// `true` if and only if the CLI may answer with a [switch frame](Frame::Switch) instead of owner input, asking for
     /// the next approver ([approval signers: Switching](../../../../design/approval-signers.md#switching)). Set only when more than one
-    /// method is left to ask: on an approver prompt with more than one approver pinned, or on a migration authorization
-    /// prompt with more than one source-owner method.
+    /// method is left to ask: on an approver prompt when more than one approver can be asked, or on a migration
+    /// authorization prompt when more than one source-owner method can be asked.
     pub switchable: bool,
 }
 
