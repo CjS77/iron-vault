@@ -36,8 +36,9 @@ pub enum BudgetExceeded {
 
 /// The per-response count of decoded bytes, checked against the size and ratio limits.
 ///
-/// Call [`record`](Self::record) after every piece the decoder yields, with the compressed bytes consumed since the
-/// last call (zero when none were) and the piece's length.
+/// Call [`record`](Self::record) after every piece the decoder yields, with the compressed bytes fed to it since the
+/// last call (zero when none were) and the piece's length. So the relay counts a whole chunk with its first piece, or
+/// with a length of zero once the chunk is used up if it yields none.
 #[derive(Debug, Clone, Copy)]
 pub struct DecompressionBudget {
     max_decoded: u64,

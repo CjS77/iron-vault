@@ -204,7 +204,8 @@ exactly `Accept-Encoding: gzip, deflate, br`. It refuses with `502` and sends no
 (`an_unsupported_or_stacked_coding_is_502_with_none_of_its_body`, `a_coded_partial_content_reply_is_502`). A body that is
 corrupt, truncated or past a limit aborts the caller's connection after the head (`a_truncated_gzip_body_aborts_the_connection`,
 `a_decompression_bomb_aborts_the_connection_before_a_secret_planted_past_the_limit`). The response sheds
-`Content-Encoding` and `Content-Length` unless the caller refuses identity, when it gets gzip of the scrubbed body.
+`Content-Encoding` and `Content-Length`. If the caller refuses identity, the scrubbed body is sent in the coding it
+prefers of `gzip`, `br` and `deflate`, named in a new `Content-Encoding`, or with no coding if it accepts none of them.
 
 **Default limits.** `max_decompressed_response_bytes` is 64 MiB and `max_decompression_ratio` is 100, checked once 1 MiB
 has decoded. `the_default_limits_accept_a_10_mib_gzip_json_reply` sends 10 MiB of JSON that gzip shrinks 3.8 times and
@@ -217,8 +218,10 @@ caller's connection is aborted, receives under 2 MiB, never sees the key, and no
 sends it before it decodes the next (`Stages::next_output`, driven from `RelayedBody::poll_frame`), whatever the upstream
 chunk size. What a response holds is one piece (`PIECE_SIZE`, 64 KiB), the scrubber's hold-back (the longest pattern minus
 one), and the encoder's output for that piece, plus the upstream chunk in flight, which the decoder keeps until it is used
-up. The bomb test sends the bomb in a single chunk: the caller receives exactly the 1 MiB the ratio floor allows, in sixteen
-64 KiB chunks, and the largest is 65,536 bytes. A valid 10 MiB gzip JSON reply reaches the caller in chunks of at most
+up. The bomb test sends the bomb in a single chunk. When this was measured, the caller received 1 MiB, in sixteen
+64 KiB chunks, and the largest was 65,536 bytes. The test does not assert the 1 MiB or the sixteen chunks, which depend
+on the sizes of the frames hyper delivers: if the whole 17 KB counted at once, the ratio limit would be about 1.7 MB.
+A valid 10 MiB gzip JSON reply reaches the caller in chunks of at most
 65,537 bytes (`measure_gzip_decode_throughput`), where gathering a chunk's output first gave 1.9 MB.
 
 **Chunk boundaries in coded bodies.** `a_gzip_body_split_at_every_compressed_offset_scrubs_to_the_same_bytes` and its

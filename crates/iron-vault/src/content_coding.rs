@@ -87,7 +87,8 @@ pub enum DecodeError {
     /// Bytes followed the end of the coded stream.
     #[error("response body continues after its coded stream ended")]
     TrailingData,
-    /// A chunk was fed, or the body ended, before the previous chunk's pieces were all pulled, so input was lost.
+    /// A chunk was fed, or the body ended, before [`ResponseDecoder::next_piece`] had returned `None` or an error for the
+    /// previous chunk. Input may have been lost, but not if only that `None` was unread.
     #[error("response decoder abandoned part of its input")]
     Abandoned,
 }
@@ -127,7 +128,8 @@ trait Engine: Send {
 /// [`feed`](Self::feed) each upstream chunk, then pull its output with [`next_piece`](Self::next_piece) until it returns
 /// `None`; [`finish`](Self::finish) ends the body. The decoder owns the chunk it was fed, so a caller can pull one piece,
 /// do other work or return to its executor, and come back for the next: nothing is decoded ahead of the pull. After any
-/// error the decoder is unusable: every later `next_piece` and `finish` repeats it.
+/// error the decoder is unusable. Once `next_piece` has returned the error, it returns `None` until the next `feed`, then
+/// the same error again without decoding the new chunk. `finish` always returns the error.
 pub struct ResponseDecoder {
     coding: ContentCoding,
     engine: Box<dyn Engine>,
@@ -159,8 +161,9 @@ impl ResponseDecoder {
         }
     }
 
-    /// Takes the next chunk of the body. Feeding before the previous chunk's pieces were all pulled loses input, so it
-    /// poisons the decoder with [`DecodeError::Abandoned`].
+    /// Takes the next chunk of the body. Feeding before [`next_piece`](Self::next_piece) has returned `None` or an error
+    /// for the previous chunk poisons the decoder with [`DecodeError::Abandoned`], even if only that `None` was unread. A
+    /// decoder that has already failed keeps its first error.
     pub fn feed(&mut self, chunk: Bytes) {
         if self.active {
             self.failed.get_or_insert(DecodeError::Abandoned);
@@ -194,16 +197,18 @@ impl ResponseDecoder {
         None
     }
 
-    /// Decodes `chunk` in one call: [`feed`](Self::feed) it and iterate its pieces. Dropping the iterator early leaves
-    /// the rest of the chunk fed, which [`finish`](Self::finish) reports as abandoned.
-    #[must_use = "dropping the pieces unread abandons the chunk and poisons the decoder"]
+    /// Decodes `chunk` in one call: [`feed`](Self::feed) it and iterate its pieces. If the iterator is dropped before it
+    /// returns `None` or an error, the chunk stays fed: unless [`next_piece`](Self::next_piece) reads the rest, the next
+    /// `feed`, `push` or [`finish`](Self::finish) abandons it.
+    #[must_use = "unless the pieces are read until `None` or an error, the next `feed`, `push` or `finish` abandons the chunk"]
     pub fn push(&mut self, chunk: &[u8]) -> impl Iterator<Item = Result<Bytes, DecodeError>> {
         self.feed(Bytes::copy_from_slice(chunk));
         std::iter::from_fn(|| self.next_piece())
     }
 
-    /// Ends the body. Fails with [`DecodeError::Truncated`] unless the coded stream has ended, and with
-    /// [`DecodeError::Abandoned`] if a fed chunk was not pulled to its end.
+    /// Ends the body. A decoder that has failed returns its error. Otherwise this fails with [`DecodeError::Abandoned`] if
+    /// [`next_piece`](Self::next_piece) has not returned `None` for the last chunk fed, even if only that `None` was
+    /// unread, and then with [`DecodeError::Truncated`] unless the coded stream has ended.
     pub fn finish(self) -> Result<(), DecodeError> {
         match self.failed {
             Some(error) => Err(error),
