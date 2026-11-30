@@ -352,7 +352,7 @@ caller's connection is cut, and the `reason` says why:
 | `upstream_body` | The upstream's body stopped. |
 | `deadline` | The request deadline passed while the body streamed. |
 | `caller_gone` | The caller closed the connection. |
-| `service_closed` | The service closed the connection: a lock, a stop, or a config change that dropped the listener. |
+| `service_closed` | The service closed the connection: a lock, a stop, or a config change that dropped or changed the listener. |
 
 ### Refusals with no log record
 

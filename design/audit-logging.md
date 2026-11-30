@@ -387,9 +387,9 @@ never produces a `1xx`. So the outermost body layer:
 ### Closes the service makes
 
 The service closes connections itself: `Connections::close_except` and `close_all` (`request_server.rs`, called from
-`service_context/serving.rs`) abort the connections of a listener a rebuild drops, every connection when the limits
-change, and every connection at a stop. Each aborted task drops its record. Blaming the caller for those would send an
-administrator looking in the wrong place, so a drop failure has two codes:
+`service_context/serving.rs`) abort the connections of a listener a rebuild drops or changes, every connection when the
+limits change, and every connection at a stop. Each aborted task drops its record. Blaming the caller for those would
+send an administrator looking in the wrong place, so a drop failure has two codes:
 
 - `service_closed` when the service closed the connection;
 - `caller_gone` otherwise: the caller closed it, or hyper ended it on a connection error.
