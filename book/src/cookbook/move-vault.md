@@ -129,6 +129,14 @@ recovery key still open it. If it had TPM unlock, follow
   rule it failed. Nothing was written; export again from the source.
 - **`import-failed`.** A write failed. `status` shows `import unfinished (run iron-vault import again)`, and `unlock`
   refuses. Run `import` again: it discards the unfinished import and starts over, with a new recovery key.
+- **`import` was killed.** Run `iron-vault status`.
+    - If it shows `not initialized` or `import unfinished`, remove `vault.bundle.config.toml` and run `import` again.
+    - If it shows the vault, approve `vault.bundle.config.toml` unless it is empty. If it is empty or missing, approve
+      your own copy of the source's config.
+    - Delete any `.iron-vault-import.*.partial` beside the bundle, and never approve one: it may be partial.
+- **No config copy was kept.** The import worked, and the warning says why there is no copy. Compare the BLAKE2b-256 of
+  your own copy of the source's config with the digest that `import` printed, then approve that copy. If the warning
+  says that `vault.bundle.config.toml` is no longer the file import created, do not approve what is there now.
 - **`migration-denied`** or **`migration-rate-limited`** from `export`. The vault passphrase was wrong, or wrong too
   many times; see the [errors reference](../reference/errors.md).
 

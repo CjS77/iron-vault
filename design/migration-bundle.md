@@ -132,12 +132,23 @@ files are on another machine. The CLI does hold the bundle, so it gives the owne
   mode `0600`, so a name already taken shows before any prompt; the error names the file, for the owner to move.
 - After the success response, the CLI decodes the bundle with the store's bundle decoder up to the `config.toml` entry,
   the fifth, opening no `age` entry. It requires the entry's BLAKE2b-256 to equal the committed config digest in the
-  result, which the service took from the approval state the vault identity opened, then writes the entry to the
-  copy and fsyncs it. So the CLI holds only the config, which is no secret, and ciphertext, as
-  [§16](iron-vault-specification.md#16-administration-recovery-and-migration) step 2 asks.
-- On any ending but success, the CLI removes the copy. If the import committed but the copy cannot be written or does
-  not match, as when the bundle file changed during the import, the CLI removes it too, says so, and prints the digest
-  `blake2b:<hex>` for the owner to check their own copy of the source's config against before approving it.
+  result, which the service took from the approval state the vault identity opened. So the CLI holds only the config,
+  which is no secret, and ciphertext, as [§16](iron-vault-specification.md#16-administration-recovery-and-migration)
+  step 2 asks.
+- It writes the entry to a temporary file in the same directory, also created with `O_CREAT | O_EXCL` and mode `0600`,
+  and fsyncs it. It checks that `<bundle>.config.toml` is still the empty file it created, by device and inode and
+  following no symlink, renames the temporary file over it and fsyncs the directory. Only then does it keep the copy and
+  print its approval command. So the copy is always either empty or complete, even after a crash. The check and the
+  rename are two steps: a file that takes the name between them is still overwritten.
+- The temporary file is `.iron-vault-import.<n>.partial`, with the first `n` from 1 to 100 that is free. Its name never
+  ends in `.toml`, so it cannot be mistaken for the copy. A killed CLI can leave it, and the copy, still empty or
+  already complete. A later import skips the temporary names already taken, and never opens or removes those files; the
+  owner may delete them.
+- On any ending but success, the CLI removes the copy. If the import committed but the copy cannot be put in place, its
+  last directory fsync included, or does not match, as when the bundle file changed during the import, the CLI removes
+  the copy and the temporary file, says so, and prints the digest `blake2b:<hex>` for the owner to check their own copy
+  of the source's config against before approving it. It removes only files it created: one that has replaced the copy,
+  or an empty copy that something else has since written to, is left alone. It names a file it cannot remove.
 
 The service still writes `config.toml` into its own config directory at write step 5: the provisional listener set
 and the config check read it there. The copy is only what the owner approves.

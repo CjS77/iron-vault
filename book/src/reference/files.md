@@ -177,7 +177,8 @@ or config directory. See [move a vault to a new machine](../cookbook/move-vault.
 |---|---|
 | `<bundle>` | The migration bundle: a `.tar.gz` of the encrypted record files, manifest, approval state, approver key envelopes and config, with the vault identity sealed with the export passphrase. `0600`. It holds no plaintext secret. |
 | `.<bundle>.partial` | The bundle while `export` receives it, created `0600` before anything is sent. It takes the bundle's name once it is whole, and is removed on any other ending. `export` refuses to start while one is there. |
-| `<bundle>.config.toml` | The source's committed config, which `import` writes beside the bundle, `0600`, for the first `config approve`. Holds no secret. |
+| `<bundle>.config.toml` | The source's committed config, which `import` leaves beside the bundle, `0600`, for the first `config approve`. It is empty until the import has committed, and then takes the whole config in one step, so it is never partial. If `import` is killed, it can stay empty; remove it before you import that bundle again. Holds no secret. |
+| `.iron-vault-import.<n>.partial` | The config copy while `import` writes it, `0600`; removed on any ending unless `import` is killed. It may be partial, so never approve it; delete it once no `import` is running. A later `import` skips it. Holds no secret. |
 
 ## The log
 

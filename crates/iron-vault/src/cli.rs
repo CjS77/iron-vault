@@ -180,7 +180,9 @@ pub enum Command {
     /// mode 0600, and refuses a name already taken. After the import it fills that copy from the bundle's config, checked
     /// against the committed config's digest, and prints the `config approve` command for it; if the copy cannot be made it
     /// removes it and prints the digest to check your own copy of the source's config against, and still exits 0. Any
-    /// other ending removes the copy. The first approval lists the whole config as added, since nothing is active.
+    /// other ending removes the copy, but a file that has replaced it is left alone. If the command is killed, the copy
+    /// may stay, empty or complete but never partial, and `.iron-vault-import.<N>.partial` may be left beside it: delete
+    /// that file, and never approve it. The first approval lists the whole config as added, since nothing is active.
     ///
     /// With --host-unlock, the vault also enrols the identity in the unlock handoff as a recipient, as `init --host-unlock`
     /// does, so a restart unlocks with no owner present. The service refuses to start the import if there is no trusted host
