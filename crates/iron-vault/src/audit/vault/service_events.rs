@@ -109,7 +109,11 @@ impl AuditEvent for HostUnlock {
     }
 }
 
-/// `vault.presence-refused`: owner presence for a `replace` or `rm` was refused. No config is involved, so no digest.
+/// `vault.presence-refused`: owner presence for `replace`, `rm`, `recipient remove`, `approver add`, `approver remove`,
+/// or a `login` that moves a record to another account or client or widens its scopes or origins, was refused: the
+/// approval passphrase or TPM approval PIN was wrong, the key is not the asked approver's, the TPM was locked out, or
+/// the TPM signing helper refused, could not be reached or returned a bad signature. No config is involved, so no
+/// digest.
 #[derive(Debug, Clone, Copy)]
 pub struct PresenceRefused<'a> {
     /// Which check of the approver key refused.
