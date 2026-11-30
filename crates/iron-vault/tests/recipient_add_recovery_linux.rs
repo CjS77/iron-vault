@@ -183,3 +183,61 @@ async fn a_bad_label_is_refused_before_anything_is_shown() {
     assert_eq!(refusal(response).0, ErrorCode::RecipientInvalid);
     assert!(reveals.is_empty());
 }
+
+/// `--recovery` takes a label but no key, so the label is its one argument that can be malformed.
+fn bad_label() -> AdminRequest {
+    AdminRequest::RecipientAddRecovery {
+        label: " padded".to_owned(),
+    }
+}
+
+#[tokio::test]
+async fn a_locked_service_is_wrong_state_whatever_the_label() {
+    let fixture = Fixture::new();
+    let service = fixture.start();
+    common::recipient_harness::init(&service).await;
+    let (path, stop) = common::approval_harness::serve_admin(&service);
+    let before = fixture.state_files();
+
+    let refused = common::recipient_harness::refused_at_once(&path, bad_label()).await;
+
+    assert_eq!(refused, common::recipient_harness::wrong_state("recipient add", "Locked"));
+    assert_eq!(fixture.state_files(), before);
+    let _ = stop.send(());
+}
+
+#[tokio::test]
+async fn outside_ready_wrong_state_comes_before_busy() {
+    use common::recipient_harness::{WaitingApproval, invalidate_policy, refused_at_once, wrong_state};
+    let fixture = Fixture::new();
+    let (service, _) = ready(&fixture).await;
+    invalidate_policy(&fixture, &service).await;
+    let (path, stop) = common::approval_harness::serve_admin(&service);
+    let approval = WaitingApproval::start(&path).await;
+
+    for request in [request(), bad_label()] {
+        let refused = refused_at_once(&path, request).await;
+        assert_eq!(refused, wrong_state("recipient add", "Unavailable (policy invalid)"));
+    }
+
+    approval.decline_while_held().await;
+    let _ = stop.send(());
+}
+
+#[tokio::test]
+async fn in_ready_a_malformed_label_comes_before_busy() {
+    use common::recipient_harness::{MIGRATION_BUSY, WaitingApproval, refused_at_once};
+    let fixture = Fixture::new();
+    let (service, _) = ready(&fixture).await;
+    let (path, stop) = common::approval_harness::serve_admin(&service);
+    let approval = WaitingApproval::start(&path).await;
+
+    let malformed = refused_at_once(&path, bad_label()).await;
+    let busy = refused_at_once(&path, request()).await;
+
+    let message = "invalid label: recipient label has leading or trailing whitespace";
+    assert_eq!(malformed, (ErrorCode::RecipientInvalid, message.to_owned()));
+    assert_eq!(busy, (ErrorCode::Busy, MIGRATION_BUSY.to_owned()));
+    approval.decline_while_held().await;
+    let _ = stop.send(());
+}

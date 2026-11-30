@@ -17,7 +17,8 @@ use super::recipient_list::refused as inventory_refused;
 use super::server::Exchange;
 use crate::audit::AuditEvent;
 use crate::audit::recipient::{ForgetChecked, ForgetOutcome};
-use crate::service_context::{ForgetCheck, ServiceContext};
+use crate::service_context::{ForgetCheck, RecipientRefusal, ServiceContext};
+use crate::service_state::AdminOperation;
 
 /// `forget-machine`'s handler, acting on the running service.
 pub(super) struct ForgetMachine<F> {
@@ -36,6 +37,11 @@ impl<F: StoreFs + Send + Sync + 'static> AdminHandler for ForgetMachine<F> {
             let AdminRequest::ForgetMachine { recipient } = request else {
                 return Ok(error(ErrorCode::RecipientInvalid, "the request is not `forget-machine`".to_owned()));
             };
+            // `check_forgotten` checks the state again under the service-wide lock, since it can change in between.
+            let state = self.service.state().await;
+            if !state.admin_allows(AdminOperation::VaultChange) {
+                return Ok(inventory_refused("forget-machine", RecipientRefusal::WrongState(state)));
+            }
             let Ok(key) = recipient.parse::<RecipientKey>() else {
                 return Ok(error(
                     ErrorCode::RecipientInvalid,

@@ -29,6 +29,7 @@ use super::server::{Exchange, ExchangeError};
 use super::{DEAD_RECOVERY_KEY, unconfirmed_rotated_key};
 use crate::migration_authorization::{MigrationOperation, MigrationRefusal};
 use crate::service_context::{AddRefusal, Enrolled, PlanRefusal, RecipientAddPlan, RecipientRefusal, ServiceContext};
+use crate::service_state::AdminOperation;
 
 const COMMAND: &str = "recipient add";
 
@@ -55,9 +56,14 @@ impl<F: StoreFs + Send + Sync + 'static> AdminHandler for RecipientAdd<F> {
 }
 
 impl<F: StoreFs + Send + Sync + 'static> RecipientAdd<F> {
-    /// Runs the ten steps of the admin exchange. Every early return drops the session, which releases the service-wide
-    /// lock and retires any pending challenge.
+    /// Runs the ten steps of the admin exchange. It checks the state before the arguments and the service-wide lock, so
+    /// neither can hide `wrong-state`; `begin_migration` checks it again under the lock, since it can change in between.
+    /// Every early return drops the session, which releases the lock and retires any pending challenge.
     async fn run(&self, request: AdminRequest, exchange: &mut Exchange) -> Result<AdminResponse, ExchangeError> {
+        let state = self.service.state().await;
+        if !state.admin_allows(AdminOperation::VaultChange) {
+            return Ok(inventory_refused(COMMAND, RecipientRefusal::WrongState(state)));
+        }
         match request {
             AdminRequest::RecipientAdd { recipient, label } => self.add_key(&recipient, &label, RecipientRole::Added, exchange).await,
             AdminRequest::RecipientAddHostUnlock { recipient, label } => {

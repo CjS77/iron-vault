@@ -10,10 +10,14 @@ use std::fs;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use common::approval_harness::captured_logs;
-use common::recipient_harness::{APPROVAL_PASSPHRASE, Fixture, exchange, init, list, listed, ready, refusal, unlock};
+use common::approval_harness::{captured_logs, serve_admin};
+use common::recipient_harness::{
+    APPROVAL_PASSPHRASE, Fixture, INVENTORY_BUSY, WaitingApproval, exchange, init, invalidate_policy, list, listed, ready, refusal,
+    refused_at_once, unlock, wrong_state,
+};
 use iron_vault::admin::protocol::{AdminRequest, AdminResponse, ErrorCode, RecoveryStatus};
-use iron_vault::service_context::ServiceContext;
+use iron_vault::service_context::{RecipientRefusal, ServiceContext};
+use iron_vault::service_state::ServiceState;
 use iron_vault_store::{
     RecipientEntry, RecipientIdentity, RecipientInventory, RecipientKey, RecipientLabel, RecipientRole, RecipientSet, RecoveryCheckRecord,
     RecoveryKey, UtcSecond, envelope_digest, open_recipient_inventory, seal_recipient_inventory, unwrap_identity, wrap_identity,
@@ -74,15 +78,13 @@ fn enrol_added(fixture: &Fixture, recovery_key: &str) -> RecipientKey {
 }
 
 async fn forget(service: &Arc<ServiceContext>, key: &RecipientKey) -> AdminResponse {
-    exchange(
-        service,
-        AdminRequest::ForgetMachine {
-            recipient: key.to_string(),
-        },
-        &[],
-    )
-    .await
-    .0
+    exchange(service, forget_request(&key.to_string()), &[]).await.0
+}
+
+fn forget_request(recipient: &str) -> AdminRequest {
+    AdminRequest::ForgetMachine {
+        recipient: recipient.to_owned(),
+    }
 }
 
 async fn remove(service: &Arc<ServiceContext>, key: &RecipientKey) {
@@ -248,6 +250,71 @@ async fn it_is_refused_outside_ready_and_for_a_malformed_key() {
         recipient: "not a key".to_owned(),
     };
     assert_eq!(refusal(exchange(&service, request, &[]).await.0).0, ErrorCode::RecipientInvalid);
+}
+
+#[tokio::test]
+async fn a_locked_service_is_wrong_state_whatever_the_key() {
+    let fixture = Fixture::new();
+    let service = fixture.start();
+    init(&service).await;
+    let (path, stop) = serve_admin(&service);
+    let before = fixture.state_files();
+
+    let refused = refused_at_once(&path, forget_request("not a key")).await;
+
+    assert_eq!(refused, wrong_state("forget-machine", "Locked"));
+    assert_eq!(fixture.state_files(), before);
+    let _ = stop.send(());
+}
+
+#[tokio::test]
+async fn outside_ready_wrong_state_comes_before_busy() {
+    let fixture = Fixture::new();
+    let (service, _) = ready(&fixture).await;
+    invalidate_policy(&fixture, &service).await;
+    let (path, stop) = serve_admin(&service);
+    let approval = WaitingApproval::start(&path).await;
+
+    for recipient in [stranger().to_string().as_str(), "not a key"] {
+        let refused = refused_at_once(&path, forget_request(recipient)).await;
+        assert_eq!(refused, wrong_state("forget-machine", "Unavailable (policy invalid)"));
+    }
+
+    approval.decline_while_held().await;
+    let _ = stop.send(());
+}
+
+#[tokio::test]
+async fn in_ready_a_malformed_key_comes_before_busy() {
+    let fixture = Fixture::new();
+    let (service, _) = ready(&fixture).await;
+    let (path, stop) = serve_admin(&service);
+    let approval = WaitingApproval::start(&path).await;
+
+    let malformed = refused_at_once(&path, forget_request("not a key")).await;
+    let busy = refused_at_once(&path, forget_request(&stranger().to_string())).await;
+
+    let message = "the recipient must be an age1... X25519 recipient key";
+    assert_eq!(malformed, (ErrorCode::RecipientInvalid, message.to_owned()));
+    assert_eq!(busy, (ErrorCode::Busy, INVENTORY_BUSY.to_owned()));
+    approval.decline_while_held().await;
+    let _ = stop.send(());
+}
+
+/// The handler checks the state before the inventory check takes the service-wide lock, so a `lock` or a stop can come
+/// between. The check refuses the state by itself.
+#[tokio::test]
+async fn the_inventory_check_checks_the_state_under_the_lock() {
+    let fixture = Fixture::new();
+    let (service, _) = ready(&fixture).await;
+    service.lock(common::WAIT).await.unwrap();
+
+    let refusal = service.check_forgotten(&stranger()).await.err();
+
+    assert!(
+        matches!(refusal, Some(RecipientRefusal::WrongState(ServiceState::Locked))),
+        "{refusal:?}"
+    );
 }
 
 /// Every tool the guidance names, as a shim that records that it ran.

@@ -11,11 +11,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use common::approval_harness::{Captured, assert_audit_record, captured_logs, converse, read_frame, send, spawn_admin};
-use common::recipient_harness::{Fixture, VAULT_PASSPHRASE, ready};
+use common::recipient_harness::{
+    Fixture, MIGRATION_BUSY, VAULT_PASSPHRASE, WaitingApproval, invalidate_policy, ready, refused_at_once, wrong_state,
+};
 use iron_vault::admin::protocol::OwnerInput;
 use iron_vault::admin::protocol::{AdminRequest, AdminResponse, ErrorCode, Frame, Prompt};
 use iron_vault::migration_authorization::{CHALLENGE_LIFETIME, MigrationOperation, MigrationRefusal};
 use iron_vault::service_context::{AddRefusal, RecipientRefusal, ServiceContext};
+use iron_vault::service_state::ServiceState;
 use iron_vault_store::{RecipientEntry, RecipientKey, RecipientLabel, RecipientRole, RecoveryKey, RecoveryKeySecret, unwrap_identity};
 use secrecy::{ExposeSecret, SecretString};
 use tokio::net::UnixStream;
@@ -382,6 +385,87 @@ async fn a_bad_argument_a_locked_service_and_a_damaged_inventory_are_refused_bef
     assert!(matches!(read_frame(&mut lock).await, Frame::Response(AdminResponse::Lock { .. })));
     assert_eq!(refused(add_request(&key, LABEL)).await, ErrorCode::WrongState);
     assert!(served.events_for("migration.challenge-issued", &key).is_empty());
+}
+
+/// Requests with a malformed key, a malformed label or both, for both forms that take a key, and the refusal of each in
+/// Ready.
+fn malformed_requests() -> Vec<(AdminRequest, &'static str)> {
+    const BAD_KEY: &str = "the recipient is not an age1... X25519 recipient key";
+    const BAD_LABEL: &str = "invalid label: recipient label has leading or trailing whitespace";
+    let good_key = new_recipient().0.to_string();
+    [
+        ("age1nope", LABEL, BAD_KEY),
+        (good_key.as_str(), " padded", BAD_LABEL),
+        ("age1nope", " padded", BAD_KEY),
+    ]
+    .into_iter()
+    .flat_map(|(recipient, label, message)| {
+        let (recipient, label) = (recipient.to_owned(), label.to_owned());
+        let host_unlock = AdminRequest::RecipientAddHostUnlock {
+            recipient: recipient.clone(),
+            label: label.clone(),
+        };
+        [(AdminRequest::RecipientAdd { recipient, label }, message), (host_unlock, message)]
+    })
+    .collect()
+}
+
+#[tokio::test]
+async fn a_locked_service_is_wrong_state_whatever_the_key_and_label() {
+    let served = Served::new().await;
+    let mut lock = served.connect(AdminRequest::Lock).await;
+    assert!(matches!(read_frame(&mut lock).await, Frame::Response(AdminResponse::Lock { .. })));
+    let before = served.fixture.state_files();
+
+    for (request, _) in malformed_requests() {
+        assert_eq!(refused_at_once(&served.path, request).await, wrong_state("recipient add", "Locked"));
+    }
+
+    assert_eq!(served.fixture.state_files(), before);
+}
+
+#[tokio::test]
+async fn outside_ready_wrong_state_comes_before_busy() {
+    let served = Served::new().await;
+    invalidate_policy(&served.fixture, &served.service).await;
+    let approval = WaitingApproval::start(&served.path).await;
+    let valid = (add_request(&new_recipient().0, LABEL), "");
+
+    for (request, _) in [valid].into_iter().chain(malformed_requests()) {
+        assert_eq!(
+            refused_at_once(&served.path, request).await,
+            wrong_state("recipient add", "Unavailable (policy invalid)")
+        );
+    }
+
+    approval.decline_while_held().await;
+}
+
+#[tokio::test]
+async fn in_ready_a_malformed_argument_comes_before_busy() {
+    let served = Served::new().await;
+    let approval = WaitingApproval::start(&served.path).await;
+
+    for (request, message) in malformed_requests() {
+        let refused = refused_at_once(&served.path, request).await;
+        assert_eq!(refused, (ErrorCode::RecipientInvalid, message.to_owned()));
+    }
+    let busy = refused_at_once(&served.path, add_request(&new_recipient().0, LABEL)).await;
+    assert_eq!(busy, (ErrorCode::Busy, MIGRATION_BUSY.to_owned()));
+
+    approval.decline_while_held().await;
+}
+
+/// The handler checks the state before it takes the service-wide lock, so a `lock` or a stop can come between. Taking
+/// the lock refuses the state by itself.
+#[tokio::test]
+async fn beginning_a_migration_checks_the_state_under_the_lock() {
+    let served = Served::new().await;
+    served.service.lock(common::WAIT).await.unwrap();
+
+    let refusal = served.service.begin_migration().await.err();
+
+    assert_eq!(refusal, Some(MigrationRefusal::WrongState(ServiceState::Locked)));
 }
 
 #[tokio::test]

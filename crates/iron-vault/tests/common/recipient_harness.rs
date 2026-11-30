@@ -7,7 +7,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use super::approval_harness::{mkdir, read_frame, send, spawn_admin};
+use super::WAIT;
+use super::approval_harness::{CONFIRM, approve_request, converse, error_code, mkdir, read_frame, send, spawn_admin};
 use super::proxy_harness::TempDir;
 use iron_vault::admin::protocol::{AdminRequest, AdminResponse, ErrorCode, Frame, OwnerInput};
 use iron_vault::config_check::UpstreamSettings;
@@ -15,6 +16,7 @@ use iron_vault::deployment::{DeploymentProfile, PasswdSource};
 use iron_vault::hardening::{CoreDumps, HardeningReport, MemoryProtection};
 use iron_vault::path_metadata::invoking_user;
 use iron_vault::service_context::{ServiceContext, ServiceSetup};
+use iron_vault::service_state::{FailureReason, ServiceState};
 use iron_vault::socket_activation::PassedSockets;
 use iron_vault::trusted_path_report::ServicePaths;
 use iron_vault_store::{OsFs, RecipientEntry, StoreFs};
@@ -167,4 +169,72 @@ pub async fn ready(fixture: &Fixture) -> (Arc<ServiceContext>, String) {
     let recovery_key = init(&service).await;
     unlock(&service).await;
     (service, recovery_key)
+}
+
+/// What `busy` says for the commands that end as `recipient list` does.
+pub const INVENTORY_BUSY: &str = "another operation is running; try again shortly";
+
+/// What `busy` says for the commands that need migration authorization.
+pub const MIGRATION_BUSY: &str = "an approval, a vault write, an init, a reload, a config check or another migration is running; try again";
+
+/// The config the waiting approval proposes: servable, and not the one in force.
+const PROPOSED: &str = "schema_version = 1\n# proposed\n";
+
+/// The refusal of `command` in `state`, as its message names the state.
+pub fn wrong_state(command: &str, state: &str) -> (ErrorCode, String) {
+    let message = format!("`{command}` is allowed only while the service is Ready; it is {state}");
+    (ErrorCode::WrongState, message)
+}
+
+/// Moves a Ready `service` to Unavailable (policy invalid), where `config approve` is allowed and a vault change is not.
+pub async fn invalidate_policy(fixture: &Fixture, service: &Arc<ServiceContext>) {
+    fs::write(fixture.path("etc/config.toml"), "schema_version = 1\n# edited after approval\n").unwrap();
+    assert_eq!(service.reload().await, Ok(ServiceState::Unavailable(FailureReason::PolicyInvalid)));
+}
+
+/// Sends `request` to the admin socket at `path` and returns its refusal. Panics if it takes longer than [`WAIT`], or if
+/// a prompt, a notice or a reveal comes first.
+pub async fn refused_at_once(path: &Path, request: AdminRequest) -> (ErrorCode, String) {
+    let exchanged = async {
+        let mut stream = UnixStream::connect(path).await.unwrap();
+        send(&mut stream, &Frame::Request(request)).await;
+        converse(&mut stream, &[]).await
+    };
+    let exchanged = tokio::time::timeout(WAIT, exchanged).await.expect("the request was not answered");
+    assert!(exchanged.prompts.is_empty() && exchanged.notices.is_empty(), "{exchanged:?}");
+    refusal(exchanged.response)
+}
+
+/// A `config approve` waiting at its confirmation. It holds the service-wide lock but not the context's mutex.
+pub struct WaitingApproval {
+    stream: UnixStream,
+    path: PathBuf,
+}
+
+impl WaitingApproval {
+    /// Starts the approval on the admin socket at `path` and waits until it asks for its confirmation.
+    pub async fn start(path: &Path) -> Self {
+        let mut stream = UnixStream::connect(path).await.unwrap();
+        send(&mut stream, &approve_request(PROPOSED)).await;
+        loop {
+            match read_frame(&mut stream).await {
+                Frame::Prompt(prompt) if prompt.label.contains(CONFIRM) => break,
+                Frame::Notice(_) => {}
+                other => panic!("unexpected frame {other:?}"),
+            }
+        }
+        let path = path.to_owned();
+        Self { stream, path }
+    }
+
+    /// Shows that the approval still holds the service-wide lock, as a second one is `busy`, then declines it.
+    pub async fn decline_while_held(mut self) {
+        let Frame::Request(second) = approve_request(PROPOSED) else {
+            panic!("`config approve` is a request");
+        };
+        assert_eq!(refused_at_once(&self.path, second).await.0, ErrorCode::Busy);
+        let no = OwnerInput::new(Zeroizing::new(b"no".to_vec()));
+        send(&mut self.stream, &Frame::OwnerInput(no)).await;
+        assert_eq!(error_code(&converse(&mut self.stream, &[]).await.response), ErrorCode::Declined);
+    }
 }
