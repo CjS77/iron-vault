@@ -115,7 +115,6 @@ fn memory_line(memory: &MemoryStatus) -> String {
     match memory {
         MemoryStatus::Locked => "memory protection: locked against swap".to_owned(),
         MemoryStatus::Unavailable(why) => format!("memory protection: NOT protected, swap protection unavailable ({why})"),
-        MemoryStatus::Unsupported => "memory protection: NOT protected, unsupported on this platform".to_owned(),
     }
 }
 

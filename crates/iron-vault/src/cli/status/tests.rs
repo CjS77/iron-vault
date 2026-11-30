@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-use iron_vault::hardening::MemoryProtection;
+use iron_vault::hardening::{LockUnavailable, MemoryProtection};
 use iron_vault::service_context::HostUnlockOutcome;
 use iron_vault::standing::{NeedsLoginCause, RouteFaultKind, UnusableCause};
 use iron_vault_store::{RecordDamage, UtcSecond, VaultId};
@@ -152,7 +152,7 @@ fn only_locked_memory_claims_swap_protection() {
     let reports = [
         MemoryStatus::from(&MemoryProtection::Locked),
         MemoryStatus::Unavailable("mlockall failed: Cannot allocate memory".to_owned()),
-        MemoryStatus::Unsupported,
+        MemoryStatus::from(&MemoryProtection::Unavailable(LockUnavailable::LimitTooLow { limit_bytes: 65_536 })),
     ]
     .map(|memory| StatusReport {
         memory,

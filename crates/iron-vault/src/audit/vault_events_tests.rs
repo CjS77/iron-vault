@@ -197,25 +197,19 @@ fn a_rate_limited_refusal_records_how_long_to_wait() {
 #[test]
 fn a_memory_unprotected_refusal_records_its_label_and_the_memory_protection_label() {
     [
-        (
-            MemoryProtection::Unavailable(LockUnavailable::LimitTooLow { limit_bytes: 65_536 }),
-            "unavailable",
-        ),
-        (
-            MemoryProtection::Unavailable(LockUnavailable::LockFailed {
-                error: "Cannot allocate memory".to_owned(),
-            }),
-            "unavailable",
-        ),
-        (MemoryProtection::Unsupported, "unsupported"),
+        LockUnavailable::LimitTooLow { limit_bytes: 65_536 },
+        LockUnavailable::LockFailed {
+            error: "Cannot allocate memory".to_owned(),
+        },
     ]
+    .map(MemoryProtection::Unavailable)
     .into_iter()
-    .for_each(|(memory, label)| {
+    .for_each(|memory| {
         let refusal = UnlockRefusal::MemoryUnprotected(memory);
         let record = record_of(UnlockRefused { refusal: &refusal }, "WARN", &["refusal", "memory_protection"]);
         assert_eq!(
             (record["refusal"].as_str(), record["memory_protection"].as_str()),
-            (Some("memory_unprotected"), Some(label))
+            (Some("memory_unprotected"), Some("unavailable"))
         );
         // The locking error is an OS error's text, so it stays out of the log.
         assert!(!record.to_string().contains("Cannot allocate memory"), "{record}");

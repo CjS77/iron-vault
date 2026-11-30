@@ -454,11 +454,7 @@ fn status_report() -> impl Strategy<Value = StatusReport> {
         Just(DeploymentProfile::Development),
         Just(DeploymentProfile::Container)
     ];
-    let memory = prop_oneof![
-        Just(MemoryStatus::Locked),
-        "\\PC{0,64}".prop_map(MemoryStatus::Unavailable),
-        Just(MemoryStatus::Unsupported),
-    ];
+    let memory = prop_oneof![Just(MemoryStatus::Locked), "\\PC{0,64}".prop_map(MemoryStatus::Unavailable)];
     let vault = prop_oneof![
         Just(VaultStatus::Locked),
         Just(VaultStatus::NotInitialized),

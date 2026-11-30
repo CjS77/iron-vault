@@ -156,9 +156,9 @@ fn full_hardening_has_no_incomplete_event() {
 }
 
 #[test]
-fn unsupported_memory_locking_is_incomplete_with_its_own_fix() {
+fn unlocked_memory_alone_is_incomplete_with_only_its_own_fix() {
     let report = HardeningReport {
-        memory: MemoryProtection::Unsupported,
+        memory: unhardened().memory,
         ..hardened()
     };
     let record = record_of(
@@ -166,8 +166,12 @@ fn unsupported_memory_locking_is_incomplete_with_its_own_fix() {
         "ERROR",
         &["core_dumps", "memory_protection", "remediation"],
     );
-    assert_eq!(record["memory_protection"], "unsupported");
-    assert!(!record["remediation"].as_str().unwrap().contains("RLIMIT_CORE"), "{record}");
+    assert_eq!(record["memory_protection"], "unavailable");
+    let remediation = record["remediation"].as_str().unwrap();
+    assert!(
+        remediation.contains("LimitMEMLOCK=infinity") && !remediation.contains("RLIMIT_CORE"),
+        "{remediation}"
+    );
 }
 
 #[test]

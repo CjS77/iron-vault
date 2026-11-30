@@ -169,9 +169,6 @@ impl<'a> HardeningIncomplete<'a> {
             MemoryProtection::Unavailable(_) => Some(format!(
                 "swap protection is not in effect: {MEMLOCK_REMEDIATION}, or use encrypted swap as the install guide describes"
             )),
-            MemoryProtection::Unsupported => {
-                Some("swap protection is not in effect: use encrypted swap as the install guide describes".to_owned())
-            }
         };
         [core.map(str::to_owned), memory]
             .into_iter()
@@ -441,7 +438,6 @@ pub(crate) const fn memory_label(memory: &MemoryProtection) -> &'static str {
     match memory {
         MemoryProtection::Locked => "locked",
         MemoryProtection::Unavailable(_) => "unavailable",
-        MemoryProtection::Unsupported => "unsupported",
     }
 }
 

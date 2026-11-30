@@ -7,12 +7,8 @@
 //!
 //! [s14]: ../../../design/iron-vault-specification.md#14-recipients-startup-and-memory
 
-// Off Linux only the unsupported report is built; the locking outcomes wait for the platform adapters.
-#![cfg_attr(not(target_os = "linux"), allow(dead_code))]
-
 use std::fmt;
 
-#[cfg(target_os = "linux")]
 mod linux;
 
 /// How to give the service an unlimited `RLIMIT_MEMLOCK`, so it can lock its memory: the fix the startup audit record
@@ -45,9 +41,6 @@ pub enum MemoryProtection {
     Locked,
     /// Memory was not locked.
     Unavailable(LockUnavailable),
-    /// This platform has no memory-locking adapter yet. Linux builds never construct it.
-    #[cfg_attr(target_os = "linux", allow(dead_code))]
-    Unsupported,
 }
 
 /// Why memory was not locked.
@@ -88,7 +81,6 @@ fn memory_lock_plan(memlock_soft_limit: Option<u64>) -> LockPlan {
 /// Disables core dumps and locks memory where it is safe to, then reports what took effect.
 ///
 /// Call it first in `main`, before any secret exists, so nothing secret is ever dumpable or swappable.
-#[cfg(target_os = "linux")]
 pub fn harden_process() -> HardeningReport {
     HardeningReport {
         core_dumps: linux::disable_core_dumps(),
@@ -96,29 +88,13 @@ pub fn harden_process() -> HardeningReport {
     }
 }
 
-/// Reports that this platform has no hardening adapter yet, instead of claiming protection it lacks.
-#[cfg(not(target_os = "linux"))]
-pub fn harden_process() -> HardeningReport {
-    HardeningReport {
-        core_dumps: CoreDumps::Failed("unsupported platform".to_owned()),
-        memory: MemoryProtection::Unsupported,
-    }
-}
-
 /// Disables core dumps and nothing else: the CLI's hardening, before it collects owner input.
 ///
-/// On Linux, clearing the dumpable flag also stops processes of the same account attaching with `ptrace` and reading
-/// what the owner typed. The CLI does not lock memory: it holds a value only until it is sent, and `mlockall` with
-/// future mappings would make its allocations fail under a finite `RLIMIT_MEMLOCK`.
-#[cfg(target_os = "linux")]
+/// Clearing the dumpable flag also stops processes of the same account attaching with `ptrace` and reading what the
+/// owner typed. The CLI does not lock memory: it holds a value only until it is sent, and `mlockall` with future
+/// mappings would make its allocations fail under a finite `RLIMIT_MEMLOCK`.
 pub fn disable_core_dumps() -> CoreDumps {
     linux::disable_core_dumps()
-}
-
-/// Reports that this platform has no hardening adapter yet.
-#[cfg(not(target_os = "linux"))]
-pub fn disable_core_dumps() -> CoreDumps {
-    CoreDumps::Failed("unsupported platform".to_owned())
 }
 
 impl fmt::Display for HardeningReport {
@@ -151,7 +127,6 @@ impl fmt::Display for MemoryProtection {
         match self {
             Self::Locked => f.write_str("memory: locked against swap"),
             Self::Unavailable(why) => write!(f, "memory: swap protection unavailable ({why})"),
-            Self::Unsupported => f.write_str("memory: swap protection unsupported on this platform"),
         }
     }
 }
@@ -160,13 +135,12 @@ impl fmt::Display for MemoryProtection {
 mod tests {
     use super::*;
 
-    fn unprotected() -> [MemoryProtection; 3] {
+    fn unprotected() -> [MemoryProtection; 2] {
         [
             MemoryProtection::Unavailable(LockUnavailable::LimitTooLow { limit_bytes: 65_536 }),
             MemoryProtection::Unavailable(LockUnavailable::LockFailed {
                 error: "Cannot allocate memory".to_owned(),
             }),
-            MemoryProtection::Unsupported,
         ]
     }
 
@@ -204,12 +178,15 @@ mod tests {
             "core dumps: disabled; memory: swap protection unavailable (RLIMIT_MEMLOCK soft limit is 8388608 bytes, not unlimited)"
         );
         let failed = HardeningReport {
-            core_dumps: CoreDumps::Failed("unsupported platform".to_owned()),
-            memory: MemoryProtection::Unsupported,
+            core_dumps: CoreDumps::Failed("PR_SET_DUMPABLE failed: Operation not permitted".to_owned()),
+            memory: MemoryProtection::Unavailable(LockUnavailable::LockFailed {
+                error: "Cannot allocate memory".to_owned(),
+            }),
         };
         assert_eq!(
             failed.to_string(),
-            "core dumps: NOT disabled (unsupported platform); memory: swap protection unsupported on this platform"
+            "core dumps: NOT disabled (PR_SET_DUMPABLE failed: Operation not permitted); \
+             memory: swap protection unavailable (mlockall failed: Cannot allocate memory)"
         );
     }
 }

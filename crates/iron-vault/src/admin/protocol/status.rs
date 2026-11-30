@@ -94,8 +94,6 @@ pub enum MemoryStatus {
     Locked,
     /// Memory was not locked, for the reason given.
     Unavailable(String),
-    /// This platform has no memory-locking adapter.
-    Unsupported,
 }
 
 impl From<&MemoryProtection> for MemoryStatus {
@@ -103,7 +101,6 @@ impl From<&MemoryProtection> for MemoryStatus {
         match memory {
             MemoryProtection::Locked => Self::Locked,
             MemoryProtection::Unavailable(why) => Self::Unavailable(why.to_string()),
-            MemoryProtection::Unsupported => Self::Unsupported,
         }
     }
 }
@@ -129,7 +126,6 @@ pub(super) fn encode(command: u16, report: &StatusReport) -> Vec<u8> {
     let (memory, detail) = match &report.memory {
         MemoryStatus::Locked => (1, ""),
         MemoryStatus::Unavailable(why) => (2, why.as_str()),
-        MemoryStatus::Unsupported => (3, ""),
     };
     let mut out = Vec::new();
     fields::put(&mut out, TAG_COMMAND, &command.to_be_bytes());
@@ -290,11 +286,12 @@ fn read_vault(initialization: &[u8], id: &[u8], committed: u64, reserved: u64, l
     }))
 }
 
+/// Reads the memory protection status. Code `3` is retired and must not be reused, because an older CLI still accepts
+/// it.
 fn read_memory(kind: &[u8], detail: &[u8]) -> Result<MemoryStatus, FrameError> {
     match (kind, detail) {
         ([1], []) => Ok(MemoryStatus::Locked),
         ([2], _) => read_text(TAG_MEMORY_DETAIL, detail).map(MemoryStatus::Unavailable),
-        ([3], []) => Ok(MemoryStatus::Unsupported),
         _ => Err(FrameError::InvalidValue(TAG_MEMORY)),
     }
 }
@@ -522,7 +519,6 @@ mod tests {
         let memories = [
             MemoryStatus::Locked,
             MemoryStatus::Unavailable("mlockall failed: Cannot allocate memory".to_owned()),
-            MemoryStatus::Unsupported,
         ];
         states.into_iter().for_each(|state| {
             memories.iter().for_each(|memory| {
@@ -654,6 +650,44 @@ mod tests {
         // The state field's value is the byte after its 6-byte header, which follows the 8-byte command field.
         body[8 + 6] = 5;
         assert_eq!(decoded(&body), Err(FrameError::InvalidValue(TAG_STATE)));
+    }
+
+    /// Returns the body of a report of `memory`, with its memory code replaced by `code`.
+    fn with_memory_code(memory: &MemoryStatus, code: u8) -> Vec<u8> {
+        let mut body = encode(
+            6,
+            &StatusReport {
+                memory: memory.clone(),
+                ..report(VaultStatus::Locked)
+            },
+        );
+        let header = [&TAG_MEMORY.to_be_bytes()[..], &1u32.to_be_bytes()].concat();
+        let field = body.windows(header.len()).position(|window| window == header).unwrap();
+        body[field + header.len()] = code;
+        body
+    }
+
+    #[test]
+    fn a_memory_code_other_than_1_and_2_is_refused_with_or_without_a_detail() {
+        let locked = MemoryStatus::Locked;
+        let unavailable = MemoryStatus::Unavailable("mlockall failed: Cannot allocate memory".to_owned());
+        assert_eq!(
+            decoded(&with_memory_code(&locked, 1)).map(|report| report.memory),
+            Ok(locked.clone())
+        );
+        assert_eq!(
+            decoded(&with_memory_code(&unavailable, 2)).map(|report| report.memory),
+            Ok(unavailable.clone())
+        );
+        [0, 3, 4, u8::MAX].into_iter().for_each(|code| {
+            [&locked, &unavailable].into_iter().for_each(|memory| {
+                assert_eq!(
+                    decoded(&with_memory_code(memory, code)),
+                    Err(FrameError::InvalidValue(TAG_MEMORY)),
+                    "code {code}, {memory:?}"
+                );
+            });
+        });
     }
 
     #[test]

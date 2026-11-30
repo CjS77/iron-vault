@@ -58,7 +58,7 @@ fn dropping_the_settle_guard_after_settling_keeps_the_state() {
 }
 
 /// Lists every memory protection status but `Locked`, each with the reason its refusal message names.
-fn unprotected() -> [(MemoryProtection, &'static str); 3] {
+fn unprotected() -> [(MemoryProtection, &'static str); 2] {
     [
         (
             MemoryProtection::Unavailable(LockUnavailable::LimitTooLow { limit_bytes: 65_536 }),
@@ -70,7 +70,6 @@ fn unprotected() -> [(MemoryProtection, &'static str); 3] {
             }),
             "mlockall failed: Cannot allocate memory",
         ),
-        (MemoryProtection::Unsupported, "this platform has no memory-locking adapter"),
     ]
 }
 
@@ -114,7 +113,7 @@ async fn only_a_wrong_passphrase_counts_toward_the_unlock_attempt_limit() {
         UnlockRefusal::WrongState(ServiceState::Ready),
         UnlockRefusal::Interrupted,
         UnlockRefusal::Failed(UnlockError::InitializationUnfinished),
-        UnlockRefusal::MemoryUnprotected(MemoryProtection::Unsupported),
+        UnlockRefusal::MemoryUnprotected(MemoryProtection::Unavailable(LockUnavailable::LimitTooLow { limit_bytes: 65_536 })),
         UnlockRefusal::RateLimited(AttemptsCoolingDown { retry_after: 30 }),
     ];
     let mut attempts = AttemptLimiter::new();
