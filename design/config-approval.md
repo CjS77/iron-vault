@@ -124,9 +124,12 @@ Meanwhile:
 - SIGHUP is queued, and the reload runs once the approval ends; an `unlock` waits the same way, and then finds the
   service in a state that refuses it unless a `lock` came first;
 - `lock` cancels an approval that is still waiting at a prompt, which has reserved nothing and answers
-  `approval-unavailable`, and then locks. An approval past its passphrase prompt is not interrupted: `lock` waits for
+  `approval-unavailable`, and then locks. A `lock` that arrives during step 1 waits for that step, and cancels the
+  approval at its first prompt. An approval past its passphrase prompt is not interrupted: `lock` waits for
   it, which takes seconds. A `lock` or a reload that waited checks `admin_allows` again once it holds the
-  service-wide lock, because the approval may have left the service in a state that refuses it.
+  service-wide lock, because the approval may have left the service in a state that refuses it;
+- step 1 runs on a blocking task and doesn't hold the context's mutex, so requests, `ping` and `status` are answered
+  during it.
 
 These are defaults ([open question 8](#open-questions)).
 
@@ -189,6 +192,7 @@ approver's pinned key and algorithm ([storage-formats.md](storage-formats.md#app
 |---|---|---|---|---|
 | step 1: validation, activation or the dry run | none reserved | pending removed | unchanged | `config-invalid` |
 | step 1: the write | none reserved | pending removed | unchanged | `approval-unavailable` |
+| step 1: its task panics | none reserved | a pending config may be left: the next approval replaces it, or the next config check discards it. A panic between creating its temp file and the rename leaves the temp file, and approvals fail until a service start removes it | unchanged | `approval-unavailable` |
 | step 2, before reserving: the owner declines or cancels, or the passphrase is wrong | none reserved | pending removed | unchanged | `declined`, `approval-denied`, `approval-unavailable` for a `lock`, or no response for a cancel |
 | step 2, the reservation: counter exhausted, or its write failed before the rename | none reserved | pending removed | unchanged | `approval-unavailable` |
 | step 2, the reservation: the directory fsync failed after the rename | consumed, unless power loss undoes it; nothing was signed under it, so reusing it after power loss is harmless | pending removed | unchanged; the in-memory approval state accepts no more writes until the next approval loads it again from disk, which restores consistency, not durability, and here only consistency matters | `approval-failed` |
@@ -217,7 +221,13 @@ that could not be settled has no path to `RecoveryNeeded` but through Checking, 
 Unavailable(`PolicyInvalid`) to Unavailable(`RecoveryNeeded`). There `Repaired` still fires, and Checking ends at once
 with `CheckFailed(RecoveryNeeded)`. That is a default too ([open question 3](#open-questions)).
 
-**If the caller goes away.** Once `commit` holds the context's mutex, a task of its own owns the guard, and the
+**If the caller goes away.** Step 1's task owns the service-wide lock and runs the step to its end, so no other
+approval or vault write starts while it writes. It drops the vault identity before the lock. If the exchange was
+dropped meanwhile (only the admin server's drain at shutdown does that), the pending config is left, as it is when an
+exchange is dropped at a prompt. A `stop` takes no service-wide lock, so it doesn't wait for step 1, whose task keeps
+its reference to the vault identity until the step ends.
+
+Once `commit` holds the context's mutex, a task of its own owns the guard, and the
 service-wide lock with it, and runs steps 2 to 6. Dropping the `config approve` exchange after the commit (the admin
 server's drain at shutdown does) therefore cannot leave the service in Checking: the task still ends in Ready, or in
 Unavailable, and no other approval or vault write starts until it does. A task that panics fails closed from a guard it
