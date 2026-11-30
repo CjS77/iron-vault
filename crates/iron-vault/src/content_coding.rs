@@ -88,7 +88,8 @@ pub enum DecodeError {
     #[error("response body continues after its coded stream ended")]
     TrailingData,
     /// A chunk was fed, or the body ended, before [`ResponseDecoder::next_piece`] had returned `None` or an error for the
-    /// previous chunk. Input may have been lost, but not if only that `None` was unread.
+    /// previous chunk. This is reported even if only that `None` was unread. Input may have been lost even then: the last
+    /// piece can come before the whole chunk is used, as when a gzip trailer follows it.
     #[error("response decoder abandoned part of its input")]
     Abandoned,
 }
@@ -208,7 +209,8 @@ impl ResponseDecoder {
 
     /// Ends the body. A decoder that has failed returns its error. Otherwise this fails with [`DecodeError::Abandoned`] if
     /// [`next_piece`](Self::next_piece) has not returned `None` for the last chunk fed, even if only that `None` was
-    /// unread, and then with [`DecodeError::Truncated`] unless the coded stream has ended.
+    /// unread. If it has returned `None`, or nothing was fed, this fails with [`DecodeError::Truncated`] unless the coded
+    /// stream has ended.
     pub fn finish(self) -> Result<(), DecodeError> {
         match self.failed {
             Some(error) => Err(error),

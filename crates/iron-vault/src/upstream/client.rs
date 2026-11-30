@@ -6,9 +6,10 @@
 //! turns off proxies, redirects, retries and the `Referer` header, and refuses cleartext. `clippy.toml` refuses every
 //! other way to build a reqwest client, to add a proxy, to set a retry policy or to switch certificate checks off.
 //! [`UpstreamClient::send`] takes a [`CheckedRequest`] and a [`UpstreamBody`], so nothing reaches the network without
-//! passing the final outgoing-request check. It sends exactly that request's method, URL and headers, plus the body,
-//! which the final check never reads. [`UpstreamClient::send_provider`] takes a [`CheckedProviderRequest`] instead, on
-//! a client over the built-in roots only ([`provider`](super::provider)).
+//! passing the final outgoing-request check. It sends that request's method, URL and headers, plus the body, which the
+//! final check never reads; reqwest adds `Accept: */*` when the request has no `Accept`.
+//! [`UpstreamClient::send_provider`] takes a [`CheckedProviderRequest`] instead, on a client over the built-in roots
+//! only ([`provider`](super::provider)).
 //!
 //! [s8]: ../../../../design/iron-vault-specification.md#8-request-flow
 //! [s10]: ../../../../design/iron-vault-specification.md#10-outbound-tls-and-environment

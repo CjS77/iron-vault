@@ -221,8 +221,8 @@ one), and the encoder's output for that piece, plus the upstream chunk in flight
 up. The bomb test sends the bomb in a single chunk. When this was measured, the caller received 1 MiB, in sixteen
 64 KiB chunks, and the largest was 65,536 bytes. The test does not assert the 1 MiB or the sixteen chunks, which depend
 on the sizes of the frames hyper delivers: if the whole 17 KB counted at once, the ratio limit would be about 1.7 MB.
-A valid 10 MiB gzip JSON reply reaches the caller in chunks of at most
-65,537 bytes (`measure_gzip_decode_throughput`), where gathering a chunk's output first gave 1.9 MB.
+A valid 10 MiB gzip JSON reply reaches the caller in chunks of at most 65,537 bytes (`measure_gzip_decode_throughput`),
+where gathering a chunk's output first gave 1.9 MB.
 
 **Chunk boundaries in coded bodies.** `a_gzip_body_split_at_every_compressed_offset_scrubs_to_the_same_bytes` and its
 `deflate` and `br` twins code a body holding every scrub pattern of a static key and of a Basic credential, split the
