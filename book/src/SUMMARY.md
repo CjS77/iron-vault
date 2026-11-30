@@ -43,7 +43,6 @@
     - [Use a YubiKey](cookbook/roadmap/yubikey.md)
     - [Other credential kinds](cookbook/roadmap/credential-kinds.md)
     - [Sync from a password manager](cookbook/roadmap/password-manager-sync.md)
-    - [macOS and Windows](cookbook/roadmap/macos-windows.md)
 
 # Reference
 

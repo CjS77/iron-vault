@@ -10,4 +10,3 @@ feature ships.
 | [Use a YubiKey](yubikey.md) | later |
 | [Other credential kinds](credential-kinds.md) | later |
 | [Sync from a password manager](password-manager-sync.md) | later |
-| [macOS and Windows](macos-windows.md) | later |

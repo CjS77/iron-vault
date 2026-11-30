@@ -6,6 +6,10 @@ Point an application's base URL at Iron Vault and give it a placeholder instead 
 authenticates the caller, checks its route, adds the credential, and forwards the request over verified TLS. The
 application holds at most a local caller token that grants specific routes; it never needs the provider secret.
 
+Iron Vault supports Linux only: the [protected Linux package](installation/linux-install.md),
+[Docker Compose](installation/compose-install.md) on Linux, and [development mode](installation/development-mode.md) on
+Linux. No other platform is supported.
+
 ```mermaid
 sequenceDiagram
     participant App as Application (caller)
@@ -44,7 +48,7 @@ explains how the vault is locked.
 
 ## Status
 
-v0 is in progress, and Iron Vault runs on Linux only. The proxy works end to end in
+v0 is in progress. The proxy works end to end in
 [development mode](installation/development-mode.md). The Debian package for a
 [protected Linux installation](installation/linux-install.md) is built from the repository, but it has not had a
 release check on a real machine yet, so don't rely on it to protect real secrets.
