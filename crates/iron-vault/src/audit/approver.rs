@@ -5,7 +5,7 @@
 //! They hold fixed labels, and approver IDs and labels, which are public (a label is escaped): never a passphrase, a key
 //! or a file's bytes.
 
-use iron_vault_store::{ApproverChangeError, ApproverId, ErrorKindLabel, KeyFileOutcome, PinnedApprover};
+use iron_vault_store::{ApproverChangeError, ApproverId, ErrorKindLabel, KeyFileOutcome, MayHaveCommitted, PinnedApprover};
 
 use super::{AUDIT_TARGET, AuditEvent, EventName, NamedApprover};
 
@@ -88,6 +88,8 @@ pub enum ChangeFailure<'a> {
     PassphraseRejected,
     /// Step 3's read-back or orphan sweep failed, or the approver change failed.
     WriteFailed(&'a ApproverChangeError),
+    /// The task of step 3 or of the approver change ended without a result, so the step it reached is not known.
+    TaskEnded(MayHaveCommitted),
 }
 
 /// `approver.change-failed`: an approver command was refused at its step 3 or 6, or its approver change failed.
@@ -115,6 +117,12 @@ impl AuditEvent for ChangeFailed<'_> {
                 Some(error.step().label()),
                 Some(error.error_kind_label()),
                 Some(error.may_have_committed().label()),
+            ),
+            ChangeFailure::TaskEnded(committed) => (
+                "write_failed",
+                None,
+                Some(ErrorKindLabel::fixed("task_ended")),
+                Some(committed.label()),
             ),
         };
         tracing::warn!(

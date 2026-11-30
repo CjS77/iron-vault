@@ -21,8 +21,11 @@
 //! write takes the identity from the context again, and refuses unless the service is still in the state and at the
 //! check generation it recorded.
 //!
-//! Every write runs on a blocking task that owns the lock guard and the approval state, and hands both back, so the
-//! in-memory approval state is replaced under the lock even when the caller's future is dropped mid-write.
+//! The read-back and the write each run on a blocking task, a [`ChangeTask`], that finishes its own step. While it
+//! still owns the lock guard it replaces the in-memory approval state and records the outcome, then hands the guard back
+//! with the result. A caller dropped after the task has started, as `abort_all` does at shutdown, therefore loses only
+//! the result. A task that panics has recorded no outcome, so its caller records `approver.change-failed` with
+//! `task_ended`; if the caller was dropped too, nothing records it.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -32,10 +35,10 @@ use iron_vault_store::{
     MayHaveCommitted, PinnedApprover, StoreFs, UtcSecond, VaultId, VaultIdentity,
 };
 use iron_vault_tpm_protocol::TpmApprovalPin;
-use tokio::sync::OwnedMutexGuard;
+use tokio::sync::{Mutex, OwnedMutexGuard};
 
 use super::tpm_helper::HelperSession;
-use super::{ApproverSecret, OwnerPresence, PresenceRefusal, ServiceContext};
+use super::{ApproverSecret, Inner, OwnerPresence, PresenceRefusal, ServiceContext, ServiceLocks, ServiceSetup};
 use crate::audit::approver::{ChangeFailed, ChangeFailure, Enrolled, OrphanRemoved, Removed};
 use crate::audit::{AuditEvent, NamedApprover};
 use crate::service_state::{AdminOperation, ServiceState};
@@ -152,8 +155,12 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
                 _ => return Err(ApproverRefusal::WrongState(inner.state)),
             }
         };
-        let (service_wide, approval) = self.read_back((change, approver), service_wide, identity, approval).await?;
-        self.keep_approval(&approval, (state, checks)).await;
+        let task = self.change_task(identity, (state, checks));
+        let (service_wide, read) = task
+            .run(service_wide, move |task| task.read_back((change, approver), approval))
+            .await
+            .map_err(|TaskEnded| task_ended((change, approver), MayHaveCommitted::No))?;
+        let approval = read?;
         Ok(ApproverChangePlan {
             service: self,
             service_wide,
@@ -164,47 +171,137 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
         })
     }
 
-    /// Reads the approval state back and sweeps orphans on a blocking task that owns `held` until both end, and
-    /// returns the state read. Each orphan removed is logged as `approver.orphan-removed`; a read-back or sweep that
-    /// fails is logged as `approver.change-failed` at step `read_back`, and never committed anything.
-    async fn read_back(
+    /// Builds the task of a read-back or an approver change that holds `identity`, for a service that was in the state
+    /// and at the check generation `at`.
+    fn change_task(&self, identity: Arc<VaultIdentity>, at: (ServiceState, u64)) -> ChangeTask<F> {
+        ChangeTask {
+            locks: Arc::clone(&self.locks),
+            setup: Arc::clone(&self.setup),
+            inner: Arc::clone(&self.inner),
+            identity,
+            at,
+        }
+    }
+}
+
+/// What the blocking task of a read-back or an approver change owns, so it can finish without its caller.
+struct ChangeTask<F> {
+    locks: Arc<ServiceLocks>,
+    setup: Arc<ServiceSetup<F>>,
+    inner: Arc<Mutex<Inner>>,
+    identity: Arc<VaultIdentity>,
+    /// The service state and check generation at step 2.
+    at: (ServiceState, u64),
+}
+
+/// A blocking task ended without a result.
+struct TaskEnded;
+
+impl<F: StoreFs + Send + Sync + 'static> ChangeTask<F> {
+    /// Runs `step` on the blocking pool under `held`, the service-wide lock's guard, and returns the guard with its
+    /// result.
+    ///
+    /// `step` must record its outcome as the last thing it does that can fail. A task that ended without a result then
+    /// recorded none, so on [`TaskEnded`] the caller records the only one.
+    async fn run<T: Send + 'static>(
+        self,
+        held: OwnedMutexGuard<()>,
+        step: impl FnOnce(&Self) -> T + Send + 'static,
+    ) -> Result<(OwnedMutexGuard<()>, T), TaskEnded> {
+        let task = tokio::task::spawn_blocking(move || {
+            let result = step(&self);
+            // Dropped before the guard is handed back: a `lock` that was waiting for it would otherwise find the
+            // identity still held. If the caller is gone, tokio drops the guard with the result.
+            drop(self);
+            (held, result)
+        });
+        task.await.map_err(|_| TaskEnded)
+    }
+
+    fn changes(&self) -> ApproverChanges<'_, F> {
+        ApproverChanges::new(&self.locks.state, &self.setup.fs, &self.identity)
+    }
+
+    /// Reads the approval state back, sweeps orphans and replaces the in-memory state with the state read, which it
+    /// returns. Each orphan removed is logged as `approver.orphan-removed`. A read-back or sweep that fails is logged
+    /// as `approver.change-failed` at step `read_back`, and never committed anything. Those deletions last, so their
+    /// records must survive a dropped caller. The in-memory state need not: the next approver command reads it again.
+    fn read_back(
         &self,
         (change, approver): (&'static str, Option<ApproverId>),
-        held: OwnedMutexGuard<()>,
-        identity: Arc<VaultIdentity>,
         mut approval: ApprovalState,
-    ) -> Result<(OwnedMutexGuard<()>, ApprovalState), ApproverRefusal> {
-        let (locks, setup) = (Arc::clone(&self.locks), Arc::clone(&self.setup));
-        let task = tokio::task::spawn_blocking(move || {
-            let changes = ApproverChanges::new(&locks.state, &setup.fs, &identity);
-            let swept = changes
-                .read_back_approval_state(&mut approval)
-                .and_then(|read_back| changes.remove_orphan_key_files(&read_back));
-            (held, approval, swept)
-        });
-        let (held, approval, swept) = task.await.map_err(|_| ApproverRefusal::Failed {
-            committed: MayHaveCommitted::No,
-            cause: "reading the approval state back did not finish; nothing was changed".to_owned(),
-        })?;
+    ) -> Result<ApprovalState, ApproverRefusal> {
+        let changes = self.changes();
+        let swept = changes
+            .read_back_approval_state(&mut approval)
+            .and_then(|read_back| changes.remove_orphan_key_files(&read_back));
         let orphans = match &swept {
             Ok(removed) | Err(ApproverChangeError::OrphanSweep { removed, .. }) => removed.as_slice(),
             Err(_) => &[],
         };
         orphans.iter().copied().map(OrphanRemoved).for_each(|event| event.emit());
-        match swept {
-            Ok(_) => Ok((held, approval)),
-            Err(error) => {
-                log_failure(change, approver, ChangeFailure::WriteFailed(&error));
-                Err(failed(&error))
-            }
-        }
+        swept.map_err(|error| write_failed((change, approver), &error))?;
+        self.keep_approval(&approval);
+        Ok(approval)
     }
 
-    /// Replaces the in-memory approval state with `approval` while the service is still where `at` recorded it.
-    async fn keep_approval(&self, approval: &ApprovalState, (state, checks): (ServiceState, u64)) {
-        let mut inner = self.inner.lock().await;
-        if inner.state == state
-            && inner.checks == checks
+    /// Enrolls an approver with `enroll`, replaces the in-memory state and logs the outcome, naming the approver
+    /// `proof` came from. Returns the new approver and how many are pinned.
+    fn enroll(
+        &self,
+        mut approval: ApprovalState,
+        proof: &OwnerPresence,
+        enroll: impl FnOnce(&ApproverChanges<'_, F>, &mut ApprovalState) -> Result<PinnedApprover, ApproverChangeError>,
+    ) -> Result<(PinnedApprover, usize), ApproverRefusal> {
+        let enrolled = enroll(&self.changes(), &mut approval);
+        self.keep_approval(&approval);
+        let approver = enrolled.map_err(|error| write_failed((ADD, None), &error))?;
+        let approvers = approval.approvers().len();
+        Enrolled {
+            approver: &approver,
+            approvers,
+            authorizing: NamedApprover::from(proof.approver()),
+        }
+        .emit();
+        Ok((approver, approvers))
+    }
+
+    /// Removes `approver`, replaces the in-memory state and logs the outcome, naming the approver `proof` came from.
+    /// Returns how many approvers remain and what became of the key file.
+    fn remove(
+        &self,
+        mut approval: ApprovalState,
+        proof: &OwnerPresence,
+        approver: &PinnedApprover,
+    ) -> Result<(usize, KeyFileOutcome), ApproverRefusal> {
+        let id = approver.id();
+        let removed = self.changes().remove_approver(&mut approval, id);
+        self.keep_approval(&approval);
+        let key_file = removed.map_err(|error| write_failed((REMOVE, Some(id)), &error))?;
+        let approvers = approval.approvers().len();
+        Removed {
+            approver,
+            approvers,
+            authorizing: NamedApprover::from(proof.approver()),
+            key_file: &key_file,
+        }
+        .emit();
+        Ok((approvers, key_file))
+    }
+
+    /// Replaces the in-memory approval state with `approval` while the service is still where step 2 recorded it.
+    fn keep_approval(&self, approval: &ApprovalState) {
+        // The mutex is taken only now, so `status`, `list` and a stop do not wait for the write, which may run scrypt or
+        // wait for the TPM helper. This wait always ends:
+        // - The task holds the service-wide lock, so this is the usual lock order. Nothing that holds the mutex waits for
+        //   the service-wide lock or for this task, and the caller released the mutex before it started the task.
+        // - Dropping the runtime waits for this task without a time limit, but first drops every async task, and with
+        //   each the guard it holds or its place in the mutex's queue. A blocking task that owns the mutex's guard owns
+        //   the service-wide lock too, so none runs beside this one.
+        // - `blocking_lock` parks this thread until a guard's drop wakes it, so it needs no running runtime. It panics
+        //   only on a thread that runs async tasks, and this is a blocking pool thread.
+        let mut inner = self.inner.blocking_lock();
+        if (inner.state, inner.checks) == self.at
             && let Some(open) = &mut inner.open
         {
             open.approval = approval.clone();
@@ -280,8 +377,7 @@ impl<F: StoreFs + Send + Sync + 'static> ApproverChangePlan<'_, F> {
         .await
     }
 
-    /// Runs `enroll` on a blocking task that owns the lock guard and the approval state, once the service is confirmed
-    /// to be where step 2 recorded it.
+    /// Runs `enroll` in a [`ChangeTask`], once the service is confirmed to be where step 2 recorded it.
     async fn enroll_with(
         self,
         proof: OwnerPresence,
@@ -294,7 +390,7 @@ impl<F: StoreFs + Send + Sync + 'static> ApproverChangePlan<'_, F> {
             service_wide,
             state,
             checks,
-            mut approval,
+            approval,
             ..
         } = self;
         let identity = service.identity_at(state, checks).await?;
@@ -302,25 +398,14 @@ impl<F: StoreFs + Send + Sync + 'static> ApproverChangePlan<'_, F> {
             committed: MayHaveCommitted::No,
             cause: format!("the clock cannot be read ({error})"),
         })?;
-        let (locks, setup) = (Arc::clone(&service.locks), Arc::clone(&service.setup));
-        let task = tokio::task::spawn_blocking(move || {
-            let enrolled = enroll(&ApproverChanges::new(&locks.state, &setup.fs, &identity), &mut approval, now);
-            (service_wide, approval, enrolled)
-        });
-        let (_held, approval, enrolled) = task.await.map_err(|_| interrupted())?;
-        service.keep_approval(&approval, (state, checks)).await;
-        let approver = enrolled.map_err(|error| {
-            log_failure(ADD, None, ChangeFailure::WriteFailed(&error));
-            failed(&error)
-        })?;
-        let approvers = approval.approvers().len();
-        Enrolled {
-            approver: &approver,
-            approvers,
-            authorizing: NamedApprover::from(proof.approver()),
-        }
-        .emit();
-        Ok((approver, approvers))
+        let task = service.change_task(identity, (state, checks));
+        let (_held, enrolled) = task
+            .run(service_wide, move |task| {
+                task.enroll(approval, &proof, |changes, approval| enroll(changes, approval, now))
+            })
+            .await
+            .map_err(|TaskEnded| task_ended((ADD, None), MayHaveCommitted::Unknown))?;
+        enrolled
     }
 }
 
@@ -340,35 +425,16 @@ impl<F: StoreFs + Send + Sync + 'static> ApproverChangePlan<'_, F> {
             service_wide,
             state,
             checks,
-            mut approval,
+            approval,
             ..
         } = self;
         let identity = service.identity_at(state, checks).await?;
-        let (locks, setup, id) = (Arc::clone(&service.locks), Arc::clone(&service.setup), approver.id());
-        let task = tokio::task::spawn_blocking(move || {
-            let removed = ApproverChanges::new(&locks.state, &setup.fs, &identity).remove_approver(&mut approval, id);
-            (service_wide, approval, removed)
-        });
-        let (_held, approval, removed) = task.await.map_err(|_| interrupted())?;
-        service.keep_approval(&approval, (state, checks)).await;
-        let key_file = removed.map_err(|error| {
-            ChangeFailed {
-                change: REMOVE,
-                approver: Some(id),
-                failure: ChangeFailure::WriteFailed(&error),
-            }
-            .emit();
-            failed(&error)
-        })?;
-        let approvers = approval.approvers().len();
-        Removed {
-            approver,
-            approvers,
-            authorizing: NamedApprover::from(proof.approver()),
-            key_file: &key_file,
-        }
-        .emit();
-        Ok((approvers, key_file))
+        let (task, approver, id) = (service.change_task(identity, (state, checks)), approver.clone(), approver.id());
+        let (_held, removed) = task
+            .run(service_wide, move |task| task.remove(approval, &proof, &approver))
+            .await
+            .map_err(|TaskEnded| task_ended((REMOVE, Some(id)), MayHaveCommitted::Unknown))?;
+        removed
     }
 }
 
@@ -391,6 +457,14 @@ fn log_failure(change: &'static str, approver: Option<ApproverId>, failure: Chan
     ChangeFailed { change, approver, failure }.emit();
 }
 
+/// Logs `error`, which ended the command `change` names, and returns its refusal. The refusal is built first, so the
+/// record stays the last thing a [`ChangeTask`] does that can fail.
+fn write_failed((change, approver): (&'static str, Option<ApproverId>), error: &ApproverChangeError) -> ApproverRefusal {
+    let refusal = failed(error);
+    log_failure(change, approver, ChangeFailure::WriteFailed(error));
+    refusal
+}
+
 fn failed(error: &ApproverChangeError) -> ApproverRefusal {
     match error {
         ApproverChangeError::TpmHelper(failure) if failure.locked_out_for.is_some() => ApproverRefusal::TpmLockedOut(error.to_string()),
@@ -402,11 +476,18 @@ fn failed(error: &ApproverChangeError) -> ApproverRefusal {
     }
 }
 
-/// The refusal for a blocking task that ended without a result. Whether it committed cannot be known from here, so the
-/// refusal says the change may have committed.
-fn interrupted() -> ApproverRefusal {
+/// Logs that the task of the command `change` names ended without a result, and returns its refusal. A read-back's task
+/// cannot commit, so `committed` is `No`. A write's task may have ended on either side of its commit point, so there it is
+/// `Unknown`.
+fn task_ended((change, approver): (&'static str, Option<ApproverId>), committed: MayHaveCommitted) -> ApproverRefusal {
+    log_failure(change, approver, ChangeFailure::TaskEnded(committed));
+    let cause = match committed {
+        // The sweep may have removed orphans before the task ended, so this does not say that nothing was changed.
+        MayHaveCommitted::No => "reading the approval state back did not finish; no approver change was made",
+        MayHaveCommitted::Unknown => "the approver change's task did not finish",
+    };
     ApproverRefusal::Failed {
-        committed: MayHaveCommitted::Unknown,
-        cause: "the approver change's task did not finish".to_owned(),
+        committed,
+        cause: cause.to_owned(),
     }
 }
