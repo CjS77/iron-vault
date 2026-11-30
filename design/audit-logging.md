@@ -779,7 +779,7 @@ The `recipient.forget-checked` event ([forget-machine.md](forget-machine.md#audi
 |---|---|---|---|
 | `approver.enrolled` | INFO | an approver change that enrolls committed (`signer_kind` is `software` or `tpm`) | `approver_id`, `approver_label`, `signer_kind`, `approvers`, `authorizing_approver_id`, `authorizing_approver_label` |
 | `approver.removed` | INFO | an approver change that removes committed | as `approver.enrolled`, and `key_file` (`removed` or `left`) |
-| `approver.change-failed` | WARN | `approver add` was refused at step 3 (`set_invalid`, `write_failed`) or step 6 (`passphrase_rejected`); `approver remove` was refused at step 3 (`unknown_approver`, `set_invalid`, `in_use`, `write_failed`); or either command's approver change failed (`write_failed`) | `change`, `failure`; `approver_id` when known; `step`, `error_kind` and `committed` for `write_failed` |
+| `approver.change-failed` | WARN | `approver add` was refused at step 3 (`set_invalid`, `write_failed`) or step 6 (`passphrase_rejected`); `approver remove` was refused at step 3 (`unknown_approver`, `set_invalid`, `in_use`, `write_failed`); or either command's approver change failed (`write_failed`) | `change`, `failure`; `approver_id` when known; `error_kind` and `committed` for `write_failed`, and `step` unless `error_kind` is `task_ended`: the task of step 3 or of the approver change ended without a result (`committed` is `no` at step 3, else `unknown`) |
 | `approver.orphan-removed` | WARN | step 3 of an approver command removed an orphan key file | `approver_id`, the ID in the file's name |
 
 **Migration authorization** ([migration-authorization.md](migration-authorization.md#audit-events) gives the order of the records of one exchange):
@@ -860,7 +860,7 @@ The fields that only one event uses, or that only audit events use:
 | `highest_reserved` | number | The highest reserved approval version |
 | `recipients` | number | The recipient count after a recipient change |
 | `change` | string | `add` or `remove` |
-| `committed` | string | `no`, `unknown` or `yes`: whether a failed recipient change committed; `no` or `unknown` for a failed approver change, always `no` when `step` is `read_back` |
+| `committed` | string | `no`, `unknown` or `yes`: whether a failed recipient change committed; `no` or `unknown` for a failed approver change, always `no` for a failure at step 3 of the command, its read-back and orphan sweep |
 | `recovery_record` | string | The recovery check record's form: `checked`, `never_checked` or `unusable` |
 | `last_checked` | string | The record's last successful recovery check, an RFC 3339 UTC timestamp to the second |
 | `reminders_since` | string | When the reminder schedule started counting, an RFC 3339 UTC timestamp to the second |

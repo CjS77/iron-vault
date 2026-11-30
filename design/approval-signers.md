@@ -488,7 +488,7 @@ approver ID, label and public key are public, and no passphrase, PIN or key file
 |---|---|---|---|
 | `approver.enrolled` | INFO | an approver change that enrolls committed | `approver_id`, `approver_label`, `signer_kind`, `approvers`, `authorizing_approver_id`, `authorizing_approver_label` |
 | `approver.removed` | INFO | an approver change that removes committed | as `approver.enrolled`, and `key_file` |
-| `approver.change-failed` | WARN | `approver add` was refused at step 3 (`set_invalid`, `write_failed`) or step 6 (`passphrase_rejected`); `approver remove` was refused at step 3 (`unknown_approver`, `set_invalid`, `in_use`, `write_failed`); or either command's approver change failed at its last step (`write_failed`) | `change`, `failure`; `approver_id` when known; `step`, `error_kind` and `committed` for `write_failed` |
+| `approver.change-failed` | WARN | `approver add` was refused at step 3 (`set_invalid`, `write_failed`) or step 6 (`passphrase_rejected`); `approver remove` was refused at step 3 (`unknown_approver`, `set_invalid`, `in_use`, `write_failed`); or either command's approver change failed at its last step (`write_failed`) | `change`, `failure`; `approver_id` when known; `error_kind` and `committed` for `write_failed`, and `step` unless `error_kind` is `task_ended`: the task of step 3 or of the approver change ended without a result (`committed` is `no` at step 3, else `unknown`) |
 | `approver.orphan-removed` | WARN | step 3 of an approver command removed an orphan key file | `approver_id`, the ID in the file's name |
 
 New fields:
@@ -506,7 +506,10 @@ Fields [audit-logging.md](audit-logging.md#audit-events) already defines, which 
 - `approver_id` and `approver_label` also name the approver an approver command enrolls, removes or finds orphaned;
 - `failure` gains `unknown_approver`, `in_use` and `passphrase_rejected` for `approver.change-failed`, beside
   `set_invalid` and `write_failed`, which `recipient.change-failed` already uses;
-- `committed` also says whether a failed approver change committed: always `no` when `step` is `read_back`;
+- `committed` also says whether a failed approver change committed: always `no` for a failure at step 3 (`step`
+  `read_back`, or `task_ended` with no `step`), because step 3 never commits;
+- `error_kind` gains `task_ended`, as `recipient.change-failed` has: the task ended without a result, as after a
+  panic. At the approver change `committed` is then `unknown`, because the task may have passed the commit point;
 - `step` gains `read_back` (step 3's [read-back](#reading-the-approval-state-back)), `tpm_helper` (the TPM signing
   helper's create or read-back signature), `key_file`, `key_check` and `approval_state`, the steps of an
   [approver change](#approver-changes).
