@@ -35,21 +35,14 @@ assert_not_impl_any!(crate::upstream::provider::ProviderResponse: Clone, Copy, D
 assert_not_impl_any!(crate::token_slots::TokenSlots: Clone, Copy, Display, Serialize, Deserialize<'static>);
 assert_not_impl_any!(crate::token_slots::TokenSlot: Clone, Copy, Display, Serialize, Deserialize<'static>);
 assert_not_impl_any!(crate::token_slots::AcquiredToken: Clone, Copy, Display, Serialize, Deserialize<'static>);
-#[cfg(target_os = "linux")]
 assert_not_impl_any!(
     crate::service_context::VaultWriter<iron_vault_store::OsFs>: Clone, Copy, Debug, Display, Serialize, Deserialize<'static>
 );
-#[cfg(target_os = "linux")]
 assert_not_impl_any!(crate::service_context::LoginClient: Clone, Copy, Display, Serialize, Deserialize<'static>);
-#[cfg(target_os = "linux")]
 assert_not_impl_any!(crate::service_context::NewAccount: Clone, Copy, Debug, Display, Serialize, Deserialize<'static>);
-#[cfg(target_os = "linux")]
 assert_not_impl_any!(crate::service_context::AbandonedGrant: Clone, Copy, Debug, Display, Serialize, Deserialize<'static>);
-#[cfg(target_os = "linux")]
 assert_not_impl_any!(crate::listener_tls::ListenerTls: Clone, Copy, Display, Serialize, Deserialize<'static>);
-#[cfg(target_os = "linux")]
 assert_not_impl_any!(crate::proxy_handler::ResponseContext: Clone, Copy, Debug, Display, Serialize, Deserialize<'static>);
-#[cfg(target_os = "linux")]
 assert_not_impl_any!(crate::proxy_handler::RelayedBody: Clone, Copy, Debug, Display, Serialize, Deserialize<'static>);
 
 /// Distinctive enough that a match in `Debug` output can only be the secret leaking.
@@ -142,7 +135,6 @@ fn provider_response_debug_hides_the_body() {
     assert_hides_marker(&response);
 }
 
-#[cfg(target_os = "linux")]
 #[test]
 fn login_client_debug_hides_the_client_secret() {
     use iron_vault_kinds::{OAuthClient, RecordId};

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! The connection tags the transport sets on every request ([spec §7][s7]): the listener it arrived on and, on a Unix
 //! socket, the peer's uid. Caller authentication trusts them because no request can set them. They live outside the
-//! Linux-only request server so the request pipeline, which reads them, stays pure and builds on every platform.
+//! request server so the request pipeline, which reads them, stays pure.
 //!
 //! [s7]: ../../../design/iron-vault-specification.md#7-caller-authentication-and-listeners
 
@@ -20,8 +20,7 @@ pub struct ConnectionTags {
 
 impl ConnectionTags {
     /// Creates the tags for a connection accepted on `listener` from `peer_uid`. Crate-private, so nothing outside the service can
-    /// forge them. Outside tests only the request server calls it, and that is built only on Linux.
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    /// forge them. Outside tests only the request server calls it.
     pub(crate) fn new(listener: ListenerName, peer_uid: Option<u32>) -> Self {
         Self { listener, peer_uid }
     }

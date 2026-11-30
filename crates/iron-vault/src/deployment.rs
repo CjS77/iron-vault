@@ -231,7 +231,7 @@ impl PasswdSource {
     /// once from `overflow_uid_file`; outside tests they are [`PASSWD_FILE`] and [`OVERFLOW_UID_FILE`].
     ///
     /// The owner is the account the service runs as in every profile: the `iron-vault` account in a protected install,
-    /// the invoking user in development. A missing overflow uid file, which happens only off Linux or without `/proc`,
+    /// the invoking user in development. A missing overflow uid file, which happens only without `/proc`,
     /// means [`DEFAULT_OVERFLOW_UID`]. The passwd file is not read here.
     pub fn new(passwd_file: &Path, paths: &ServicePaths, overflow_uid_file: &Path) -> Result<Self, ProfileError> {
         Ok(Self {

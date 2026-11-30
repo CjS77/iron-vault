@@ -19,7 +19,6 @@
 mod tests;
 
 pub use crate::peer::PeerIdentity;
-#[cfg(unix)]
 pub use crate::peer::peer_identity;
 use thiserror::Error;
 

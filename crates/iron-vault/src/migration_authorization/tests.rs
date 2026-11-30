@@ -324,8 +324,7 @@ fn a_method_refusal_ends_as_its_migration_refusal() {
     );
 }
 
-/// The vault passphrase method, over a stand-in for the store's check; it runs on tokio's blocking pool, Linux only.
-#[cfg(target_os = "linux")]
+/// The vault passphrase method, over a stand-in for the store's check; it runs on tokio's blocking pool.
 mod vault_passphrase {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -396,8 +395,7 @@ mod vault_passphrase {
     }
 }
 
-/// The TPM approval PIN method, over a stand-in for the helper's proof; it runs on tokio's blocking pool, Linux only.
-#[cfg(target_os = "linux")]
+/// The TPM approval PIN method, over a stand-in for the helper's proof; it runs on tokio's blocking pool.
 mod tpm_pin {
     use std::sync::{Arc, Mutex};
 

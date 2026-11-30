@@ -11,9 +11,6 @@
 //! [s7]: ../../../design/iron-vault-specification.md#7-caller-authentication-and-listeners
 //! [s10]: ../../../design/iron-vault-specification.md#10-outbound-tls-and-environment
 
-// Off Linux the walk reports itself unsupported, so the open and read below are never reached.
-#![cfg_attr(not(target_os = "linux"), allow(dead_code))]
-
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -115,7 +112,6 @@ fn matches_walk(walked: &PathComponent, opened: &Opened) -> bool {
 }
 
 /// Opens the leaf the walk checked as `walked` and reads it whole, refusing a different or oversized file.
-#[cfg(target_os = "linux")]
 fn read_walked(path: &Path, walked: &PathComponent, max_len: u64) -> Result<Zeroizing<Vec<u8>>, AdminFileError> {
     let file = linux::open(path)?;
     let opened = linux::opened(&file).map_err(io_error(path))?;
@@ -132,12 +128,6 @@ fn read_walked(path: &Path, walked: &PathComponent, max_len: u64) -> Result<Zero
     linux::read_exactly(file, len, path)
 }
 
-/// Reports that this platform has no metadata adapter yet.
-#[cfg(not(target_os = "linux"))]
-fn read_walked(_path: &Path, _walked: &PathComponent, _max_len: u64) -> Result<Zeroizing<Vec<u8>>, AdminFileError> {
-    Err(CollectError::Unsupported.into())
-}
-
 fn changed(path: &Path) -> AdminFileError {
     AdminFileError::Changed { path: path.to_path_buf() }
 }
@@ -149,7 +139,6 @@ fn io_error(path: &Path) -> impl Fn(io::Error) -> AdminFileError + '_ {
     }
 }
 
-#[cfg(target_os = "linux")]
 mod linux {
     use std::fs::File;
     use std::io::{self, Read};

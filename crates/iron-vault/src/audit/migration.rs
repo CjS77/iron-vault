@@ -320,7 +320,6 @@ impl AuditEvent for ExportFailed {
 }
 
 #[cfg(test)]
-#[cfg(target_os = "linux")]
 mod tests {
     use iron_vault_store::RecipientKey;
 

@@ -6,15 +6,11 @@
 //! canonicalizing would resolve the symlinks the rules must see. Each component is read with `lstat`, and each
 //! symlink's target is collected as a path of its own.
 
-// Off Linux only the unsupported answers are built; the collector waits for the platform adapters.
-#![cfg_attr(not(target_os = "linux"), allow(dead_code))]
-
 use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::trusted_path::{ExpectedOwner, PathComponent};
 
-#[cfg(target_os = "linux")]
 mod linux;
 
 /// The most symlinks one collection follows, counted across the whole path and every target, using the kernel's limit.
@@ -47,7 +43,7 @@ pub enum CollectError {
         /// The path the process was started from.
         path: PathBuf,
     },
-    /// This platform has no adapter yet. Protected deployments must treat this as unsafe, development as a warning.
+    /// This platform has no adapter yet.
     #[error("trusted-path checks are not supported on this platform")]
     Unsupported,
 }
@@ -58,40 +54,19 @@ pub enum CollectError {
 /// A symlink's target is resolved against the directory holding the link and collected as its own chain. Components
 /// below an ancestor symlink are named under the link's path, with the metadata of the entry the link leads to.
 /// A chain stops at a symlink reported as a loop, since nothing below it can be reached.
-#[cfg(target_os = "linux")]
 pub fn collect(path: &Path) -> Result<Vec<PathComponent>, CollectError> {
     linux::collect(path)
 }
 
-/// Reports that this platform has no metadata adapter yet.
-#[cfg(not(target_os = "linux"))]
-pub fn collect(_path: &Path) -> Result<Vec<PathComponent>, CollectError> {
-    Err(CollectError::Unsupported)
-}
-
 /// Checks that the file at `path` is still the binary this process is running, so a deleted or replaced binary is
 /// reported instead of checked in its replacement's place.
-#[cfg(target_os = "linux")]
 pub fn ensure_running_binary(path: &Path) -> Result<(), CollectError> {
     linux::ensure_running_binary(path)
 }
 
-/// Reports that this platform cannot identify the running binary yet.
-#[cfg(not(target_os = "linux"))]
-pub fn ensure_running_binary(_path: &Path) -> Result<(), CollectError> {
-    Err(CollectError::Unsupported)
-}
-
 /// Returns the invoking user, who is the expected owner in a development deployment.
-#[cfg(target_os = "linux")]
 pub fn invoking_user() -> Result<ExpectedOwner, CollectError> {
     Ok(ExpectedOwner {
         uid: rustix::process::getuid().as_raw(),
     })
-}
-
-/// Reports that this platform cannot name the invoking user yet.
-#[cfg(not(target_os = "linux"))]
-pub fn invoking_user() -> Result<ExpectedOwner, CollectError> {
-    Err(CollectError::Unsupported)
 }

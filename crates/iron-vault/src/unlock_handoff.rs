@@ -10,9 +10,6 @@
 //! [hu]: ../../../design/docker-compose.md#host-unlock
 //! [s17]: ../../../design/iron-vault-specification.md#17-docker-remote-servers-and-appliances
 
-// Off Linux the walk reports itself unsupported, so the open and read below are never reached.
-#![cfg_attr(not(target_os = "linux"), allow(dead_code))]
-
 use std::io;
 use std::path::Path;
 
@@ -95,7 +92,6 @@ fn parse(bytes: &[u8]) -> Result<RecipientIdentity, HandoffError> {
 }
 
 /// Opens the leaf, checks the open file against the rule beneath the already-checked `ancestors`, and reads it.
-#[cfg(target_os = "linux")]
 fn read_leaf(
     profile: DeploymentProfile,
     owner: ExpectedOwner,
@@ -109,18 +105,6 @@ fn read_leaf(
     parse(&linux::read_capped(file)?)
 }
 
-/// Reports that this platform has no metadata adapter yet.
-#[cfg(not(target_os = "linux"))]
-fn read_leaf(
-    _profile: DeploymentProfile,
-    _owner: ExpectedOwner,
-    _path: &Path,
-    _ancestors: &[PathComponent],
-) -> Result<RecipientIdentity, HandoffError> {
-    Err(HandoffError::Unreadable(io::ErrorKind::Unsupported))
-}
-
-#[cfg(target_os = "linux")]
 mod linux {
     use std::fs::File;
     use std::io::{self, Read};

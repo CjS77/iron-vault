@@ -30,24 +30,15 @@
 
 use std::fmt;
 
-// The log file and stdout writers use rustix and tokio, which this crate depends on only on Linux.
-#[cfg(target_os = "linux")]
 mod destination;
-#[cfg(target_os = "linux")]
 mod log_file;
-#[cfg(target_os = "linux")]
 mod log_stdout;
-#[cfg(target_os = "linux")]
 mod switch;
 mod writer;
 
-#[cfg(target_os = "linux")]
 pub use destination::{LogDestination, LogOpenError, install};
-#[cfg(target_os = "linux")]
 pub use log_file::{FileProblem, LOG_FILE_NAME, LogDir, LogFile};
-#[cfg(target_os = "linux")]
 pub use log_stdout::{JOURNAL_STREAM, LogStdout};
-#[cfg(target_os = "linux")]
 pub use switch::{LogOpener, LogSwitch, LogWriter, OpenedLog, SwitchedWriter};
 pub use writer::LogFailure;
 

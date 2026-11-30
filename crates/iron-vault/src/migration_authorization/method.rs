@@ -5,16 +5,12 @@
 //! proof to a [`MigrationAuthorization`].
 //!
 //! `export` and `recipient add` depend only on [`SourceOwnerMethod`], so a later factor, such as a YubiKey touch, arrives
-//! as one more method without a change to either command. v0 has two, on Linux: the vault passphrase
+//! as one more method without a change to either command. v0 has two: the vault passphrase
 //! (`VaultPassphraseMethod`) and a `tpm` approver's TPM approval PIN (`TpmApprovalPinMethod`). Step 6 of the admin
 //! exchange offers them as [`AskableMethod`]s, and `prove_challenge` runs the one the owner answered.
 
-// Both methods run their check on tokio's blocking pool, which this crate has only on Linux.
-#[cfg(target_os = "linux")]
 mod askable;
-#[cfg(target_os = "linux")]
 mod tpm_pin;
-#[cfg(target_os = "linux")]
 mod vault_passphrase;
 
 use std::future::Future;
@@ -22,16 +18,12 @@ use std::future::Future;
 use iron_vault_store::ApproverId;
 use thiserror::Error;
 
-#[cfg(target_os = "linux")]
 use super::MigrationAuthorization;
 use super::MigrationChallenge;
 use crate::admin::protocol::OwnerInput;
 
-#[cfg(target_os = "linux")]
 pub use askable::{AskableMethod, AskableMethods};
-#[cfg(target_os = "linux")]
 pub use tpm_pin::TpmApprovalPinMethod;
-#[cfg(target_os = "linux")]
 pub use vault_passphrase::VaultPassphraseMethod;
 
 /// The owner's input was checked and proves no authority. Each such refusal of the vault passphrase counts toward the
@@ -117,8 +109,6 @@ pub trait SourceOwnerMethod: sealed::Sealed + Sync {
 
 /// Runs `method` on `challenge` and, only when it proves it, makes the authorization that carries the challenge. This is
 /// the one path to a [`MigrationAuthorization`]. A refused challenge is dropped here, so it can never be proved again.
-// Only the Linux-only service context's migration session proves a challenge.
-#[cfg(target_os = "linux")]
 pub(crate) async fn prove_challenge<M: SourceOwnerMethod>(
     method: &M,
     challenge: MigrationChallenge,

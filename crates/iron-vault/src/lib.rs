@@ -16,42 +16,24 @@ pub mod content_coding;
 pub mod deployment;
 pub mod hardening;
 pub mod library_error;
-// It maps the Linux-only `request_listeners::OpenError`.
-#[cfg(target_os = "linux")]
 pub mod listener_failure;
-// The TLS acceptor runs on tokio and tokio-rustls, which this crate depends on only on Linux.
-#[cfg(target_os = "linux")]
 pub mod listener_tls;
 pub mod logging;
 pub mod migration_authorization;
 pub mod path_metadata;
 pub mod peer;
 pub mod pipeline;
-// The proxy handler answers through hyper on tokio, which this crate depends on only on Linux.
-#[cfg(target_os = "linux")]
 pub mod proxy_handler;
 pub mod recovery_reminder;
-// The request listeners accept on tokio, which this crate depends on only on Linux.
-#[cfg(target_os = "linux")]
 pub mod request_listeners;
-// The request server runs hyper on tokio, which this crate depends on only on Linux.
-#[cfg(target_os = "linux")]
 pub mod request_server;
-// The request socket accepts on tokio, which this crate depends on only on Linux.
-#[cfg(target_os = "linux")]
 pub mod request_socket;
 pub mod scrub;
 pub mod service_catalog;
-// The service context serves its request listeners on tokio, which this crate depends on only on Linux.
-#[cfg(target_os = "linux")]
 pub mod service_context;
 pub mod service_state;
 pub mod serving_snapshot;
-// Adopting activated sockets uses listenfd and rustix, which this crate depends on only on Linux.
-#[cfg(target_os = "linux")]
 pub mod socket_activation;
-// Binding socket files uses rustix, which this crate depends on only on Linux.
-#[cfg(target_os = "linux")]
 pub mod socket_file;
 pub mod standing;
 mod tls;
@@ -61,8 +43,6 @@ pub mod trusted_path_report;
 pub mod unlock_handoff;
 pub mod upstream;
 pub mod vault_change_check;
-// The service context builds the summary from its plan of a change, and the service context is Linux-only.
-#[cfg(target_os = "linux")]
 pub mod vault_change_summary;
 
 #[cfg(test)]

@@ -60,7 +60,6 @@ impl LibraryError for RandomSourceError {
 }
 
 /// A connection error, by hyper's predicates; an I/O failure under it is labelled by its kind.
-#[cfg(target_os = "linux")]
 impl LibraryError for hyper::Error {
     fn kind_label(&self) -> ErrorKindLabel {
         let fixed = [
@@ -87,7 +86,6 @@ impl LibraryError for hyper::Error {
 }
 
 /// A task's end; a panic message may hold anything the panicking code formatted.
-#[cfg(target_os = "linux")]
 impl LibraryError for tokio::task::JoinError {
     fn kind_label(&self) -> ErrorKindLabel {
         ErrorKindLabel::fixed(if self.is_panic() { "task_panicked" } else { "task_cancelled" })
@@ -131,7 +129,6 @@ mod tests {
         assert_eq!(error.kind_label().as_str(), "permission_denied");
     }
 
-    #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn a_panicked_task_renders_without_its_panic_message() {
         let error = tokio::spawn(async { std::panic::panic_any("secret=VALUE".to_owned()) })

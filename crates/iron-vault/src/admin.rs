@@ -26,64 +26,35 @@
 //! Each command has a module of its own. The constants below are the owner guidance that both the service and the CLI
 //! print, so the two always say the same thing.
 
-// The server and its socket use tokio and rustix, which this crate depends on only on Linux, like the peer-credential
-// adapter the server relies on.
-#[cfg(target_os = "linux")]
 mod add;
-#[cfg(target_os = "linux")]
 mod add_oauth_client;
-#[cfg(target_os = "linux")]
 mod approve;
-#[cfg(target_os = "linux")]
 mod approver_add;
-#[cfg(target_os = "linux")]
 mod approver_answer;
-#[cfg(target_os = "linux")]
 mod approver_list;
-#[cfg(target_os = "linux")]
 mod approver_remove;
-#[cfg(target_os = "linux")]
 pub mod dispatch;
-#[cfg(target_os = "linux")]
 mod export;
 mod forget_machine;
-#[cfg(target_os = "linux")]
 mod import;
-#[cfg(target_os = "linux")]
 mod init;
-#[cfg(target_os = "linux")]
 mod list;
-#[cfg(target_os = "linux")]
 mod login;
-#[cfg(target_os = "linux")]
 pub mod migration_authorization;
-#[cfg(target_os = "linux")]
 mod owner_presence;
 pub mod principal;
 pub mod protocol;
-#[cfg(target_os = "linux")]
 mod recipient_add;
-#[cfg(target_os = "linux")]
 mod recipient_list;
-#[cfg(target_os = "linux")]
 mod recipient_remove;
-#[cfg(target_os = "linux")]
 mod recovery_check;
-#[cfg(target_os = "linux")]
 mod recovery_unlock;
-#[cfg(target_os = "linux")]
 mod replace;
-#[cfg(target_os = "linux")]
 mod reset;
-#[cfg(target_os = "linux")]
 pub mod revocation;
-#[cfg(target_os = "linux")]
 mod rm;
-#[cfg(target_os = "linux")]
 pub mod server;
-#[cfg(target_os = "linux")]
 pub mod socket;
-#[cfg(target_os = "linux")]
 mod unlock;
 
 /// The admin socket's file name in the runtime directory, where the service binds it and the CLI looks for it.

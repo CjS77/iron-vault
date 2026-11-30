@@ -8,13 +8,10 @@
 //! [s5]: ../../../design/iron-vault-specification.md#5-service-and-cli-separation-of-concerns
 //! [s7]: ../../../design/iron-vault-specification.md#7-caller-authentication-and-listeners
 
-// Windows has no Unix-socket peer credentials in std; its transports get their own adapter.
-#[cfg(unix)]
 mod adapter;
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests;
 
-#[cfg(unix)]
 pub use adapter::peer_identity;
 
 /// What the kernel reported about the process at the other end of a Unix socket.

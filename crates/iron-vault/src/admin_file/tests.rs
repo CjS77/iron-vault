@@ -77,7 +77,6 @@ fn the_certificate_and_key_have_their_own_rules() {
 
 /// Reads of real files. The walk itself is skipped: the system temp directory is a shared sticky directory, which
 /// both rules rightly refuse, so each test collects the leaf as the walk would and reads through it.
-#[cfg(target_os = "linux")]
 mod real_files {
     use std::fs;
     use std::os::unix::fs::symlink;

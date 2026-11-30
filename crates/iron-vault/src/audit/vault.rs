@@ -2,15 +2,10 @@
 //! Audit events about the vault: its initialization, unlock refusals, lock drains, record upgrades and the facts of a write report
 //! ([audit logging: catalogue, "Credentials and vault writes" and "Initialization"](../../../../design/audit-logging.md#catalogue)).
 
-// The events that name the service context's types build only where it does.
-#[cfg(target_os = "linux")]
 mod service_events;
-#[cfg(target_os = "linux")]
 pub use service_events::{HostUnlock, InitFailed, PresenceRefused, UnlockRefused};
 
-#[cfg(target_os = "linux")]
 mod recovery_unlock;
-#[cfg(target_os = "linux")]
 pub use recovery_unlock::{RecoveryUnlockFailed, RecoveryUnlockRefused, RecoveryUnlocked};
 mod reset;
 pub use reset::{ResetConfirmed, ResetFailed, VaultReset};
