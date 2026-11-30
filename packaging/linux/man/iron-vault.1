@@ -84,10 +84,11 @@ Print a shell completion script to stdout. It never contacts the service, so it 
 .SH EXTRA
 Exit codes:
   0  success
-  1  the service answered with an error
+  1  the service answered with an error; `config check`: the config is not valid
   2  usage error
   3  no answer from the service: it is not running, this account may not connect, the exchange failed, a prompt
-     got no value, or a secret value the service sent could not be shown on a terminal; `reset` and `import` also
-     exit 3, before they connect, when stdin is not a terminal or /dev/tty cannot be opened; `export` also
-     exits 3 when the bundle it received is incomplete or cannot be kept
+     got no value, or a secret value the service sent could not be shown on a terminal; `init`, `import`,
+     `recipient add \-\-recovery` and `reset` also exit 3, before they connect, when /dev/tty cannot be opened, and
+     `reset` when stdin is not a terminal; `export` also exits 3 when the bundle it received is incomplete or
+     cannot be kept, and `caller\-token` when it cannot write the token to stdout
   4  `status`: the service answered, and it is not Ready; `list`: no vault is open, so the credentials are unknown

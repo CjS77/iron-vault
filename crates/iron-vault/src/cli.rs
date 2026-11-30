@@ -74,12 +74,13 @@ static VERSION: LazyLock<String> = LazyLock::new(deployment::version);
 const EXIT_CODES: &str = "\
 Exit codes:
   0  success
-  1  the service answered with an error
+  1  the service answered with an error; `config check`: the config is not valid
   2  usage error
   3  no answer from the service: it is not running, this account may not connect, the exchange failed, a prompt
-     got no value, or a secret value the service sent could not be shown on a terminal; `reset` and `import` also
-     exit 3, before they connect, when stdin is not a terminal or /dev/tty cannot be opened; `export` also
-     exits 3 when the bundle it received is incomplete or cannot be kept
+     got no value, or a secret value the service sent could not be shown on a terminal; `init`, `import`,
+     `recipient add --recovery` and `reset` also exit 3, before they connect, when /dev/tty cannot be opened, and
+     `reset` when stdin is not a terminal; `export` also exits 3 when the bundle it received is incomplete or
+     cannot be kept, and `caller-token` when it cannot write the token to stdout
   4  `status`: the service answered, and it is not Ready; `list`: no vault is open, so the credentials are unknown";
 
 /// The exit statuses listed in [`EXIT_CODES`]. Usage errors exit through clap, with its status 2.
@@ -87,11 +88,13 @@ Exit codes:
 pub enum Exit {
     /// The command succeeded.
     Success = 0,
-    /// The service answered with an error response.
+    /// The service answered with an error response, or `config check` found that the config is not valid.
     CommandError = 1,
     /// The command was refused before anything was sent, such as a config file over the size limit.
     Usage = 2,
-    /// No admin response came back.
+    /// No usable admin response came back; or `init`, `import`, `recipient add --recovery` or `reset` did not find the
+    /// terminal it needs, before it connected; or, after a success response, `export` received an incomplete bundle or
+    /// could not keep it, or `caller-token` could not write the token to stdout.
     Unreachable = 3,
     /// `status` reached the service, which is in a state other than Ready; or `list` reached it with no vault open.
     NotReady = 4,

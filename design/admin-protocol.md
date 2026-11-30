@@ -1277,9 +1277,9 @@ and whether the empty frame did; `export` checks both against the result's byte 
 | Exit code | Meaning |
 |---|---|
 | `0` | the command succeeded |
-| `1` | the service answered with an error response |
+| `1` | the service answered with an error response; `config check`: the config is not valid |
 | `2` | usage error |
-| `3` | no admin response: no socket or nothing listening, permission denied, the exchange failed or timed out, a prompt got no value, or a reveal could not be shown on a terminal; `reset` also exits `3`, before it connects, when stdin is not a terminal or `/dev/tty` cannot be opened |
+| `3` | no admin response: no socket or nothing listening, permission denied, the exchange failed or timed out, a prompt got no value, or a reveal could not be shown on a terminal; `init`, `import`, `recipient add --recovery` and `reset` also exit `3`, before they connect, when `/dev/tty` cannot be opened, and `reset` when stdin is not a terminal; `export` also exits `3` when the bundle it received is incomplete or cannot be kept, and `caller-token` when it cannot write the token to stdout |
 | `4` | `status`: the service answered, and it is not Ready; `list`: the service answered, and no vault is open |
 | `128 + n` | signal `n` after the CLI opened its owner console: `129` for SIGHUP, `130` for SIGINT, `131` for SIGQUIT, `143` for SIGTERM |
 

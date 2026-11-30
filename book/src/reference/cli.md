@@ -14,8 +14,9 @@ service prompt for it, and the CLI reads the answer in one of two ways:
 - **From stdin**, one line per prompt, when stdin is not a terminal. Pipe a secret in from a password manager, so it
   never reaches your shell history: `pass show fx | iron-vault add fx --origin openexchangerates.org`.
 
-`init` is the exception: it shows the recovery key, so it needs a controlling terminal and refuses to run without
-one.
+`init`, `import` and `recipient add --recovery` also need a controlling terminal, even when their answers come from
+stdin: each shows a new recovery key there, and refuses to run without one. `reset` needs a terminal for another reason:
+you must type its confirmation there, so it refuses to run unless stdin is a terminal and `/dev/tty` can be opened.
 
 ## Host unlock
 
@@ -76,12 +77,13 @@ Iron Vault: a local proxy that holds API credentials so the programs that use th
 ```text
 Exit codes:
   0  success
-  1  the service answered with an error
+  1  the service answered with an error; `config check`: the config is not valid
   2  usage error
   3  no answer from the service: it is not running, this account may not connect, the exchange failed, a prompt
-     got no value, or a secret value the service sent could not be shown on a terminal; `reset` and `import` also
-     exit 3, before they connect, when stdin is not a terminal or /dev/tty cannot be opened; `export` also
-     exits 3 when the bundle it received is incomplete or cannot be kept
+     got no value, or a secret value the service sent could not be shown on a terminal; `init`, `import`,
+     `recipient add --recovery` and `reset` also exit 3, before they connect, when /dev/tty cannot be opened, and
+     `reset` when stdin is not a terminal; `export` also exits 3 when the bundle it received is incomplete or
+     cannot be kept, and `caller-token` when it cannot write the token to stdout
   4  `status`: the service answered, and it is not Ready; `list`: no vault is open, so the credentials are unknown
 ```
 
