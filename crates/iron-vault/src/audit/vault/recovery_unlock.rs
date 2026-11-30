@@ -2,8 +2,7 @@
 //! The recovery unlock events ([recovery unlock: Audit](../../../../../design/recovery-unlock.md#audit)).
 //!
 //! They carry fixed labels, a vault ID and a public recipient key only: never the recovery key's text, either vault
-//! passphrase, an operational identity's secret text or the store's error text. They name the service context's
-//! refusal, so they build only where it does.
+//! passphrase, an operational identity's secret text or the store's error text.
 
 use iron_vault_store::{ChangeCommitted, ErrorKindLabel, RecipientKey, RecoveryCheckError, StateFileName, VaultId, VaultPassphraseInForce};
 

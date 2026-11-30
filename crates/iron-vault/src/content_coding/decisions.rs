@@ -11,7 +11,7 @@
 //!
 //! [s11]: ../../../../design/iron-vault-specification.md#11-responses-redirects-and-scrubbing
 
-// reqwest's re-export of the `http` header types, which hyper shares, so these decisions build where hyper is absent.
+// reqwest's re-export of the `http` header types, which hyper shares.
 use reqwest::header::{ACCEPT_ENCODING, CONTENT_ENCODING, CONTENT_LENGTH, ETAG, HeaderMap, HeaderName, HeaderValue, VARY};
 
 use super::ContentCoding;
