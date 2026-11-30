@@ -29,7 +29,7 @@ use std::ffi::OsStr;
 use std::io;
 
 use crate::config_dir::{remove_config_file, remove_config_temp};
-use crate::durable::{ReadFailure, ensure_dir_sync_supported, read_in};
+use crate::durable::{ReadFailure, read_in};
 use crate::owner_lock::remove_owner_lock;
 use crate::recovery_record::remove_recovery_check;
 use crate::state_dir::LOCK_FILE;
@@ -271,8 +271,7 @@ fn write_marker(state: &StateDirLock, fs: &impl StoreFs, kind: UnfinishedKind) -
 /// Finishes an initialization: durably removes `init.unfinished`, its commit point.
 ///
 /// A failed directory fsync comes after the unlink, so it is [`InitStateError::FinishUncertain`] and not a plain
-/// failure: the vault reads Initialized now and may read Unfinished after power loss. A platform with no directory
-/// fsync is refused up front, before the unlink, as an ordinary failure.
+/// failure: the vault reads Initialized now and may read Unfinished after power loss.
 pub fn finish_initialization(state: &StateDirLock, fs: &impl StoreFs) -> Result<(), InitStateError> {
     finish(state, fs, UnfinishedKind::Initialization)
 }
@@ -284,9 +283,7 @@ pub fn finish_import(state: &StateDirLock, fs: &impl StoreFs) -> Result<(), Init
 }
 
 fn finish(state: &StateDirLock, fs: &impl StoreFs, kind: UnfinishedKind) -> Result<(), InitStateError> {
-    let marker = kind.marker();
-    ensure_dir_sync_supported(&marker)?;
-    durable_remove(state, fs, &marker).map_err(|error| match (error, kind) {
+    durable_remove(state, fs, &kind.marker()).map_err(|error| match (error, kind) {
         (
             WriteError::Io {
                 step: WriteStep::SyncDir,

@@ -444,10 +444,7 @@ fn commit<F: StoreFs>(
     }
 }
 
-/// Runs step 6's renames. A directory fsync failure is logged and passed over, since it normally comes after both
-/// renames. Publish also reports it, before any rename, when the platform cannot fsync a directory. The read-back in
-/// [`PreparedApproval::commit`] then finds the previous published pair, which does not verify as the committed
-/// approval, so that case fails too.
+/// Runs step 6's renames. A directory fsync failure is logged and passed over, since it comes after both renames.
 fn publish_both<F: StoreFs>(storage: &ApprovalStorage<'_, F>, version: ApprovalVersion) -> Result<(), ConfigWriteError> {
     match publish(storage.config_dir, storage.fs, PublishSet::Both) {
         Err(ConfigWriteError::Io {

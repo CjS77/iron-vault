@@ -18,7 +18,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::dir_lock::lock_file;
-use crate::durable::{ReadFailure, StepFailure, dir_sync_supported, read_in, remove_in, replace_in, unlink_in};
+use crate::durable::{ReadFailure, StepFailure, read_in, remove_in, replace_in, unlink_in};
 use crate::{ConfigFileName, ErrorKindLabel, LockError, StoreFs, WriteStep};
 
 /// The name of the lock file inside the config directory. It is not a [`ConfigFileName`], so no store call can write it.
@@ -233,12 +233,6 @@ pub fn read_config_file(lock: &ConfigDirLock, fs: &impl StoreFs, name: ConfigFil
 /// [`WriteStep::SyncDir`] failure comes after the unlinks.
 pub fn remove_pending_and_staged(lock: &ConfigDirLock, fs: &impl StoreFs) -> Result<Vec<ConfigFileName>, RemoveStagingError> {
     let dir = lock.dir();
-    dir_sync_supported()
-        .map_err(ConfigWriteError::io(ConfigFileName::Pending))
-        .map_err(|cause| RemoveStagingError {
-            removed: Vec::new(),
-            cause,
-        })?;
     let attempts = STAGING_FILES.map(|name| (name, unlink_in(fs, dir, name.as_str())));
     let removed: Vec<_> = attempts.iter().filter(|(_, r)| r.is_ok()).map(|(name, _)| *name).collect();
     let first_error = attempts.iter().find_map(|(name, r)| match r {
@@ -319,7 +313,6 @@ fn remove_named(lock: &ConfigDirLock, fs: &impl StoreFs, name: ConfigFileName, e
 /// the committed approval alone.
 pub fn publish(lock: &ConfigDirLock, fs: &impl StoreFs, set: PublishSet) -> Result<(), ConfigWriteError> {
     let dir = lock.dir();
-    dir_sync_supported().map_err(ConfigWriteError::io(ConfigFileName::ActiveSignature))?;
     ensure_sources_present(fs, dir, set)?;
     set.renames().iter().try_for_each(|&(from, to)| rename_staged(fs, dir, from, to))?;
     fs.sync_dir(dir)
@@ -371,7 +364,6 @@ pub fn sweep_stale_config_temps(lock: &ConfigDirLock, fs: &impl StoreFs) -> Resu
     let Some(first) = stale.first() else {
         return Ok(stale);
     };
-    dir_sync_supported().map_err(ConfigWriteError::io(*first))?;
     stale
         .iter()
         .try_for_each(|name| unlink_in(fs, dir, &name.temp_name()).map_err(ConfigWriteError::io(*name)))?;

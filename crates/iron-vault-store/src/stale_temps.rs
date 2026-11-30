@@ -9,7 +9,7 @@
 //! after:   lock  manifest.age                     .bashrc  notes.tmp      returns [manifest.age]
 //! ```
 
-use crate::durable::{ensure_dir_sync_supported, io_error};
+use crate::durable::io_error;
 use crate::{StateDirLock, StateFileName, StoreFs, WriteError, WriteStep};
 
 /// Durably removes every stale temporary file in the state directory and returns the state files they belonged to, in
@@ -33,7 +33,6 @@ pub fn sweep_stale_temps(lock: &StateDirLock, fs: &impl StoreFs) -> Result<Vec<S
     let Some(first) = stale.first() else {
         return Ok(stale);
     };
-    ensure_dir_sync_supported(first)?;
     stale.iter().try_for_each(|name| {
         fs.remove_file(&dir.join(name.temp_name()))
             .map_err(io_error(WriteStep::Remove, name))

@@ -35,8 +35,7 @@ pub enum WriteStep {
     /// Fsyncing the state directory after a rename or unlink.
     ///
     /// This failure comes after the change: the destination already holds the new bytes, or the file is already
-    /// unlinked, but the change may not survive power loss. It is never "unchanged". On a platform without directory
-    /// fsync, the durable functions report this step before changing anything.
+    /// unlinked, but the change may not survive power loss. It is never "unchanged".
     SyncDir,
     /// Unlinking the file.
     Remove,
@@ -137,8 +136,7 @@ impl ReadError {
 /// temporary file blocks the write with a [`WriteStep::CreateTemp`] error; it is never reused or followed.
 ///
 /// A [`WriteStep::SyncDir`] failure comes after the rename: `name` already holds the new bytes and no temporary file is
-/// left, but the replacement may not survive power loss. Callers must not treat that error as "unchanged". Where
-/// directory fsync does not exist, this returns that error before touching the filesystem.
+/// left, but the replacement may not survive power loss. Callers must not treat that error as "unchanged".
 pub fn durable_replace(lock: &StateDirLock, fs: &impl StoreFs, name: &StateFileName, bytes: &[u8]) -> Result<(), WriteError> {
     replace_in(fs, lock.dir(), name.as_str(), bytes).map_err(|f| f.in_state_file(name))
 }
@@ -146,7 +144,7 @@ pub fn durable_replace(lock: &StateDirLock, fs: &impl StoreFs, name: &StateFileN
 /// Removes the state file `name`, durably: unlinks it, then fsyncs the state directory.
 ///
 /// A [`WriteStep::SyncDir`] failure comes after the unlink: the file is already gone, but the deletion may not
-/// survive power loss. Where directory fsync does not exist, this returns that error before touching the filesystem.
+/// survive power loss.
 pub fn durable_remove(lock: &StateDirLock, fs: &impl StoreFs, name: &StateFileName) -> Result<(), WriteError> {
     remove_in(fs, lock.dir(), name.as_str()).map_err(|f| f.in_state_file(name))
 }
@@ -215,7 +213,6 @@ pub(crate) fn temp_name(name: &str) -> String {
 
 /// Durably replaces `dir/name`: private temporary file, fsync, rename, directory fsync. See [`durable_replace`].
 pub(crate) fn replace_in<F: StoreFs>(fs: &F, dir: &Path, name: &str, bytes: &[u8]) -> Result<(), StepFailure> {
-    dir_sync_supported()?;
     let temp = dir.join(temp_name(name));
     let file = fs.create_private(&temp).map_err(StepFailure::new(WriteStep::CreateTemp))?;
     fill_and_rename(fs, file, bytes, &temp, &dir.join(name)).inspect_err(|_| {
@@ -228,7 +225,6 @@ pub(crate) fn replace_in<F: StoreFs>(fs: &F, dir: &Path, name: &str, bytes: &[u8
 
 /// Durably removes `dir/name`: unlink, then directory fsync. See [`durable_remove`].
 pub(crate) fn remove_in<F: StoreFs>(fs: &F, dir: &Path, name: &str) -> Result<(), StepFailure> {
-    dir_sync_supported()?;
     unlink_in(fs, dir, name)?;
     fs.sync_dir(dir).map_err(StepFailure::new(WriteStep::SyncDir))
 }
@@ -251,26 +247,9 @@ pub(crate) fn read_in<F: StoreFs>(fs: &F, dir: &Path, name: &str, max_len: u64) 
 fn fill_and_rename<F: StoreFs>(fs: &F, mut file: F::File, bytes: &[u8], temp: &Path, dest: &Path) -> Result<(), StepFailure> {
     fs.write_all(&mut file, bytes).map_err(StepFailure::new(WriteStep::Write))?;
     fs.sync_file(&file).map_err(StepFailure::new(WriteStep::SyncFile))?;
-    // Close before renaming: some platforms refuse to rename an open file.
+    // Close before renaming, so this handle cannot write to the file once it has its final name.
     drop(file);
     fs.rename(temp, dest).map_err(StepFailure::new(WriteStep::Rename))
-}
-
-/// Fails closed before any change on a platform with no directory fsync, so a write never claims durability it lacks.
-pub(crate) fn dir_sync_supported() -> Result<(), StepFailure> {
-    if cfg!(unix) {
-        Ok(())
-    } else {
-        Err(StepFailure {
-            step: WriteStep::SyncDir,
-            kind: io::ErrorKind::Unsupported,
-        })
-    }
-}
-
-/// Runs [`dir_sync_supported`] and reports its failure as a [`WriteError`] that names the state file `name`.
-pub(crate) fn ensure_dir_sync_supported(name: &StateFileName) -> Result<(), WriteError> {
-    dir_sync_supported().map_err(|f| f.in_state_file(name))
 }
 
 pub(crate) fn io_error(step: WriteStep, file: &StateFileName) -> impl Fn(io::Error) -> WriteError + '_ {
