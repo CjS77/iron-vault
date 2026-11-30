@@ -144,7 +144,8 @@ pub enum AdminRequest {
         definition: String,
     },
     /// Replaces a credential's record with a new one under a new record ID, after owner presence; the service prompts
-    /// for the approval passphrase, then the material. Its arguments are `add`'s name, kind and origins. Command ID 10.
+    /// for the approval passphrase, then the material. An OAuth account record that loaded is refused before any prompt.
+    /// Its arguments are `add`'s name, kind and origins. Command ID 10.
     Replace {
         /// The credential name, as the owner wrote it; the service validates it.
         name: String,
@@ -894,7 +895,8 @@ pub enum ErrorCode {
     /// record that is not an OAuth account record.
     NameTaken = 20,
     /// `add`: the name, an origin or the material breaks its rule; the message names the rule, never a typed byte.
-    /// `login`: the name, a scope or an origin breaks its rule or the client's provider definition.
+    /// `replace`: the record is an OAuth account record that loaded. `login`: the name, a scope or an origin breaks its
+    /// rule or the client's provider definition.
     CredentialInvalid = 21,
     /// `add`, `replace`, `rm`, `recipient remove`, `login`: writing the vault failed. `approver add`, `approver remove`: the
     /// approval state did not read back before any prompt, or the approver change failed. Either way the message says

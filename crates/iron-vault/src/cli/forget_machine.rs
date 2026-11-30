@@ -37,7 +37,8 @@ If this machine held TPM unlock, its recipient had the role host-unlock:
 
 If the machine was lost or stolen, removing its recipient could not revoke what was already copied. On the vault that stays,
 reissue every provider credential at its provider, then run `iron-vault replace NAME --origin ORIGIN` for each one. Give the
-names and origins that `iron-vault list` shows.
+names and origins that `iron-vault list` shows. For an OAuth account, revoke the app's access at the provider, then run
+`iron-vault login` for it again instead.
 
 If the machine held only an added or recovery key, there is no TPM step: delete that key where it was kept.
 ";

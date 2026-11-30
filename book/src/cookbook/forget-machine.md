@@ -84,7 +84,8 @@ name and the origins `list` shows:
 iron-vault replace NAME --origin openexchangerates.org
 ```
 
-See [rotate a key](rotate-key.md).
+See [rotate a key](rotate-key.md). `replace` refuses an OAuth account record: revoke the app's access at the provider,
+then run `iron-vault login` for it [again](oauth.md).
 
 ## What can go wrong
 

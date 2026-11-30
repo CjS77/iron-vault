@@ -72,6 +72,11 @@ record that needs login included; that vault holds every account record, because
 config check either serves the new record or leaves the service out of Ready. A damaged account record did not load,
 so the check cannot see which client it names.
 
+After these checks, `replace` refuses an OAuth account record that loaded, whether it is healthy, needs login or is
+unusable. It answers `credential-invalid` before the summary, and the message says that `login` replaces the record and
+`rm` removes it ([oauth.md](oauth.md#records)). This is a check of `replace` alone, because `login` plans a replace of
+an account record too. A damaged account record has no kind to check, so `replace` can still repair it.
+
 The service runs the check before any prompt, so the owner is never asked for a passphrase or a secret that cannot
 be used. It holds the service-wide lock from then until the write, so the active config and the catalog cannot change
 in between (see [Order of steps](#order-of-steps)).
@@ -159,7 +164,7 @@ remove credential old_key
 | 2 | Try the service-wide lock, and record the check generation and the state | as `replace` | `busy` |
 | 3 | The manifest lists the name, healthy or damaged | as `replace` | `unknown-credential` |
 | 4 | No loaded OAuth account record in the serving snapshot's vault, one that needs login included, names the record as its client record; then the vault change check | as `replace` | `credential-in-use` |
-| 5 | Vault change summary | as `replace` | |
+| 5 | The current record is not an OAuth account record that loaded; then the vault change summary | Vault change summary | `credential-invalid` |
 | 6 | Owner presence | as `replace` | `approval-denied`, `approval-unavailable` |
 | 7 | The secret prompts for the kind, as for `add` | | `credential-invalid` |
 | 8 | The service is still Ready, with the check generation recorded in step 2; then `Vault::replace` | as `replace`, then `Vault::remove` | `wrong-state`, `vault-write-failed` |

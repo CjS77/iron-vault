@@ -56,7 +56,7 @@ iron\-vault\-add(1)
 Enrol a new credential under NAME; the service prompts for the secret, read with echo off or from stdin, so `pass show fx | iron\-vault add fx \-\-origin openexchangerates.org` works. It never overwrites an existing name. With `\-\-kind oauth\-client`, the service first shows the provider definition the record will seal, then prompts for the client ID (echo on) and the client secret (echo off); the record\*(Aqs origins are the definition\*(Aqs endpoints
 .TP
 iron\-vault\-replace(1)
-Replace NAME\*(Aqs record with a new one, and with it the kind and the origins; the old record need not be readable, so this also repairs a damaged one. The service shows what changes, asks for the approval passphrase as owner presence, then prompts for the new secret. On stdin, the first line is the approval passphrase and the rest the secret. Routes that use NAME keep working only if the new kind and origins suit them; otherwise nothing changes
+Replace NAME\*(Aqs record with a new one, and with it the kind and the origins; the old record need not be readable, so this also repairs a damaged one. The service shows what changes, asks for the approval passphrase as owner presence, then prompts for the new secret. On stdin, the first line is the approval passphrase and the rest the secret. Routes that use NAME keep working only if the new kind and origins suit them; otherwise nothing changes. An OAuth account record that is not damaged is refused: `login` replaces it, and `rm` removes it
 .TP
 iron\-vault\-rm(1)
 Remove the credential NAME after you type the approval passphrase. It refuses while a route of the active config uses the name: approve a config without those routes first

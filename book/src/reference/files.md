@@ -216,5 +216,5 @@ mode rules above protect them.
 - **The lock files and temporary files.** Removing them while the service runs can let two writers race. Leave them;
   the service cleans up after itself.
 
-To change the config, approve a new one. To change a credential, use `add`, `replace` or `rm`. To start again from
+To change the config, approve a new one. To change a credential, use `add`, `replace`, `login` or `rm`. To start again from
 nothing, see [Start over](../cookbook/start-over.md).

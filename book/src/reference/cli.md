@@ -218,7 +218,7 @@ Enrol a new credential under NAME; the service prompts for the secret, read with
 iron-vault replace [OPTIONS] --origin <ORIGIN> <NAME>
 ```
 
-Replace NAME's record with a new one, and with it the kind and the origins; the old record need not be readable, so this also repairs a damaged one. The service shows what changes, asks for the approval passphrase as owner presence, then prompts for the new secret. On stdin, the first line is the approval passphrase and the rest the secret. Routes that use NAME keep working only if the new kind and origins suit them; otherwise nothing changes.
+Replace NAME's record with a new one, and with it the kind and the origins; the old record need not be readable, so this also repairs a damaged one. The service shows what changes, asks for the approval passphrase as owner presence, then prompts for the new secret. On stdin, the first line is the approval passphrase and the rest the secret. Routes that use NAME keep working only if the new kind and origins suit them; otherwise nothing changes. An OAuth account record that is not damaged is refused: `login` replaces it, and `rm` removes it.
 
 - `<NAME>`: The credential name.
   - required

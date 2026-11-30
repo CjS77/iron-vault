@@ -378,7 +378,9 @@ The exchange, after the request:
    that account record: it needs its client record to refresh ([oauth.md](oauth.md#client-enrollment)). Then the
    [vault change check](credential-commands.md#vault-change-check) ends the exchange with `credential-in-use` when a
    route that uses the name would not activate with the new kind and origins. The message names each route and why.
-5. **Summary.** The [vault change summary](credential-commands.md#vault-change-summary), as one or more notices.
+5. **Summary.** For `replace` alone, an OAuth account record that loaded, whatever its standing, ends the exchange
+   with `credential-invalid` here: `login` replaces it, and `rm` removes it ([oauth.md](oauth.md#records)). Otherwise
+   the service sends the [vault change summary](credential-commands.md#vault-change-summary), as one or more notices.
 6. **Owner presence.** A prompt, secret, naming the asked approver: `Approval passphrase for "<label>"`. The service
    opens the approver key with it and drops it. A wrong passphrase, or a key that is not the asked approver's, ends the
    exchange with `approval-denied`. Nothing is reserved or signed, and there is no second try.
@@ -403,7 +405,7 @@ The old record ID was shown in the summary. Errors specific to `replace`:
 | `approval-denied` | owner presence failed |
 | `approval-unavailable` | owner presence could not be checked, or a `lock` cancelled the change at the passphrase prompt; nothing was written |
 | `wrong-state` | a `lock` cancelled the change at a secret prompt, or a `lock` and `unlock` ran during the prompts; nothing was written |
-| `credential-invalid` | the name, an origin or the material breaks its rule; the message names the rule, never a typed byte |
+| `credential-invalid` | the name, an origin or the material breaks its rule; the message names the rule, never a typed byte. Or the record is an OAuth account record that loaded |
 | `vault-write-failed` | writing the record or the manifest failed; the message says whether the write may have committed, and, when it may have, the state the config check left |
 | `committed-not-active` | the change committed, but the config check after it left the service Unavailable; the message names the redacted reason |
 
@@ -1123,7 +1125,7 @@ the message itself, and neither the code nor the message ever contains owner inp
 | `18` | `passphrase-rejected` | `init`, `approver add`, `export`, `import`, `recovery unlock`: a chosen passphrase broke a rule; the message names the rule, never the input |
 | `19` | `init-failed` | `init`: a write failed; the message names the step, says to re-run `init`, which discards the unfinished vault, and says to discard the recovery key shown (at step 9, where the outcome is unknown, to keep it until the re-run decides) |
 | `20` | `name-taken` | `add`: the name is already in the manifest, healthy or damaged; `add` never overwrites; `login`: the name holds a record that is damaged or is not an OAuth account record, or was taken after its code was redeemed |
-| `21` | `credential-invalid` | `add`, `replace`, `rm`: the name, an origin or the material breaks its rule; `login`: the name, a scope or an origin breaks its rule or the client's provider definition; the message names the rule, never a typed byte |
+| `21` | `credential-invalid` | `add`, `replace`, `rm`: the name, an origin or the material breaks its rule; `replace`: the record is an OAuth account record that loaded; `login`: the name, a scope or an origin breaks its rule or the client's provider definition; the message names the rule, never a typed byte |
 | `22` | `vault-write-failed` | `add`, `replace`, `rm`, `recipient remove`, `login`: the vault write failed; `login`: the account record under the name changed during the login, or one appeared before its code was redeemed; `approver add`, `approver remove`: the approval state did not [read back](approval-signers.md#reading-the-approval-state-back) before any prompt, or the approver change failed; the message says whether it may have committed |
 | `23` | `unknown-credential` | `replace`, `rm`: the manifest holds no credential of that name |
 | `24` | `credential-in-use` | `replace`, `rm`: a route of the active config uses the name and would not activate after the change, or the record is an OAuth account record's client record; the message names each route and, for `replace`, why, or the account record; `login`: a route that uses the account record would not activate with the requested origins |
