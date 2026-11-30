@@ -12,7 +12,11 @@ Point an application's base URL at Iron Vault and give it a placeholder instead 
 authenticates the caller, checks its route, adds the credential, and forwards the request over verified TLS.
 The application holds at most a local caller token that grants specific routes; it never needs the provider secret.
 
-**Status:** v0 in progress, Linux only. The proxy works end to end in [development mode](book/src/installation/development-mode.md): you
+**Platform:** Iron Vault supports Linux only: the [protected Linux package](#protected-installation-linux),
+[Docker Compose](book/src/installation/compose-install.md) on Linux, and
+[development mode](book/src/installation/development-mode.md) on Linux. No other platform is supported.
+
+**Status:** v0 in progress. The proxy works end to end in [development mode](book/src/installation/development-mode.md): you
 can create a vault, store credentials, approve a config and send requests through it. The Debian package for a
 [protected Linux installation](#protected-installation-linux) is built from this repository, but it has not had a release
 check on a real machine yet, so don't rely on it to protect real secrets. The
@@ -98,8 +102,8 @@ Done for v1:
 
 Still to come for v1: request-content restrictions (allow-lists on query parameters and JSON body fields).
 
-Later phases add more credential kinds (JWT, GitHub App installation tokens, HMAC, AWS Signature Version 4),
-YubiKey recipients with PIN/touch policies, and macOS and Windows services.
+Later phases add more credential kinds (JWT, GitHub App installation tokens, HMAC, AWS Signature Version 4) and
+YubiKey recipients with PIN/touch policies.
 
 ## Use cases
 
