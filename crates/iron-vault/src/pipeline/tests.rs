@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use iron_vault_kinds::CredentialMaterial;
 use iron_vault_policy::{
     AccountDirectory, AccountName, AuthzError, CallerToken, CatalogEntry, CredentialCatalog, ParsedConfig, Port, Refusal, TokenHash,
-    ValidatedConfig, activate,
+    ValidatedConfig, activate, location_base_url,
 };
 use iron_vault_store::{OsFs, PermittedOrigins, RecordId, Source, StateDirLock, Vault, VaultIdentity};
 use secrecy::ExposeSecret;
@@ -345,6 +345,43 @@ fn a_query_slot_holds_the_credential_and_nothing_else_does() {
         prepared.request().url().query(),
         Some(format!("base=USD&access_key={FX_SECRET}").as_str())
     );
+}
+
+/// The location base URL the proxy handler keeps for a `GET` of `target`, and the URL sent. Asserts that the base URL
+/// holds no pattern response scrubbing looks for.
+fn location_base(tags: &ConnectionTags, target: &str) -> (String, String) {
+    let sources = TestSources::new();
+    let prepared = sources.run(tags, head("GET", target, &[])).unwrap();
+    let route = sources.policy.route(prepared.route()).unwrap();
+    let base = location_base_url(route, prepared.request().url()).to_string();
+    let held = |pattern: &[u8]| base.as_bytes().windows(pattern.len()).any(|window| window == pattern);
+    assert!(!prepared.patterns().iter().any(held), "{base}");
+    (base, prepared.request().url().to_string())
+}
+
+#[test]
+fn the_location_base_url_of_a_query_slot_request_holds_no_form_of_the_secret() {
+    [
+        ("", ""),
+        ("?", ""),
+        ("?&access_key=placeholder", "?"),
+        ("?base=USD", "?base=USD"),
+        ("?access_key=placeholder&access%5Fkey=x", ""),
+        ("?a=%2f+x&access_key=%7Biv:fx_key%7D&flag&a=1&a=1", "?a=%2f+x&flag&a=1&a=1"),
+    ]
+    .into_iter()
+    .for_each(|(query, kept)| {
+        let (base, sent) = location_base(&tags("local", Some(FX_MCP_UID)), &format!("/fx/latest{query}"));
+        assert_eq!(base, format!("https://api.fx.example/latest{kept}"), "{query}");
+        assert!(sent.ends_with(&format!("access_key={FX_SECRET}")), "{sent}");
+    });
+}
+
+#[test]
+fn the_location_base_url_of_a_basic_slot_request_is_the_url_sent() {
+    let (base, sent) = location_base(&tags("naomi-backoffice", None), "/billing/v1/invoices?access_key=1&q=%2f+x&");
+    assert_eq!(base, sent);
+    assert_eq!(base, "https://api.billing.example/v1/invoices?access_key=1&q=%2f+x&");
 }
 
 #[test]

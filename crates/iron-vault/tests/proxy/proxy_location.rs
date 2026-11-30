@@ -84,16 +84,23 @@ fn assert_no_secret(response: &Response) {
         .for_each(|needle| assert!(!raw.contains(needle), "{needle} reached the caller: {raw}"));
 }
 
-/// The `Location` the caller sees for the FX upstream answering `302` to `location`.
+/// The response the caller sees for a `GET` of `/fx/latest` whose FX upstream answers `302` to `location`.
 async fn fx_location(location: &str) -> Response {
+    fx_location_for("/fx/latest", location).await
+}
+
+/// Like [`fx_location`], for a `GET` of `target`.
+async fn fx_location_for(target: &str, location: &str) -> Response {
     let ca = TestCa::new("location test CA");
     let (fx, brave) = (
         MockUpstream::start(&ca, redirect(location)).await,
         MockUpstream::start(&ca, Reply::ok("ok")).await,
     );
     let proxy = start(&ca, &fx, &brave).await;
-    let response = get(&proxy, "/fx/latest").await;
+    let response = get(&proxy, target).await;
     assert_no_secret(&response);
+    let sent = &fx.requests()[0].head;
+    assert!(sent.contains(FX_SECRET_ENCODED), "the request did not carry the secret: {sent}");
     response
 }
 
@@ -111,6 +118,39 @@ async fn a_relative_location_is_rewritten_under_the_route_prefix() {
 #[tokio::test]
 async fn an_empty_location_inherits_the_request_without_the_secret() {
     assert_fx_location("", "/fx/latest").await;
+}
+
+/// Asserts that the caller asking for `/fx/historical/2024?base=USD&q=%2f+x&flag` gets `expected` as the `Location`
+/// when the FX upstream redirects to `location`.
+async fn assert_historical_location(location: &str, expected: &str) {
+    let response = fx_location_for("/fx/historical/2024?base=USD&q=%2f+x&flag", location).await;
+    assert_eq!((response.status, response.header("location")), (302, Some(expected)), "{location}");
+}
+
+#[tokio::test]
+async fn a_path_relative_location_resolves_beside_the_request() {
+    assert_historical_location("2025?symbols=EUR#top", "/fx/historical/2025?symbols=EUR#top").await;
+}
+
+#[tokio::test]
+async fn a_query_only_location_replaces_the_requests_query() {
+    assert_historical_location("?page=2", "/fx/historical/2024?page=2").await;
+}
+
+#[tokio::test]
+async fn a_location_that_inherits_the_query_keeps_the_callers_parameters_exactly() {
+    assert_historical_location("", "/fx/historical/2024?base=USD&q=%2f+x&flag").await;
+    assert_historical_location("#top", "/fx/historical/2024?base=USD&q=%2f+x&flag#top").await;
+}
+
+#[tokio::test]
+async fn a_rewritten_location_has_a_secret_in_another_parameter_scrubbed() {
+    let scrubbed = std::str::from_utf8(SCRUB_REPLACEMENT).unwrap();
+    assert_historical_location(
+        &format!("2025?echo={FX_SECRET_ENCODED}&a=1"),
+        &format!("/fx/historical/2025?echo={scrubbed}&a=1"),
+    )
+    .await;
 }
 
 #[tokio::test]
@@ -155,6 +195,22 @@ async fn a_header_slot_route_rewrites_inside_its_base() {
     let response = get(&proxy, "/brave/api/web").await;
 
     assert_eq!((response.status, response.header("location")), (302, Some("/brave/next")));
+    assert_no_secret(&response);
+}
+
+#[tokio::test]
+async fn an_empty_location_on_a_header_slot_route_keeps_the_query_exactly() {
+    let ca = TestCa::new("location test CA");
+    let fx = MockUpstream::start(&ca, Reply::ok("ok")).await;
+    let brave = MockUpstream::start(&ca, redirect("")).await;
+    let proxy = start(&ca, &fx, &brave).await;
+
+    let response = get(&proxy, "/brave/web?q=%2f+x&&flag").await;
+
+    assert_eq!(
+        (response.status, response.header("location")),
+        (302, Some("/brave/web?q=%2f+x&&flag"))
+    );
     assert_no_secret(&response);
 }
 

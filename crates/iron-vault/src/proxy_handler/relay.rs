@@ -60,16 +60,16 @@ pub(crate) struct ResponseContext {
 
 /// Builds the caller's response for `upstream`: the upstream's status, its headers less those [`strip_headers`] removes, with
 /// `Location` rewritten, then scrubbed, then rewritten to describe the emitted body, and its body as a [`RelayedBody`].
-/// `token_header` is the caller-token header of the listener the request arrived on. `route` and `request_url` (the URL
-/// actually sent, which may hold the secret) decide the `Location`. A response whose coding the service cannot screen,
-/// or a `Location` that must not reach the caller, is refused with `502` and its body dropped unread; the refusal's
-/// reason is recorded in the context's facts.
+/// `token_header` is the caller-token header of the listener the request arrived on. `route` and `location_base` (the
+/// request's [`location_base_url`](iron_vault_policy::location_base_url), without the secret) decide the `Location`. A
+/// response whose coding the service cannot screen, or a `Location` that must not reach the caller, is refused with
+/// `502` and its body dropped unread; the refusal's reason is recorded in the context's facts.
 pub(super) fn relay(
     upstream: UpstreamResponse,
     token_header: Option<HeaderName>,
     context: ResponseContext,
     route: &RouteConfig,
-    request_url: &Url,
+    location_base: &Url,
 ) -> Result<Response<ResponseBody>, RefusalResponse> {
     let (status, mut headers, chunks) = upstream.into_parts();
     let refused = |reason| {
@@ -78,7 +78,7 @@ pub(super) fn relay(
     };
     let coding = upstream_coding(&headers, status).map_err(|Unscreenable| refused(ReasonCode::UnsupportedCoding))?;
     strip_headers(&mut headers, token_header.as_ref());
-    rewrite_location_header(&mut headers, route, request_url).map_err(|RedirectRefused| refused(ReasonCode::RedirectRefused))?;
+    rewrite_location_header(&mut headers, route, location_base).map_err(|RedirectRefused| refused(ReasonCode::RedirectRefused))?;
     let header_matches = scrub_headers(&mut headers, &context.patterns);
     let emitted = choose_emitted(context.accept_encoding.as_ref());
     // A scrub may replace bytes, so a scrubbed body is changed even when no coding is: its length and integrity headers
@@ -125,7 +125,7 @@ fn upstream_coding(headers: &HeaderMap, status: StatusCode) -> Result<Option<Con
 
 /// Applies [`rewrite_location`] to the response's `Location`, on any status. Several `Location` headers are ambiguous
 /// and refused like an out-of-base one.
-fn rewrite_location_header(headers: &mut HeaderMap, route: &RouteConfig, request_url: &Url) -> Result<(), RedirectRefused> {
+fn rewrite_location_header(headers: &mut HeaderMap, route: &RouteConfig, location_base: &Url) -> Result<(), RedirectRefused> {
     let mut values = headers.get_all(LOCATION).iter();
     let Some(location) = values.next() else {
         return Ok(());
@@ -133,7 +133,7 @@ fn rewrite_location_header(headers: &mut HeaderMap, route: &RouteConfig, request
     if values.next().is_some() {
         return Err(RedirectRefused);
     }
-    match rewrite_location(route, request_url, location.as_bytes()) {
+    match rewrite_location(route, location_base, location.as_bytes()) {
         LocationRewrite::PassThrough => Ok(()),
         LocationRewrite::Refused(_) => Err(RedirectRefused),
         LocationRewrite::Rewritten(value) => {

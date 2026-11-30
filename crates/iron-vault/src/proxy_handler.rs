@@ -72,7 +72,7 @@ use hyper::body::Body;
 use hyper::header::{ACCEPT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE, HeaderValue as HttpHeaderValue};
 use hyper::http::request::Parts;
 use hyper::{Request, Response, StatusCode};
-use iron_vault_policy::{HeaderName, HeaderValue, ListenerConfig};
+use iron_vault_policy::{HeaderName, HeaderValue, ListenerConfig, location_base_url};
 use tokio::time::Instant;
 
 use crate::audit::{ReasonCode, RequestFacts};
@@ -164,8 +164,8 @@ async fn proxy(
     let client = snapshot.clients().for_route(prepared.route()).map_err(|_| unavailable())?;
     let route_config = snapshot.policy().route(prepared.route()).ok_or_else(unavailable)?;
     let (request, patterns) = prepared.into_parts();
-    // The URL actually sent, which holds a query slot's secret: kept only until the response head is decided.
-    let request_url = request.url().clone();
+    // Kept until the response head is decided, so it must not hold a query slot's secret as the URL sent does.
+    let location_base = location_base_url(route_config, request.url());
     let context = ResponseContext {
         method: request.method(),
         patterns,
@@ -183,7 +183,7 @@ async fn proxy(
     {
         used.rejected(snapshot.token_slots()).await;
     }
-    relay::relay(response, token_header(snapshot, tags), context, route_config, &request_url)
+    relay::relay(response, token_header(snapshot, tags), context, route_config, &location_base)
 }
 
 /// Runs the request pipeline: admits the request, acquires an access token when its route names an OAuth account
