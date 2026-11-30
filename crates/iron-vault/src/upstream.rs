@@ -6,7 +6,7 @@
 //! Clients are built when a policy is activated, one per distinct trust, and a request only picks its route's:
 //!
 //! ```text
-//! route ── trust::trust_for ──► UpstreamTrust: built-in webpki roots, or the route's pinned CA file
+//! route ── UpstreamClients::new ──► UpstreamTrust: built-in webpki roots, or the route's pinned CA file
 //!                                   │ client_config: rustls over exactly those roots
 //!                                   ▼
 //!                               UpstreamClient: https only, no proxy, no redirects, no retries

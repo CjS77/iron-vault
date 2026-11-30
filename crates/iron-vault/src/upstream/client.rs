@@ -2,7 +2,7 @@
 //! The upstream client: the only way the service reaches an upstream ([spec §8][s8] step 9, [§10][s10],
 //! [implementation spec §1][i1]).
 //!
-//! [`UpstreamClient::new`] is the one constructor. It hands reqwest the rustls config built from an [`UpstreamTrust`],
+//! [`UpstreamClient::new`] is the service's one constructor. It hands reqwest the rustls config built from an [`UpstreamTrust`],
 //! turns off proxies, redirects, retries and the `Referer` header, and refuses cleartext. `clippy.toml` refuses every
 //! other way to build a reqwest client, to add a proxy, to set a retry policy or to switch certificate checks off.
 //! [`UpstreamClient::send`] takes a [`CheckedRequest`] and a [`UpstreamBody`], so nothing reaches the network without
@@ -115,11 +115,12 @@ pub struct UpstreamResponse {
 }
 
 impl UpstreamClient {
-    /// Builds the client for `trust`; the only way to build one.
+    /// Builds the client for `trust`; the only constructor outside test support.
     ///
     /// The client offers HTTP/2 and HTTP/1.1 through ALPN, verifies the upstream against exactly `trust`, uses no
     /// proxy (which also stops reqwest reading system proxy settings), never follows a redirect, refuses any scheme
-    /// but `https`, never adds `Referer`, keeps no cookies and adds no default header of its own choosing.
+    /// but `https`, never adds `Referer`, keeps no cookies and sets no default header. reqwest still adds `Accept: */*`
+    /// when the request has no `Accept` (see [`send`](Self::send)).
     ///
     /// It never retries: one checked request is one send. reqwest's default policy would re-send a request an HTTP/2
     /// upstream refused with `GOAWAY` or `REFUSED_STREAM`. The final check

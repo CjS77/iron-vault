@@ -140,7 +140,7 @@ impl UpstreamTrust {
 }
 
 impl PinnedCa {
-    /// The file the certificates were read from, for naming the route's trust in errors and events.
+    /// The path this CA was loaded with. Errors that name the file use the loader's `path` argument, not this.
     pub fn path(&self) -> &Path {
         &self.path
     }
