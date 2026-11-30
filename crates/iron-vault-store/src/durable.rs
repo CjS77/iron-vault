@@ -297,7 +297,6 @@ mod tests {
         assert!(temp_files(dir.path()).is_empty());
     }
 
-    #[cfg(unix)]
     #[test]
     fn replaced_file_is_0600() {
         use std::os::unix::fs::PermissionsExt;
@@ -433,7 +432,6 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_fifo_is_refused_without_blocking() {
         let dir = TestDir::new("dur-read-fifo");
@@ -448,7 +446,6 @@ mod tests {
         assert_eq!(result, Err(ReadError::NotARegularFile { file: name("rec") }));
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_symlinked_state_file_is_refused() {
         let dir = TestDir::new("dur-read-link");

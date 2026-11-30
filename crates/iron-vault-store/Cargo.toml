@@ -16,6 +16,7 @@ iron-vault-kinds = { path = "../iron-vault-kinds" }
 iron-vault-policy = { path = "../iron-vault-policy" }
 # The TPM key blob's framing, which an enrollment writes and reads back.
 iron-vault-tpm-protocol = { path = "../iron-vault-tpm-protocol" }
+libc.workspace = true
 p256.workspace = true
 secrecy.workspace = true
 subtle.workspace = true
@@ -24,9 +25,6 @@ toml.workspace = true
 tracing.workspace = true
 uuid.workspace = true
 zeroize.workspace = true
-
-[target.'cfg(unix)'.dependencies]
-libc.workspace = true
 
 [features]
 # Exposes test doubles for other crates' tests: `FaultFs`, the in-memory fault filesystem that injects faults and
@@ -37,13 +35,11 @@ test-support = []
 
 [dev-dependencies]
 proptest.workspace = true
-serde.workspace = true
-static_assertions.workspace = true
-
 # Tests make FIFOs and read fd flags through system calls rather than by forking a helper: a fork shares this process's
 # lock fds with the child until it execs, which can make a concurrent test's lock read as held.
-[target.'cfg(unix)'.dev-dependencies]
 rustix.workspace = true
+serde.workspace = true
+static_assertions.workspace = true
 
 [lints]
 workspace = true

@@ -406,7 +406,6 @@ fn power_loss_at_any_call_of_recovery_is_safe_to_run_again() {
 }
 
 /// The kind the OS filesystem gives a read that fails with `EIO`.
-#[cfg(unix)]
 fn eio() -> io::ErrorKind {
     io::Error::from_raw_os_error(libc::EIO).kind()
 }
@@ -429,7 +428,6 @@ fn assert_refuses_on_read_fault(setup: &Setup, n: u8, file: ConfigFileName, kind
     assert_recovered_new(setup, &fs, &state, &recovered, &context);
 }
 
-#[cfg(unix)]
 #[test]
 fn an_unreadable_config_file_refuses_before_the_table_and_touches_nothing() {
     let setup = Setup::new("rcv-unreadable");
@@ -474,7 +472,6 @@ fn a_missing_oversized_or_non_regular_file_is_absent_as_before() {
 
 /// After the publish renames, an unreadable `config.toml` in the read-back is reported as published but not verified,
 /// naming the committed version, never as `Unreadable`, which promises nothing was touched.
-#[cfg(unix)]
 #[test]
 fn an_unreadable_read_back_after_publishing_is_publish_not_verified() {
     let setup = Setup::new("rcv-read-back");

@@ -84,7 +84,6 @@ mod tests {
         ));
     }
 
-    #[cfg(unix)]
     #[test]
     fn lock_file_is_0600() {
         use std::os::unix::fs::PermissionsExt;
@@ -94,7 +93,6 @@ mod tests {
         assert_eq!(mode & 0o777, 0o600);
     }
 
-    #[cfg(unix)]
     #[test]
     fn symlink_lock_is_refused_and_not_followed() {
         let dir = TestDir::new("lock-symlink");
@@ -107,7 +105,6 @@ mod tests {
         assert!(!target.exists());
     }
 
-    #[cfg(unix)]
     #[test]
     fn fifo_lock_is_refused_without_blocking() {
         let dir = TestDir::new("lock-fifo");

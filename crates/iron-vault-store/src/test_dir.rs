@@ -35,7 +35,6 @@ impl Drop for TestDir {
 ///
 /// Spawning the `mkfifo` command would fork, and the child would share this process's lock file descriptors until it
 /// execs, so a concurrent test retaking its own lock could find it held.
-#[cfg(unix)]
 pub(crate) fn make_fifo(path: &Path) {
     rustix::fs::mknodat(
         rustix::fs::CWD,

@@ -68,7 +68,6 @@ impl StoreFs for OsFs {
     fn create_private(&self, path: &Path) -> io::Result<File> {
         let mut options = OpenOptions::new();
         options.write(true).create_new(true);
-        #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
         options.open(path)
     }
@@ -93,21 +92,8 @@ impl StoreFs for OsFs {
         std::fs::hard_link(from, to)
     }
 
-    #[cfg(unix)]
     fn sync_dir(&self, dir: &Path) -> io::Result<()> {
         File::open(dir)?.sync_all()
-    }
-
-    /// Fails with [`io::ErrorKind::Unsupported`]: this platform has no directory fsync yet.
-    ///
-    /// The durable functions check the platform before they change anything, so they fail closed. A direct caller of
-    /// this method has already renamed or unlinked by the time it fails.
-    #[cfg(not(unix))]
-    fn sync_dir(&self, _dir: &Path) -> io::Result<()> {
-        Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "directory fsync is not supported on this platform",
-        ))
     }
 
     fn list_dir(&self, dir: &Path) -> io::Result<Vec<OsString>> {
@@ -133,7 +119,7 @@ impl StoreFs for OsFs {
 
 /// Opens `path` for reading and refuses the handle unless it is the regular file `checked` describes.
 ///
-/// On Unix the open uses `O_NOFOLLOW | O_NONBLOCK`: it neither follows a symlink nor waits for a FIFO writer, so an
+/// The open uses `O_NOFOLLOW | O_NONBLOCK`: it neither follows a symlink nor waits for a FIFO writer, so an
 /// entry swapped in after the `lstat` is refused. `O_NONBLOCK` has no effect on reads of a regular file.
 fn open_checked(path: &Path, checked: &Metadata) -> io::Result<File> {
     let file = open_options().open(path).map_err(symlink_as_invalid)?;
@@ -144,24 +130,17 @@ fn open_checked(path: &Path, checked: &Metadata) -> io::Result<File> {
 fn open_options() -> OpenOptions {
     let mut options = OpenOptions::new();
     options.read(true);
-    #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, libc::O_NOFOLLOW | libc::O_NONBLOCK);
     options
 }
 
 /// Maps `ELOOP` to [`io::ErrorKind::InvalidInput`]. `O_NOFOLLOW` reports a symlink as `ELOOP`, and a symlink is a
 /// non-regular entry like any other.
-#[cfg(unix)]
 fn symlink_as_invalid(e: io::Error) -> io::Error {
     match e.raw_os_error() {
         Some(libc::ELOOP) => io::Error::new(io::ErrorKind::InvalidInput, "not a regular file"),
         _ => e,
     }
-}
-
-#[cfg(not(unix))]
-fn symlink_as_invalid(e: io::Error) -> io::Error {
-    e
 }
 
 /// Returns the metadata of the entry at `path`, without following a symlink, or fails with
@@ -183,17 +162,9 @@ fn ensure_same_entry(checked: &Metadata, opened: &Metadata) -> io::Result<()> {
     }
 }
 
-#[cfg(unix)]
 fn same_inode(checked: &Metadata, opened: &Metadata) -> bool {
     use std::os::unix::fs::MetadataExt;
     checked.dev() == opened.dev() && checked.ino() == opened.ino()
-}
-
-/// Returns `true` always: this platform exposes no inode identity, so only the regular-file check on the open handle
-/// applies.
-#[cfg(not(unix))]
-fn same_inode(_checked: &Metadata, _opened: &Metadata) -> bool {
-    true
 }
 
 fn too_large(max_len: u64) -> io::Error {
@@ -229,7 +200,6 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), b"old");
     }
 
-    #[cfg(unix)]
     #[test]
     fn create_private_does_not_follow_a_planted_symlink() {
         let dir = TestDir::new("fs-symlink");
@@ -263,7 +233,6 @@ mod tests {
         assert_eq!(read_at_most(io::repeat(7), 16, 0).unwrap_err().kind(), io::ErrorKind::FileTooLarge);
     }
 
-    #[cfg(unix)]
     #[test]
     fn read_bounded_refuses_a_symlink_and_a_directory() {
         let dir = TestDir::new("fs-read-kinds");
@@ -275,7 +244,6 @@ mod tests {
         assert_eq!(OsFs.read_bounded(dir.path(), 4).unwrap_err().kind(), io::ErrorKind::InvalidInput);
     }
 
-    #[cfg(unix)]
     #[test]
     fn open_checked_refuses_a_symlink_swapped_in_after_the_check() {
         let dir = TestDir::new("fs-open-swap");
@@ -289,7 +257,6 @@ mod tests {
         assert_eq!(open_checked(&path, &checked).unwrap_err().kind(), io::ErrorKind::InvalidInput);
     }
 
-    #[cfg(unix)]
     #[test]
     fn open_checked_refuses_a_fifo_without_blocking() {
         let dir = TestDir::new("fs-open-fifo");
@@ -307,7 +274,6 @@ mod tests {
         assert_eq!(result, Err(io::ErrorKind::InvalidInput));
     }
 
-    #[cfg(unix)]
     #[test]
     fn sync_dir_succeeds_on_a_directory() {
         let dir = TestDir::new("fs-syncdir");

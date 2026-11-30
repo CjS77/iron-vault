@@ -439,7 +439,6 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_symlinked_config_is_refused_and_written_files_are_0600() {
         use std::os::unix::fs::PermissionsExt;

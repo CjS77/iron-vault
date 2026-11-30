@@ -8,6 +8,7 @@
 
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 /// Why a directory lock could not be taken.
@@ -56,17 +57,13 @@ pub(crate) fn lock_file(dir: &Path, file_name: &str) -> Result<File, LockError> 
 fn open_lock_file(path: &Path) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.read(true).write(true).create(true).truncate(false);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        // NOFOLLOW keeps a planted symlink from redirecting the create; NONBLOCK keeps a planted FIFO from hanging startup.
-        // CLOEXEC keeps an exec'd child from holding the lock past its parent; std sets it already, so this states the
-        // requirement rather than relying on that. A child still shares the fd between fork and exec, so a process that
-        // holds a lock must not fork while it may drop and retake one.
-        options
-            .mode(0o600)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC);
-    }
+    // NOFOLLOW keeps a planted symlink from redirecting the create; NONBLOCK keeps a planted FIFO from hanging startup.
+    // CLOEXEC keeps an exec'd child from holding the lock past its parent; std sets it already, so this states the
+    // requirement rather than relying on that. A child still shares the fd between fork and exec, so a process that
+    // holds a lock must not fork while it may drop and retake one.
+    options
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC);
     options.open(path)
 }
 
@@ -94,17 +91,11 @@ fn lock_open_error(e: io::Error, path: &Path) -> LockError {
     }
 }
 
-#[cfg(unix)]
 fn is_eloop(e: &io::Error) -> bool {
     e.raw_os_error() == Some(libc::ELOOP)
 }
 
-#[cfg(not(unix))]
-fn is_eloop(_e: &io::Error) -> bool {
-    false
-}
-
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use rustix::io::{FdFlags, fcntl_getfd};
 
