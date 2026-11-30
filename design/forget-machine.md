@@ -100,8 +100,17 @@ held one of two things, and the text covers both rather than asking which:
 >
 > If the machine was lost or stolen, removing its recipient could not revoke what was already copied. On the vault that stays,
 > reissue every provider credential at its provider, then run `iron-vault replace NAME --origin ORIGIN` for each one. Give the
-> names and origins that `iron-vault list` shows. For an OAuth account, revoke the app's access at the provider, then run
-> `iron-vault login` for it again instead.
+> names and origins that `iron-vault list` shows.
+>
+> That `replace` step does not apply to OAuth client records (`oauth_client` in the list) or OAuth account records (`oauth_refresh`).
+> For those, on the vault that stays:
+>
+> - For each OAuth client, create a new client secret at the provider and disable the old one. Enroll the new secret under a new
+>   name with `iron-vault add NEW_CLIENT --kind oauth-client --provider PROVIDER`.
+> - For each OAuth account, revoke the app's access at the provider before signing in again. Then run
+>   `iron-vault login NAME --client NEW_CLIENT --origin ORIGIN --account ACCOUNT` for the same name. Repeat `--origin` for each
+>   origin, and add `--scope SCOPE` for each scope the account needs, if its provider takes scopes. Once that login has succeeded,
+>   do not revoke the app's access again, even if the login tells you to: that could end the new sign-in.
 >
 > If the machine held only an added or recovery key, there is no TPM step: delete that key where it was kept.
 

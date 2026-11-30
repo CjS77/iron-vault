@@ -77,15 +77,35 @@ purging the package, and delete `/etc/iron-vault-host/provisioning.txt` beside t
 
 ### 4. If the machine was lost or stolen, rotate
 
-On the vault that stays, for each credential in `iron-vault list`, have the provider reissue the key, then give the
-name and the origins `list` shows:
+On the vault that stays, for each static key and Basic credential in `iron-vault list`, have the provider reissue it,
+then give the name and the origins `list` shows:
 
 ```sh
 iron-vault replace NAME --origin openexchangerates.org
 ```
 
-See [rotate a key](rotate-key.md). `replace` refuses an OAuth account record: revoke the app's access at the provider,
-then run `iron-vault login` for it [again](oauth.md).
+See [rotate a key](rotate-key.md). That `replace` step does not apply to OAuth client records (`oauth_client` in the
+list) or OAuth account records (`oauth_refresh`). For those:
+
+1. For each OAuth client, create a new client secret at the provider and disable the old one. Enroll the new secret
+   under a new name. `PROVIDER` is a shipped name, such as `google`, or the path of a provider definition file:
+
+   ```sh
+   iron-vault add NEW_CLIENT --kind oauth-client --provider PROVIDER
+   ```
+
+2. For each OAuth account, revoke the app's access at the provider before signing in again. Then sign in under the same
+   name with the new client. Repeat `--origin` for each origin, and add `--scope SCOPE` for each scope the account
+   needs, if its provider takes scopes. The change of client needs the approval passphrase:
+
+   ```sh
+   iron-vault login NAME --client NEW_CLIENT --origin ORIGIN --account ACCOUNT
+   ```
+
+   Once that login has succeeded, do not revoke the app's access again, even if the login tells you to: that could end
+   the new sign-in.
+
+See [sign in an OAuth account](oauth.md) for both commands.
 
 ## What can go wrong
 

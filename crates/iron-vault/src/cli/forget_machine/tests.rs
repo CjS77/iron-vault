@@ -36,6 +36,12 @@ fn the_guidance_names_the_host_unlock_steps_and_the_lost_machine_case() {
         "tpm2_clear",
         "iron-vault replace NAME --origin ORIGIN",
         "On the vault that stays",
+        "does not apply to OAuth client records (`oauth_client` in the list) or OAuth account records (`oauth_refresh`)",
+        "create a new client secret at the provider and disable the old one",
+        "`iron-vault add NEW_CLIENT --kind oauth-client --provider PROVIDER`",
+        "revoke the app's access at the provider before signing in again",
+        "`iron-vault login NAME --client NEW_CLIENT --origin ORIGIN --account ACCOUNT`",
+        "do not revoke the app's access again",
     ]
     .iter()
     .for_each(|needle| assert!(GUIDANCE.contains(needle), "guidance lacks {needle}"));
