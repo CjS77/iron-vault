@@ -40,10 +40,11 @@ key as the argument.
 
 ## What it checks
 
-In this order, under the service-wide lock the inventory check takes (tried, so `busy` at once if it is taken):
+In this order, steps 2 to 4 under the service-wide lock the inventory check takes (tried, so `busy` at once if it is
+taken):
 
 1. **State and key.** The service is Ready, else `wrong-state`; the argument parses as an `age1…` recipient key, else
-   `recipient-invalid`.
+   `recipient-invalid`. The state can change before the lock is taken, so it is checked again under the lock.
 2. **The key is not a recipient.** The inventory check runs (`recipient-inventory-damaged` or `vault-write-failed` when
    it cannot); a key that is still enrolled ends the command with `machine-not-forgotten`. The message gives the key's
    role and says to run `iron-vault recipient remove` with the same key; it repeats neither the key nor the label,
