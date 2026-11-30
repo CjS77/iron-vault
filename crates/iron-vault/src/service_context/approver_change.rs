@@ -21,10 +21,11 @@
 //! write takes the identity from the context again, and refuses unless the service is still in the state and at the
 //! check generation it recorded.
 //!
-//! The read-back and the write each run on a blocking task, a [`ChangeTask`], that finishes its own step. While it
-//! still owns the lock guard it replaces the in-memory approval state and records the outcome, then hands the guard back
-//! with the result. A caller dropped after the task has started, as `abort_all` does at shutdown, therefore loses only
-//! the result. A task that panics has recorded no outcome, so its caller records `approver.change-failed` with
+//! The read-back and the write each run on a blocking task, a [`ChangeTask`], that finishes its own step. The
+//! read-back's task also finds the approvers that can be asked, which reads each TPM key blob. While a task still owns
+//! the lock guard it replaces the in-memory approval state and records the outcome, then hands the guard back with the
+//! result. A caller dropped after the task has started, as `abort_all` does at shutdown, therefore loses only the
+//! result. A task that panics has recorded no outcome, so its caller records `approver.change-failed` with
 //! `task_ended`; if the caller was dropped too, nothing records it.
 
 use std::path::PathBuf;
@@ -155,18 +156,21 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
                 _ => return Err(ApproverRefusal::WrongState(inner.state)),
             }
         };
-        let task = self.change_task(identity, (state, checks));
+        let (task, check) = (self.change_task(identity, (state, checks)), self.approver_check());
         let (service_wide, read) = task
-            .run(service_wide, move |task| task.read_back((change, approver), approval))
+            .run(service_wide, move |task| {
+                let approval = task.read_back((change, approver), approval)?;
+                Ok((check.askable(approval.approvers()), approval))
+            })
             .await
             .map_err(|TaskEnded| task_ended((change, approver), MayHaveCommitted::No))?;
-        let approval = read?;
+        let (approvers, approval) = read?;
         Ok(ApproverChangePlan {
             service: self,
             service_wide,
             state,
             checks,
-            approvers: self.askable_approvers(approval.approvers()),
+            approvers,
             approval,
         })
     }

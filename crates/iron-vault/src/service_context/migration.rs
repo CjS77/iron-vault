@@ -38,7 +38,7 @@ use iron_vault_tpm_protocol::TpmApprovalPin;
 use rand_core::{OsRng, RngCore};
 use tokio::time::Instant;
 
-use super::presence::{DenialKind, PresenceRefusal};
+use super::presence::{CheckInterrupted, DenialKind, PresenceRefusal};
 use super::tpm_helper::TpmStatus;
 use super::tpm_signer::TpmSigner;
 use super::{Inner, ServiceContext};
@@ -152,7 +152,9 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
             (inner.attempts.check(Instant::now()).err(), approvers)
         };
         let tpm = self
-            .askable_approvers(&approvers)
+            .askable_approvers(approvers)
+            .await
+            .map_err(|CheckInterrupted| MigrationRefusal::Unavailable)?
             .into_iter()
             .filter(|approver| approver.kind() == SignerKind::Tpm)
             .map(|approver| self.tpm_pin_method(approver))

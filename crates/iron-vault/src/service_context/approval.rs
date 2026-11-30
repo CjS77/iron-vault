@@ -19,16 +19,19 @@
 //! A version reserved in step 2 is consumed even if a later step fails. So `open_signer` checks the approver's
 //! passphrase or PIN before step 2, and a mistyped one costs no version.
 //!
-//! [`ServiceContext::review_approval`] takes the service-wide lock and runs step 1. The [`ApprovalReview`] it returns
-//! holds that lock until it is committed or abandoned, so the predicted version stays exact and nothing changes the
-//! credential catalog while the owner reads the summary. The review keeps no vault identity, so a `lock` while the
-//! owner is at a prompt leaves no copy of it behind.
+//! [`ServiceContext::review_approval`] takes the service-wide lock and runs step 1 on a blocking task that owns the
+//! lock's guard, without the context's mutex, so requests, `ping` and `status` are answered meanwhile. The
+//! [`ApprovalReview`] it returns holds that lock until it is committed or abandoned, so the predicted version stays
+//! exact and nothing changes the credential catalog while the owner reads the summary. The task drops the vault
+//! identity before it hands the guard back and the review keeps none, so a `lock` while the owner is at a prompt
+//! leaves no copy of it behind.
 //!
-//! A `lock` cancels a review still at a prompt: [`ApprovalReview::lock_requested`] completes once a `lock` waits for
-//! the service-wide lock, and the prompt ends the approval with [`ApprovalEnd::CancelledByLock`]. Every other config
-//! check waits for the service-wide lock, so none runs during the review. As a backstop, the review records the
-//! service state and the context's check generation when it starts, and the commit refuses before reserving anything
-//! unless both are unchanged, since each check discards uncommitted pending files.
+//! A `lock` cancels a review still at a prompt, or at its first prompt when it arrives during step 1:
+//! [`ApprovalReview::lock_requested`] completes once a `lock` waits for the service-wide lock, and the prompt ends the
+//! approval with [`ApprovalEnd::CancelledByLock`]. Every other config check waits for the service-wide lock, so none
+//! runs during the review. As a backstop, the review records the service state and the context's check generation when
+//! it starts, and the commit refuses before reserving anything unless both are unchanged, since each check discards
+//! uncommitted pending files.
 //!
 //! [`ApprovalReview::commit`] runs steps 2 to 6 under the context's mutex: reserve, sign and stage, then the admission
 //! pause, the commit and publish, then the config check that ends the pause in Ready or Unavailable. A task of its own
@@ -50,9 +53,10 @@ use iron_vault_store::{
 };
 use tokio::sync::OwnedMutexGuard;
 
+use super::presence::ApproverCheck;
 use super::{
-    ApproverSecret, ApproverSigner, DenialKind, Inner, PresenceRefusal, ServiceContext, ServiceLocks, SettleGuard, Settler, apply,
-    log_destination, log_task_crash,
+    ApproverSecret, ApproverSigner, DenialKind, Inner, PresenceRefusal, ServiceContext, ServiceLocks, ServiceSetup, SettleGuard, Settler,
+    apply, log_destination, log_task_crash,
 };
 use crate::admin::protocol::ApprovalResult;
 use crate::audit::config::{VersionReserved, record_commit_uncertain, record_uncertain_writes};
@@ -96,7 +100,7 @@ pub enum ApprovalEnd {
     },
     /// The approval cannot run: the approval state, the approver key or a write failed, and nothing was reserved.
     ///
-    /// One exception: when the task running the transaction ends without a result (it panicked, or the runtime is
+    /// One exception: when the task running steps 2 to 6 ends without a result (it panicked, or the runtime is
     /// shutting down), a version may already be reserved or committed. The message says so, and the service is
     /// Unavailable if it was Checking.
     #[error("the service cannot approve now: {0}")]
@@ -151,31 +155,37 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
     /// 1: writes `config` as the pending config, then validates and activates it against a vault freshly opened from
     /// the kept vault identity, so a credential added since the last config check is in the catalog. The upstream
     /// clients are built too, so a config that cannot be served is invalid before any version is reserved.
+    ///
+    /// Once step 1 has started, a blocking task owns the service-wide guard and runs it to its end, so dropping this
+    /// future never lets another command run beside its write. The pending config then stays until the next approval
+    /// replaces it or the next config check discards it. A task that ends without a result has reserved nothing: this
+    /// call answers [`ApprovalEnd::Unavailable`], the lock is free again, and the same cleanup applies.
     pub async fn review_approval(&self, config: Vec<u8>) -> Result<ApprovalReview<'_, F>, ApprovalEnd> {
         let service_wide = Arc::clone(&self.service_wide).try_lock_owned().map_err(|_| ApprovalEnd::Busy)?;
         let (started, identity, active) = self.approval_start().await?;
-        let (vault, _) = open_vault(&self.locks.state, &self.setup.fs, Arc::clone(&identity)).map_err(unavailable)?;
-        let approval = vault.load_approval_state(&self.locks.state, &self.setup.fs).map_err(unavailable)?;
-        let approvers = self.askable_approvers(approval.approvers());
-        if approvers.is_empty() {
-            return Err(unavailable(NO_ASKABLE_APPROVER));
-        }
-        let pending = PendingConfig::write(&self.storage(&identity), config).map_err(unavailable)?;
-        let policy = match self.servable(pending.bytes(), &vault) {
-            Ok(policy) => policy,
-            Err(invalid) => {
-                pending.abandon(&self.locks.config, &self.setup.fs);
-                return Err(ApprovalEnd::Invalid(invalid.detail()));
-            }
+        let task = ReviewTask {
+            locks: Arc::clone(&self.locks),
+            setup: Arc::clone(&self.setup),
+            approvers: self.approver_check(),
+            identity,
+            active,
         };
+        let (service_wide, reviewed) = task.run(service_wide, config).await?;
+        let Reviewed {
+            pending,
+            approval,
+            summary,
+            accounts,
+            approvers,
+        } = reviewed?;
         Ok(ApprovalReview {
             service: self,
             service_wide,
             started,
-            summary: summary_of(active.as_ref(), policy.config(), &approval, pending.digest()),
-            accounts: accounts::accounts_section(policy.config(), &vault),
             pending,
             approval,
+            summary,
+            accounts,
             approvers,
         })
     }
@@ -198,6 +208,73 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
         };
         Ok((started, identity, active))
     }
+}
+
+/// What the blocking task of step 1 owns, so it can finish without its caller.
+struct ReviewTask<F> {
+    locks: Arc<ServiceLocks>,
+    setup: Arc<ServiceSetup<F>>,
+    approvers: ApproverCheck<F>,
+    identity: Arc<VaultIdentity>,
+    /// The config of the serving snapshot, which the summary diffs against.
+    active: Option<ValidatedConfig>,
+}
+
+/// What step 1 hands to the [`ApprovalReview`]: no vault identity and no credential record.
+struct Reviewed {
+    pending: PendingConfig,
+    approval: ApprovalState,
+    summary: ApprovalSummary,
+    accounts: String,
+    approvers: Vec<PinnedApprover>,
+}
+
+impl<F: StoreFs + Send + Sync + 'static> ReviewTask<F> {
+    /// Runs [`review`](Self::review) on the blocking pool under `held`, the service-wide lock's guard, and returns the
+    /// guard with its result.
+    async fn run(
+        self,
+        held: OwnedMutexGuard<()>,
+        config: Vec<u8>,
+    ) -> Result<(OwnedMutexGuard<()>, Result<Reviewed, ApprovalEnd>), ApprovalEnd> {
+        // `review` drops the identity and the vault before the guard is handed back: a `lock` that was waiting for it
+        // would otherwise find the identity still held. If the caller is gone, tokio drops the guard with the result.
+        let task = tokio::task::spawn_blocking(move || {
+            let reviewed = self.review(config);
+            (held, reviewed)
+        });
+        task.await.map_err(|crashed| {
+            log_task_crash("the approval review's task", &crashed);
+            unavailable("the approval review did not finish; nothing was reserved")
+        })
+    }
+
+    /// Runs step 1. It consumes the task, so the identity and the vault opened from it are dropped when it returns.
+    fn review(self, config: Vec<u8>) -> Result<Reviewed, ApprovalEnd> {
+        let (state_dir, fs) = (&self.locks.state, &self.setup.fs);
+        let (vault, _) = open_vault(state_dir, fs, Arc::clone(&self.identity)).map_err(unavailable)?;
+        let approval = vault.load_approval_state(state_dir, fs).map_err(unavailable)?;
+        let approvers = self.approvers.askable(approval.approvers());
+        if approvers.is_empty() {
+            return Err(unavailable(NO_ASKABLE_APPROVER));
+        }
+        let storage = approval_storage(&self.locks, fs, &self.identity);
+        let pending = PendingConfig::write(&storage, config).map_err(unavailable)?;
+        let policy = match self.servable(pending.bytes(), &vault) {
+            Ok(policy) => policy,
+            Err(invalid) => {
+                pending.abandon(&self.locks.config, fs);
+                return Err(ApprovalEnd::Invalid(invalid.detail()));
+            }
+        };
+        Ok(Reviewed {
+            summary: summary_of(self.active.as_ref(), policy.config(), &approval, pending.digest()),
+            accounts: accounts::accounts_section(policy.config(), &vault),
+            pending,
+            approval,
+            approvers,
+        })
+    }
 
     /// Activates the pending config against `vault` and the host's accounts as they are now, the same fresh read the
     /// commit's config check makes, and returns the policy once its upstream clients build and the log destination it
@@ -208,10 +285,6 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
         self.setup.upstream.clients(&policy).map_err(InvalidConfig::Clients)?;
         log_destination::precheck(policy.config(), &self.setup.log, &self.setup.paths)?;
         Ok(policy)
-    }
-
-    fn storage<'s>(&'s self, identity: &'s VaultIdentity) -> ApprovalStorage<'s, F> {
-        approval_storage(&self.locks, &self.setup.fs, identity)
     }
 }
 

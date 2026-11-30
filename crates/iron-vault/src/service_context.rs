@@ -24,8 +24,9 @@
 //!
 //! Every change takes one async mutex and goes through [`next`], so no two changes interleave and none makes a
 //! transition the diagram lacks. Scrypt and the config check run on the blocking pool with the mutex held, so the
-//! runtime thread stays free to answer requests with `503`, serve other admin commands and handle signals. Requests
-//! never take that mutex.
+//! runtime thread stays free to answer requests with `503`, serve other admin commands and handle signals. An
+//! approval's step 1, and the check of which approvers can be asked, run there without the mutex while their command
+//! holds the service-wide lock, so `status` is answered too. Requests never take that mutex.
 //!
 //! Outside Ready the request listeners come from the unverified `config.toml` and answer only `503` with the holder's
 //! reason, before any caller is identified ([glossary: *Listener provenance*](../../../design/glossary.md#terms)).

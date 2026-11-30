@@ -121,6 +121,22 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
         let service_wide = Arc::clone(&self.service_wide)
             .try_lock_owned()
             .map_err(|_| VaultChangeRefusal::Busy)?;
+        let (summary, checks, pinned) = self.checked_change(change).await?;
+        let approvers = self.askable_approvers(pinned).await;
+        Ok(VaultChangePlan {
+            service: self,
+            service_wide,
+            checks,
+            approvers: approvers.map_err(|interrupted| VaultChangeRefusal::Failed(interrupted.to_string()))?,
+            summary,
+        })
+    }
+
+    /// Runs the checks of [`plan_vault_change`](Self::plan_vault_change) under the context mutex, which it has released
+    /// when it returns, so `status` does not wait while the approvers' key blobs are read. Returns the summary, the
+    /// check generation and the pinned approvers. The service-wide lock keeps them true until the write, except across
+    /// a `stop`, which the write's own check refuses.
+    async fn checked_change(&self, change: PlannedChange) -> Result<(VaultChangeSummary, u64, Vec<PinnedApprover>), VaultChangeRefusal> {
         let inner = self.inner.lock().await;
         let ready = inner.state.admin_allows(AdminOperation::VaultChange);
         let (Some(open), Admission::Serve(snapshot), true) = (inner.open.as_ref(), self.holder.load(), ready) else {
@@ -136,13 +152,8 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
         let accounts = self.setup.accounts.directory().map_err(accounts_unreadable)?;
         let config = snapshot.policy().config();
         vault_change_check(config, &*snapshot, &accounts, &change).map_err(|routes| in_use(&change, routes))?;
-        Ok(VaultChangePlan {
-            service: self,
-            service_wide,
-            checks: inner.checks,
-            approvers: self.askable_approvers(open.approval.approvers()),
-            summary: VaultChangeSummary::new(change, current, before, snapshot.policy()),
-        })
+        let summary = VaultChangeSummary::new(change, current, before, snapshot.policy());
+        Ok((summary, inner.checks, open.approval.approvers().to_vec()))
     }
 }
 

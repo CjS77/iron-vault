@@ -7,6 +7,7 @@
 //! `config approve` keeps the signer it opens to sign its payload. Owner presence drops it at once and keeps only an
 //! [`OwnerPresence`], so presence reserves no version, signs nothing and writes nothing.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use iron_vault_store::{
@@ -16,10 +17,10 @@ use iron_vault_store::{
 };
 use iron_vault_tpm_protocol::TpmApprovalPin;
 
-use super::ServiceContext;
 use super::approver_order::approver_order;
 use super::tpm_helper::{HelperError, TpmStatus};
 use super::tpm_signer::TpmSigner;
+use super::{ServiceContext, ServiceLocks, ServiceSetup, log_task_crash};
 use crate::serving_snapshot::Admission;
 
 /// What the owner typed at the approver prompt: the approval passphrase of a software approver, or the TPM approval PIN
@@ -268,21 +269,25 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
         approver_order(approvers, self.active_signer())
     }
 
-    /// Returns [`ordered_approvers`](Self::ordered_approvers) without the approvers this install cannot ask: a TPM
-    /// approver with no readable key blob, or any while the helper socket is missing. A vault moved to another
-    /// machine therefore starts its prompt at an approver that can answer.
-    pub(super) fn askable_approvers(&self, approvers: &[PinnedApprover]) -> Vec<PinnedApprover> {
-        let mut ordered = self.ordered_approvers(approvers);
-        ordered.retain(|approver| self.can_ask(approver));
-        ordered
+    /// Runs [`ApproverCheck::askable`] on the blocking pool. A blocking task that already reads the approval state
+    /// calls it there instead.
+    pub(super) async fn askable_approvers(&self, approvers: Vec<PinnedApprover>) -> Result<Vec<PinnedApprover>, CheckInterrupted> {
+        let check = self.approver_check();
+        let task = tokio::task::spawn_blocking(move || check.askable(&approvers));
+        task.await.map_err(|crashed| {
+            log_task_crash("the check of which approvers can be asked", &crashed);
+            CheckInterrupted
+        })
     }
 
-    fn can_ask(&self, approver: &PinnedApprover) -> bool {
-        match approver.kind() {
-            SignerKind::Software => true,
-            SignerKind::Tpm => {
-                self.tpm_helper_socket().is_some() && read_tpm_key_blob(&self.locks.state, &self.setup.fs, approver.id()).is_ok()
-            }
+    /// Builds the check of which approvers can be asked, for a blocking task to own. It takes the signer of the active
+    /// approval as it is now.
+    pub(super) fn approver_check(&self) -> ApproverCheck<F> {
+        ApproverCheck {
+            locks: Arc::clone(&self.locks),
+            setup: Arc::clone(&self.setup),
+            socket: self.tpm_socket.clone(),
+            active: self.active_signer(),
         }
     }
 
@@ -307,6 +312,42 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
         })
     }
 }
+
+/// Finds the approvers this install can ask. It reads each TPM approver's key blob, so it runs only on a blocking task.
+pub(super) struct ApproverCheck<F> {
+    locks: Arc<ServiceLocks>,
+    setup: Arc<ServiceSetup<F>>,
+    /// Where the TPM signing helper's socket would be, or `None` when the profile offers no `tpm` approvers.
+    socket: Option<PathBuf>,
+    /// The signer of the active approval.
+    active: Option<ApproverId>,
+}
+
+impl<F: StoreFs> ApproverCheck<F> {
+    /// Sorts `approvers` into [approver order](approver_order) and leaves out those this install cannot ask: a TPM
+    /// approver with no readable key blob, or any while the helper socket is missing. A vault moved to another machine
+    /// therefore starts its prompt at an approver that can answer.
+    pub(super) fn askable(&self, approvers: &[PinnedApprover]) -> Vec<PinnedApprover> {
+        let mut ordered = approver_order(approvers, self.active);
+        ordered.retain(|approver| self.can_ask(approver));
+        ordered
+    }
+
+    fn can_ask(&self, approver: &PinnedApprover) -> bool {
+        match approver.kind() {
+            SignerKind::Software => true,
+            SignerKind::Tpm => {
+                self.socket.as_ref().is_some_and(|socket| socket.exists())
+                    && read_tpm_key_blob(&self.locks.state, &self.setup.fs, approver.id()).is_ok()
+            }
+        }
+    }
+}
+
+/// The blocking task that looks for the approvers to ask ended without a result. It writes nothing, so nothing changed.
+#[derive(Debug, thiserror::Error)]
+#[error("the check of which approvers can be asked was interrupted")]
+pub(super) struct CheckInterrupted;
 
 /// Classifies a signing error: a wrong approval passphrase, or a key that is not the asked approver's, is the owner's
 /// refusal; anything else is the service's.

@@ -98,12 +98,17 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
         let (service_wide, inventory) = self.check_inventory(service_wide, identity, vault_id).await?;
         let host_unlock = self.configured_host_unlock().await;
         let (removed, after) = apply_removal(&inventory, &key, host_unlock.as_ref()).inspect_err(|refusal| log_refused(&key, refusal))?;
+        let approvers = self.askable_approvers(approvers).await;
+        let approvers = approvers.map_err(|interrupted| RemovalRefusal::Failed {
+            committed: ChangeCommitted::No,
+            cause: interrupted.to_string(),
+        })?;
         Ok(RecipientRemoval {
             service: self,
             service_wide,
             state,
             checks,
-            approvers: self.askable_approvers(&approvers),
+            approvers,
             inventory,
             removed,
             after,
