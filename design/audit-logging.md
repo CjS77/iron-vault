@@ -118,7 +118,7 @@ Every record is one flat JSON object. These fields are in every record, whatever
 | `service` | string | Always `"iron-vault"` |
 | `service_version` | string | The release version, from `CARGO_PKG_VERSION` |
 | `schema_version` | number | The [schema version](#schema-version), `1` for this design |
-| `deployment_profile` | string | `protected` or `development` |
+| `deployment_profile` | string | `protected`, `development` or `container` |
 | `message` | string | A short fixed phrase; values go in fields, never in the message |
 
 Audit and request events add `event`, their [event name](#event-names), and their own fields. A diagnostic record has
@@ -623,6 +623,7 @@ tickets that emit them.
 | `service.lock-transition` | INFO | a lock transition: Locked to Checking, or Starting to Checking on a host unlock, the outcome of the check that follows, and Ready or Unavailable to Locked | `from_state`, `to_state`; `unavailable_reason` when `to_state` is `unavailable` |
 | `vault.unlock-refused` | WARN | an unlock was refused, a recovery unlock was refused by a check it shares with `unlock` (state, initialization or memory), or `init` or the host unlock at startup was refused for unprotected memory (`memory_unprotected`) | `refusal`, such as `wrong_passphrase` or `rate_limited`; `memory_protection` when `refusal` is `memory_unprotected`, a protected install whose memory is not locked; `retry_after` (whole seconds) when `refusal` is `rate_limited`, the vault passphrase attempt limit |
 | `vault.host-unlock` | INFO, or WARN when `refused` or `unseal_failed` | a Protected or Container service tried the unlock handoff at startup, or skipped it because the owner-lock file is there (`owner_locked`); a Development service never writes it | `host_unlock_outcome`; `refusal` when refused: `memory_unprotected`, `untrusted`, `unreadable`, `not_an_identity`, `not_initialized` or `not_a_recipient` |
+| `vault.foreign-file` | WARN | `unlock` read an Initialized state directory holding a file not on the [lists](vault-initialization.md#initialization-state) | `file`, escaped with `display::escaped`, since the name is not one the service chose |
 | `vault.presence-refused` | WARN | owner presence for `replace`, `rm`, `recipient remove` or an approver command was refused: the approval passphrase or TPM approval PIN was wrong, the key is not the asked approver's, or the TPM was locked out or its helper refused; nothing was written | `refusal` (`wrong_passphrase`, `key_mismatch`, `wrong_pin` or `tpm_refused`), `tpm_status` (a TPM approver only: the helper's status, see [tpm-approval-signer.md](tpm-approval-signer.md#prompt-and-proof)), `approver_id`, `approver_label`; no `config_digest`, since no config is involved |
 | `vault.lock-incomplete` | WARN | a lock's drain ended with a serving snapshot or the vault identity still held | `snapshots_held`, `identity_held` |
 
@@ -710,7 +711,6 @@ display name, issuer and subject of each verified account a route reaches, quote
 | `vault.approval-state-unrecorded` | WARN | the approval state exists but the vault manifest does not record it | none |
 | `vault.shared-state-damaged` | ERROR | the vault's shared state is damaged | `file`, `damage` |
 | `vault.state-dir-unreadable` | ERROR | the state directory cannot be listed | `error_kind` |
-| `vault.foreign-file` | WARN | `unlock` read an Initialized state directory holding a file not on the [lists](vault-initialization.md#initialization-state) | `file`, escaped with `display::escaped`, since the name is not one the service chose |
 
 Each corruption event also carries `remediation`, a fixed phrase the service holds with the event.
 
