@@ -19,5 +19,6 @@ mod login_again;
 mod oauth_route;
 mod peer_accounts;
 mod replace;
+mod replace_account;
 mod revocation;
 mod rm;

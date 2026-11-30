@@ -57,7 +57,7 @@ fn naomi(extra: &[&str]) -> String {
 
 /// A ready service with the client record `google_client` and the account record `credential` signed in through it as
 /// Naomi, granted `extra` beside [`GMAIL`].
-async fn signed_in(fixture: &Fixture, credential: &str, extra: &[&str]) -> (Arc<ServiceContext>, RecordId) {
+pub(super) async fn signed_in(fixture: &Fixture, credential: &str, extra: &[&str]) -> (Arc<ServiceContext>, RecordId) {
     let service = fixture.ready().await;
     let client = enroll(&service, "google_client", ProviderDefinition::shipped("google").unwrap()).await;
     let provider = Provider::start(fixture.ca(), naomi(extra), String::new()).await;
@@ -70,7 +70,7 @@ async fn signed_in(fixture: &Fixture, credential: &str, extra: &[&str]) -> (Arc<
     (service, client)
 }
 
-fn account_record(fixture: &Fixture, credential: &str) -> CredentialRecord {
+pub(super) fn account_record(fixture: &Fixture, credential: &str) -> CredentialRecord {
     record_named(fixture, credential).unwrap_or_else(|| panic!("no record {credential}"))
 }
 
@@ -324,7 +324,7 @@ async fn rm_and_replace_refuse_a_client_record_an_account_record_names() {
 
 /// Writes the client record `google_client` and, naming it, an account record `account` whose refresh marker is set, to
 /// the vault on disk before the service starts. Returns the client record's ID.
-fn seed_needs_login(fixture: &Fixture, account: &str) -> RecordId {
+pub(super) fn seed_needs_login(fixture: &Fixture, account: &str) -> RecordId {
     let lock = common::approval_harness::state_dir_lock(&fixture.path("state"));
     let (mut vault, _) = Vault::open(&lock, &OsFs, Arc::new(identity())).unwrap();
     let definition = ProviderDefinition::from_toml(ProviderDefinition::shipped("google").unwrap()).unwrap();

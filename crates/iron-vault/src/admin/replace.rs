@@ -6,11 +6,15 @@
 //! reads stay true until the write. Owner presence comes before the secret prompts, so a caller without the approval
 //! passphrase never gets the owner to type a new secret into the exchange. A `lock` cancels any of the prompts.
 //!
+//! An OAuth account record that loaded is refused before the summary, whatever its standing
+//! ([oauth.md § Records](../../../../design/oauth.md#records)).
+//!
 //! [s6]: ../../../../design/iron-vault-specification.md#6-credential-records-and-configuration
 //! [s14]: ../../../../design/iron-vault-specification.md#14-recipients-startup-and-memory
 
 use std::sync::Arc;
 
+use iron_vault_policy::CredentialKind;
 use iron_vault_store::StoreFs;
 
 use super::add::{MaterialAnswer, ask_material, checked_arguments};
@@ -23,6 +27,7 @@ use super::unlock::state_name;
 use crate::service_context::{CredentialChanged, ServiceContext, VaultChangeRefusal};
 use crate::service_state::AdminOperation;
 use crate::vault_change_check::PlannedChange;
+use crate::vault_change_summary::VaultChangeSummary;
 
 /// `replace`'s handler, acting on the running service.
 pub(super) struct Replace<F> {
@@ -42,8 +47,8 @@ impl<F: StoreFs + Send + Sync + 'static> AdminHandler for Replace<F> {
 }
 
 impl<F: StoreFs + Send + Sync + 'static> Replace<F> {
-    /// Checks the state and the arguments, plans the change under the service-wide lock, shows its summary, asks for
-    /// owner presence and then the material, and writes.
+    /// Checks the state and the arguments, plans the change under the service-wide lock, refuses an OAuth account record,
+    /// shows the summary, asks for owner presence and then the material, and writes.
     async fn run(&self, request: AdminRequest, exchange: &mut Exchange) -> Result<AdminResponse, ExchangeError> {
         let AdminRequest::Replace { name, kind, origins } = request else {
             return Ok(error(ErrorCode::CredentialInvalid, "the request is not `replace`".to_owned()));
@@ -65,6 +70,10 @@ impl<F: StoreFs + Send + Sync + 'static> Replace<F> {
             Ok(plan) => plan,
             Err(refusal) => return Ok(refused(refusal)),
         };
+        if replaces_account(plan.summary()) {
+            let message = "`replace` does not change an OAuth account record: `login` replaces it, and `rm` removes it";
+            return Ok(error(ErrorCode::CredentialInvalid, message.to_owned()));
+        }
         exchange.notice(&plan.summary().to_string()).await?;
         let proof = match require_owner_presence(exchange, &plan).await? {
             Ok(proof) => proof,
@@ -86,6 +95,15 @@ impl<F: StoreFs + Send + Sync + 'static> Replace<F> {
             Err(refusal) => refused(refusal),
         })
     }
+}
+
+/// Returns `true` if and only if the current record is an OAuth account record that loaded. Only `login` and `rm` hand
+/// back the grant they abandon, so a `replace` would drop this one's refresh token without revoking it. A damaged record
+/// has no summary and its grant cannot be read, so `replace` may repair it. The check is not part of the plan because
+/// `login` plans a replace of an account record too.
+fn replaces_account(summary: &VaultChangeSummary) -> bool {
+    let current = summary.current().summary.as_ref();
+    current.is_some_and(|current| current.kind == CredentialKind::OAuthRefresh)
 }
 
 /// Returns the error response for a refused or failed change, with the code from the step table in
