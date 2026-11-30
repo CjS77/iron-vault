@@ -924,6 +924,30 @@ async fn a_bundle_replaced_during_the_import_leaves_no_copy_and_prints_the_diges
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_copy_name_another_file_takes_during_the_import_is_left_alone_and_no_command_names_it() {
+    let (_one, source, _logs) = begin().await;
+    let dest = Dest::new();
+    let service = dest.start();
+    let bundle = dest.path("vault.bundle");
+    fs::write(&bundle, &source.bytes).unwrap();
+    let (socket, stop, task) = spawn_admin(&service, Limits::default());
+    let import = CliImport::start(&socket, &bundle, dest.dir.path());
+    // The CLI creates the copy before it connects, so by now its name is there to be replaced.
+    wait_for_taken_slot(&service).await;
+    fs::write(dest.path("other"), b"mine").unwrap();
+    fs::rename(dest.path("other"), dest.path("vault.bundle.config.toml")).unwrap();
+    let ran = tokio::task::spawn_blocking(move || import.finish(&COMPLETE)).await.unwrap();
+    let _ = stop.send(());
+    task.await.unwrap();
+
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+    assert_eq!(config_copy(&bundle).map(|(bytes, _)| bytes).as_deref(), Some(&b"mine"[..]));
+    assert!(ran.stderr.contains("no config copy was kept"), "{}", ran.stderr);
+    assert!(!ran.stdout.contains(".config.toml"), "{}", ran.stdout);
+    assert!(!dest.path(".iron-vault-import.1.partial").exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_relative_bundle_path_with_a_space_prints_a_quoted_command_for_the_copy_as_created() {
     let (_one, source, _logs) = begin().await;
     let dest = Dest::new();
