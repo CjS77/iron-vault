@@ -91,7 +91,7 @@ fn summary<F: StoreFs + Send + Sync + 'static>(removal: &RecipientRemoval<'_, F>
     format!(
         "remove a recipient from the vault\n  vault: {vault}\n  recipient: {key}\n  role: {role}\n  label: {label}\n  \
          enrolled: {enrolled}\n  recipients after the change: {after}\n  removing a recipient protects future copies of identity.age only; \
-         copies made before still open with this key\n  authorize with: the approval passphrase\n"
+         copies made before still open with this key\n  authorize with: any pinned approver\n"
     )
 }
 

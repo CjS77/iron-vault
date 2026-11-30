@@ -479,7 +479,7 @@ remove a recipient from the vault
   enrolled: 2026-11-07T14:02:51Z
   recipients after the change: 2 (operational 1, recovery 1)
   removing a recipient protects future copies of identity.age only; copies made before still open with this key
-  authorize with: the approval passphrase
+  authorize with: any pinned approver
 ```
 
 Labels are written with control characters removed, as the CLI shows every notice.

@@ -89,7 +89,7 @@ remove a recipient from the vault
   enrolled: 2026-11-08T14:54:27Z
   recipients after the change: 2 (operational 1, recovery 1)
   removing a recipient protects future copies of identity.age only; copies made before still open with this key
-  authorize with: the approval passphrase
+  authorize with: any pinned approver
 Approval passphrase for "approval passphrase":
 removed age1vhncy4…; the vault has 2 recipients.
 Removing a recipient protects future copies of identity.age only.

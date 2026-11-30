@@ -10,9 +10,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use common::approval_harness::{Exchanged, captured_logs, converse, error_code, mkdir, read_frame, send, spawn_admin};
+use common::approval_harness::{
+    Answer, Exchanged, approve_request, captured_logs, converse, converse_switching, error_code, mkdir, read_frame, send, spawn_admin,
+};
 use common::proxy_harness::TempDir;
-use iron_vault::admin::protocol::{AdminRequest, AdminResponse, ErrorCode, Frame, OwnerInput};
+use common::tpm_helper::{Script, serve_stub};
+use iron_vault::admin::protocol::{AdminRequest, AdminResponse, ErrorCode, Frame, OwnerInput, RequestedSignerKind};
 use iron_vault::deployment::{DeploymentProfile, PasswdSource};
 use iron_vault::hardening::{CoreDumps, HardeningReport, MemoryProtection};
 use iron_vault::path_metadata::invoking_user;
@@ -29,6 +32,7 @@ use zeroize::Zeroizing;
 
 const VAULT_PASSPHRASE: &str = "REMOVE-vault-passphrase-41c7";
 const APPROVAL_PASSPHRASE: &str = "REMOVE-approval-passphrase-9d2e";
+const TPM_APPROVAL_PIN: &str = "REMOVE-tpm-pin-6b3f";
 
 /// Empty state and config directories in a temporary directory that is also the runtime directory.
 struct Fixture {
@@ -172,6 +176,36 @@ async fn ready(fixture: &Fixture) -> (Arc<ServiceContext>, String) {
     (service, recovery_key)
 }
 
+/// [`ready`] with a TPM approver first in approver order: a stand-in helper holds its key, and it signed the active
+/// approval.
+async fn ready_with_tpm_approver_first(fixture: &Fixture) -> (Arc<ServiceContext>, String) {
+    let socket = fixture.path("helper.sock");
+    serve_stub(&socket, Script::default());
+    let service = Arc::new(Arc::into_inner(fixture.start()).unwrap().with_tpm_socket(socket));
+    let recovery_key = init(&service).await;
+    unlock(&service).await;
+    let request = AdminRequest::ApproverAdd {
+        kind: RequestedSignerKind::Tpm,
+        label: "laptop TPM".to_owned(),
+    };
+    let added = run(&service, request, &[APPROVAL_PASSPHRASE, TPM_APPROVAL_PIN, TPM_APPROVAL_PIN]).await;
+    assert!(matches!(added.response, AdminResponse::ApproverAdd { .. }), "{added:?}");
+    approve_with_second_approver(&service, TPM_APPROVAL_PIN).await;
+    (service, recovery_key)
+}
+
+/// Approves an empty config with the second approver in approver order, whose passphrase or PIN is `secret`. The next
+/// prompt then asks that approver first.
+async fn approve_with_second_approver(service: &Arc<ServiceContext>, secret: &str) {
+    let (path, stop, task) = spawn_admin(service);
+    let mut stream = UnixStream::connect(path).await.unwrap();
+    send(&mut stream, &approve_request("schema_version = 1\n")).await;
+    let approved = converse_switching(&mut stream, &[Answer::Input("yes"), Answer::Switch, Answer::Input(secret)]).await;
+    let _ = stop.send(());
+    task.await.unwrap();
+    assert!(matches!(approved.response, AdminResponse::ConfigApprove(_)), "{approved:?}");
+}
+
 async fn run_on(stream: &mut UnixStream, request: AdminRequest, answers: &[&str]) -> Exchanged {
     send(stream, &Frame::Request(request)).await;
     converse(stream, answers).await
@@ -241,7 +275,7 @@ async fn removing_an_added_recipient_rewraps_the_envelope_and_says_old_copies_st
         done.notices
     );
     assert!(
-        done.notices.contains("authorize with: the approval passphrase\nremoved "),
+        done.notices.contains("authorize with: any pinned approver\nremoved "),
         "{}",
         done.notices
     );
@@ -260,6 +294,27 @@ async fn removing_an_added_recipient_rewraps_the_envelope_and_says_old_copies_st
     );
     assert!(logs.has_field("recipient.removed", "recipient", &added_key(&laptop).to_string()));
     assert!(logs.has_field("recipient.removed", "recipient_role", "added"));
+}
+
+#[tokio::test]
+async fn with_a_tpm_approver_asked_first_the_summary_says_any_pinned_approver_authorizes() {
+    let fixture = Fixture::new();
+    let (service, recovery_key) = ready_with_tpm_approver_first(&fixture).await;
+    let laptop = enrol(&fixture, &recovery_key, RecipientRole::Added);
+
+    let done = remove(&service, &added_key(&laptop), &[TPM_APPROVAL_PIN]).await;
+
+    assert!(
+        matches!(done.response, AdminResponse::RecipientRemove { recipients: 2 }),
+        "{done:?}"
+    );
+    assert_eq!(done.prompts.len(), 1);
+    assert_eq!(done.prompts[0].label, "TPM approval PIN for \"laptop TPM\"");
+    assert!(
+        done.notices.contains("authorize with: any pinned approver\nremoved "),
+        "{}",
+        done.notices
+    );
 }
 
 #[tokio::test]
