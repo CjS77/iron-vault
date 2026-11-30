@@ -808,7 +808,7 @@ The fields that only one event uses, or that only audit events use:
 | `command` | string | The admin command ID in snake_case, such as `config_approve` or `caller_token` |
 | `principal_uid`, `peer_uid`, `peer_pid` | number | The admin peer's uid and pid, as the kernel reported them; `peer_pid` is left out when the peer is in another PID namespace, such as the host CLI in the Container profile |
 | `core_dumps` | string | `disabled` or `not_disabled` |
-| `memory_protection` | string | `locked`, `unavailable` or `unsupported` |
+| `memory_protection` | string | `locked` or `unavailable` |
 | `previous_log_destination` | string | The log destination before the change, in `log_destination`'s form |
 | `from_state`, `to_state` | string | A service state label: `starting`, `locked`, `checking`, `ready`, `unavailable` or `stopped` |
 | `snapshots_held` | number | Serving snapshots still held when the lock's drain ended |

@@ -944,8 +944,8 @@ digest or permitted origin.
 | 5 | vault ID | byte value: empty while the vault is locked, otherwise the 16 raw bytes of the vault ID |
 | 6 | committed approval version | `u64`: `0` when none is committed, and while the vault is locked |
 | 7 | highest reserved approval version | `u64`: `0` while the vault is locked |
-| 8 | memory protection | `u8`: `1` locked against swap, `2` unavailable, `3` unsupported |
-| 9 | memory protection detail | UTF-8 text: why memory is not locked; empty when it is locked or unsupported |
+| 8 | memory protection | `u8`: `1` locked against swap, `2` unavailable; `3` is retired and must not be reused |
+| 9 | memory protection detail | UTF-8 text: why memory is not locked; empty only when it is locked |
 | 10 | credentials | byte value: the credential list below; empty while the vault is locked |
 | 11 | route faults | byte value: the route fault list below; empty while the vault is locked or no route has a fault |
 | 12 | initialization | `u8`: `0` initialized (locked or open), `1` not initialized, `2` initialization unfinished, `3` [reset unfinished](reset.md#unfinished-reset) (run `iron-vault reset` again), `4` [import unfinished](migration-bundle.md#the-unfinished-import) (run `iron-vault import` again); non-zero only while no vault is open |

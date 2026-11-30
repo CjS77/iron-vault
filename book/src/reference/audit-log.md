@@ -89,7 +89,7 @@ Every audit event has the target `iron-vault.audit`. The fields are those beyond
 
 | Event | Level | When | Fields |
 |---|---|---|---|
-| `service.started` | INFO | The log is open, before the admin socket is bound | `log_destination`, `core_dumps` (`disabled` or `not_disabled`), `memory_protection` (`locked`, `unavailable` or `unsupported`) |
+| `service.started` | INFO | The log is open, before the admin socket is bound | `log_destination`, `core_dumps` (`disabled` or `not_disabled`), `memory_protection` (`locked` or `unavailable`) |
 | `service.hardening-incomplete` | ERROR | At startup, when core dumps are not disabled or memory is not locked | `core_dumps`, `memory_protection`, `remediation` |
 | `service.log-destination-changed` | INFO | An approved config moved the log; written to both the old and the new destination | `log_destination`, `previous_log_destination`, `version` |
 | `service.lock-transition` | INFO | Locked to Checking on an unlock, or Starting to Checking on a host unlock, the check's outcome, and Ready or Unavailable to Locked | `from_state`, `to_state` (`starting`, `locked`, `checking`, `ready`, `unavailable` or `stopped`); `unavailable_reason` when `to_state` is `unavailable` |
