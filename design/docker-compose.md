@@ -456,9 +456,14 @@ Starting:
 1. **Memory.** Without locked memory it does not open the file
    ([§14](iron-vault-specification.md#14-recipients-startup-and-memory)).
 2. **Read.** The file must pass the `UnlockHandoff` trusted-path rule: a regular file, not a symlink, owned by the
-   service account, with no group or other permission bits, in a directory owned by the service account or root that
-   neither group nor others can write. It is opened with `O_NOFOLLOW` and checked again through the open descriptor,
-   as `admin_file::read` does, and read into a buffer cleared on drop. A missing file is **absent**, not an error, unless the handoff unit left the
+   service account, with mode at most `0600` (so no execute, group or other permission bits), in a directory owned by
+   the service account or root that neither group nor others can write. It is opened with `O_NOFOLLOW`, and the open
+   file must pass the same rule. It must also be the file the path check saw: its type, device, inode, owner, group and
+   mode are compared with the metadata that check used, by the comparison `admin_file::read` makes. Any difference is
+   refused as `untrusted` before the file is read. The comparison sees only those fields. It can't detect a write to
+   that same file, a change undone before the open, or a replacement that matches in all of them, which is possible if
+   the inode number is reused. Directories above the file are not checked again after the open. The file is read into
+   a buffer cleared on drop. A missing file is **absent**, not an error, unless the handoff unit left the
    [unseal-failure file](tpm-unlock.md#reporting-a-failed-unseal) beside it, which makes it `unseal_failed`.
 3. **Initialized.** The vault must be Initialized, as for passphrase `unlock`
    ([vault-initialization.md](vault-initialization.md#state-before-and-after)).
@@ -494,11 +499,22 @@ crash, not from the runtime's administrator.
 
 ### Failure
 
-A missing, unsafe or wrong handoff leaves the service Locked, with the reason in `vault.host-unlock`. Passphrase
+A missing, unsafe, changed or wrong handoff leaves the service Locked, with the reason in `vault.host-unlock`. Passphrase
 `unlock` still works, because the operational identity is still a recipient. A host unlock failure is not counted
 toward the [passphrase attempt limit](migration-authorization.md#passphrase-attempt-limit): it is not a guess, only
 root can change the file, and counting it would let a stale handoff lock the owner out of the fallback. Fixing the
 handoff takes effect at the next restart.
+
+A handoff replaced or changed between its check and its open is refused for that attempt only. The service doesn't
+retry, remove the file or exit. It stays Locked until the owner unlocks it, or until its next start reads the handoff
+again, unless the owner-lock file is there. During `init --host-unlock` or `import --host-unlock`, the command fails
+before any prompt, with nothing written, and can be run again. `recipient remove` treats it as no configured host
+unlock, as it does any refused handoff.
+
+A normal host unlock doesn't cause this refusal: the handoff unit writes the file once each time it starts, and it is
+ordered before `docker.service` (before `iron-vault.service` in a protected install). Restarting only the service or
+container doesn't rerun a unit that is already active. Starting or restarting the unit by hand while the service reads
+the handoff could cause it: GNU `install` sets the file's owner and mode after creating it.
 
 ### Enrollment
 
