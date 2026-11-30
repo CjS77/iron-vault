@@ -246,6 +246,11 @@ and `recipient.change-failed` with `committed` `no`. At step 3 after the rename 
 succeeds, with a notice that the inventory is finished at the next recipient command, and records both its
 `recipient.added` or `recipient.removed` and `recipient.change-failed` with `committed` `yes`.
 
+The task that writes the change records these events before it releases the service-wide lock, so a command dropped at
+shutdown does not lose them. If that task ends without a result before it has recorded one, the outcome is unknown: the
+command answers as at step 4 and records one `recipient.change-failed`, with no `step`, `error_kind` `task_ended` and
+`committed` `unknown`.
+
 ## Independence rule
 
 [§14](iron-vault-specification.md#14-recipients-startup-and-memory) requires every vault to keep at least two
@@ -571,7 +576,7 @@ recovery key's secret text is never logged.
 |---|---|---|---|
 | `recipient.added` | INFO | a recipient change that adds committed | `recipient`, `recipient_role`, `recipient_label`, `recipients` |
 | `recipient.removed` | INFO | a recipient change that removes committed | `recipient`, `recipient_role`, `recipient_label`, `recipients` |
-| `recipient.change-failed` | WARN | an add or remove was refused at its own step 3, or its recipient change failed | `change`, `recipient`, `failure`; `step`, `error_kind` and `committed` for `write_failed` |
+| `recipient.change-failed` | WARN | an add or remove was refused at its own step 3, or its recipient change failed | `change`, `recipient`, `failure`; `error_kind` and `committed` for `write_failed`, with `step` unless it failed before its first write (`not_written`) or its task ended without a result (`task_ended`, with `committed` `unknown`) |
 | `recipient.inventory-damaged` | WARN | the inventory check found the inventory damaged | `inventory_damage` |
 | `recipient.change-recovered` | WARN | the inventory check finished a committed change or removed a staged inventory | `recovery` |
 
@@ -587,10 +592,10 @@ recovery key's secret text is never logged.
 | `inventory_damage` | string | `envelope_unreadable`, `missing`, `unreadable`, `mac`, `malformed`, `unknown_role`, `other_vault`, `envelope_mismatch` or `count_mismatch` |
 | `recovery` | string | `completed` or `discarded` |
 
-`step` takes a [recipient change](#the-recipient-change) step label. Refusals that already have their own events are
-not repeated in `recipient.change-failed`: migration authorization records `migration.*`, owner presence records
-`vault.presence-refused`, and an inventory check failure records `recipient.inventory-damaged`. A refusal at step 1 or
-2 records only `admin.command`, as for every command.
+`step` takes a [recipient change](#the-recipient-change) step label, and is left out when no step failed. Refusals that
+already have their own events are not repeated in `recipient.change-failed`: migration authorization records
+`migration.*`, owner presence records `vault.presence-refused`, and an inventory check failure records
+`recipient.inventory-damaged`. A refusal at step 1 or 2 records only `admin.command`, as for every command.
 
 ## Initialization
 

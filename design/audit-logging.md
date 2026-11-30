@@ -765,7 +765,7 @@ The lock from Ready or Unavailable raises the existing `service.lock-transition`
 | `recipient.inventory-damaged` | WARN | the inventory check found the recipient inventory missing or damaged | `inventory_damage` |
 | `recipient.change-recovered` | WARN | the inventory check finished a committed recipient change or removed a staged inventory | `recovery` |
 | `recipient.removed` | INFO | a recipient change that removes a recipient committed | `recipient`, `recipient_role`, `recipient_label`, `recipients` |
-| `recipient.change-failed` | WARN | an add or a removal was refused at its own step 3 (`already_enrolled`, `unknown_recipient`, `set_invalid`), or its recipient change failed (`write_failed`) | `change`, `recipient`, `failure`; `step`, `error_kind` and `committed` for `write_failed` |
+| `recipient.change-failed` | WARN | an add or a removal was refused at its own step 3 (`already_enrolled`, `unknown_recipient`, `set_invalid`), or its recipient change failed (`write_failed`) | `change`, `recipient`, `failure`; `error_kind` and `committed` for `write_failed`, with `step` unless it failed before its first write (`not_written`) or its task ended without a result (`task_ended`, with `committed` `unknown`) |
 
 The `recipient.forget-checked` event ([forget-machine.md](forget-machine.md#audit-event)) is written by `forget-machine`:
 
