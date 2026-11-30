@@ -267,12 +267,11 @@ where possible, rather than granting arbitrary code the vault service's full mem
 Live request-time sources and their cache durations need a separate design before activation. The planned phase
 ships explicit sync; it must not quietly replace that model with user-supplied code running on every request.
 
-### 2.4 Later platform work
+### 2.4 Measured boot, keyring, and mTLS
 
-Validate Secure Enclave support and any `age-plugin-se` integration on macOS before promising equivalent hardware
-behavior. Keep the platform's dedicated service account and interactive passphrase option throughout this work.
 Evaluate signed PCR 11 policies for measured boot without brittle firmware bindings. Any future keyring adapter
-must remain under the service identity and state exactly which attacks it does and does not resist.
+must remain under the service identity and state exactly which attacks it does and does not resist. Keep the
+dedicated service account and interactive passphrase option throughout this work.
 
 mTLS client certificates may follow as a route transport feature rather than an injection slot. They require
 separate key-storage, server-identity, and certificate-lifecycle requirements before implementation.

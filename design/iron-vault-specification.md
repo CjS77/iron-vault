@@ -15,7 +15,7 @@ Table of Contents
 3. [Terms and definitions](#3-terms-and-definitions)
    _Points to the glossary._
 4. [Installation and ownership](#4-installation-and-ownership)
-   _The dedicated service account, protected files, and per-platform key integration._
+   _The dedicated service account, protected files, and key integration._
 5. [Service and CLI separation of concerns](#5-service-and-cli-separation-of-concerns)
    _Separate request and admin interfaces, who may administer the service, and what the CLI does._
 6. [Credential records and configuration](#6-credential-records-and-configuration)
@@ -98,17 +98,19 @@ See the [Glossary](glossary.md) for the full list of terms and definitions.
 
 ## 4. Installation and ownership
 
-On Linux, Iron Vault run as a system service under a dedicated account. Installation
+Iron Vault supports Linux only. It runs as a system service under a dedicated account. Installation
 requires administrator access once. Ordinary users must not have access to the service executable, startup
 definition, trusted settings, vault, or runtime directory.
 
-| Platform | Required service boundary                                                                                                                | Key integration                                                                                                     |
-|----------|------------------------------------------------------------------------------------------------------------------------------------------|---------------------------------------------------------------------------------------------------------------------|
-| Linux    | Root-owned package or binary; system service under `iron-vault`; private state at `/var/lib/iron-vault`; sockets under `/run/iron-vault` | TPM through the verified `systemd-creds` host unlock adapter; an in-service adapter with a TPM PIN in a later phase |
-| Windows  | Administrator-owned installation; service under a dedicated virtual account; equivalent restrictive ACLs                                 | TPM-backed operations through the Platform Crypto Provider                                                          |
-| macOS    | Administrator-owned installation; launchd daemon under a dedicated account; equivalent restrictive permissions                           | Secure Enclave adapter where validated; otherwise interactive passphrase unlock                                     |
+The required service boundary is:
 
-### Linux
+- a root-owned package or binary;
+- a system service under `iron-vault`;
+- private state at `/var/lib/iron-vault`;
+- sockets under `/run/iron-vault`.
+
+Key integration is through the TPM: the verified `systemd-creds` host unlock adapter, and an in-service adapter with a
+TPM PIN in a later phase.
 
 The Linux state directory has mode `0700`.  The service checks ownership, permissions, containing directories,
 and unsafe symlinks before trusting its binary, config, state, or socket paths. Refuse deviations and explain which path failed. 
@@ -417,7 +419,8 @@ Default to a request socket under `/run/iron-vault`, plus a separate admin socke
 Other accounts may search that directory but never write to it, so they can reach a request socket but cannot
 replace one.
 
-For TCP on Linux, use `systemd` socket activation so the manager holds the port from boot and across restarts. 
+For TCP on Linux, use `systemd` socket activation so the manager holds the port from boot and across restarts.
+Privileged port numbers alone do not solve port squatting.
 
 A container installation cannot receive sockets from the host, so it binds its TCP listeners itself, inside its own network
 namespace. The addresses exist only in that namespace, which no other container shares and where no other process runs;
@@ -437,9 +440,6 @@ that in two ways:
 
 Every non-loopback listener uses TLS. This is verified at config load. TLS ensures that whoever claims an address while the service 
 restarts still cannot present Iron Vault's certificate. A loopback listener is reachable only inside that namespace.
-Supported TCP packages on other platforms must provide equivalent listener ownership or an authenticated transport
-that prevents a replacement local process from impersonating Iron Vault. Privileged port numbers alone do not solve
-port squatting.
 
 WireGuard or Tailscale can protect an additional network path, but their addresses do not bypass this listener rule. An SSH-forwarded Unix 
 socket preserves the local socket interface. Remote callers still authenticate, and operators may add source-address
@@ -733,7 +733,7 @@ can finish the exact committed update after restart; otherwise it stays unavaila
 
 The service generates one `age` X25519 vault identity. It encrypts that identity into `identity.age` for every
 enrolled recipient. Every recipient of `identity.age` is an X25519 recipient key. A hardware-backed recipient (TPM,
-YubiKey, Secure Enclave) or a passphrase reaches the vault through an intermediate identity: a generated X25519
+YubiKey) or a passphrase reaches the vault through an intermediate identity: a generated X25519
 identity whose recipient key is enrolled in `identity.age` and whose private key is kept in a separate file that only
 that device or passphrase can open. 
 
@@ -820,8 +820,8 @@ A method is offered only after it passes its release checks on that platform
 ([implementation spec §3](implementation-specification.md#3-implementation-gates-and-unresolved-details)); the
 passphrase is available everywhere. Each method reaches the vault through its own intermediate identity
 ([§13](#13-vault-structure-and-durable-writes)), so adding or changing one rewraps `identity.age` and touches no
-credential. Later platform methods, such as the macOS Secure Enclave or a service-account keyring, are in
-[future spec §2.4](future-specifications.md#24-later-platform-work).
+credential. Other later methods, such as a service-account keyring, are in
+[future spec §2.4](future-specifications.md#24-measured-boot-keyring-and-mtls).
 
 **Two ways in at all times.** Every vault must keep at least two independent ways to open its vault identity: the
 unlock method and an offline recovery key. Initialization generates the recovery key and shows it once. The recovery
