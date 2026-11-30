@@ -58,7 +58,8 @@ pub enum HostUnlockRefusal {
     /// Memory is not locked against swap, so the handoff was never opened
     /// ([specification §14](../../../../design/iron-vault-specification.md#14-recipients-startup-and-memory)).
     MemoryUnprotected,
-    /// The handoff or a directory above it broke the `UnlockHandoff` trusted-path rule.
+    /// The handoff or a directory above it broke the `UnlockHandoff` trusted-path rule, or the file opened was not the
+    /// one that rule's check saw.
     Untrusted,
     /// The handoff, the state directory or `identity.age` could not be read, or `identity.age` is malformed.
     Unreadable,
@@ -100,7 +101,7 @@ impl HostUnlockRefusal {
 impl From<HandoffError> for HostUnlockRefusal {
     fn from(error: HandoffError) -> Self {
         match error {
-            HandoffError::Untrusted(_) => Self::Untrusted,
+            HandoffError::Untrusted(_) | HandoffError::Changed => Self::Untrusted,
             HandoffError::TooLong | HandoffError::NotAnIdentity => Self::NotAnIdentity,
             HandoffError::Unreadable(_) => Self::Unreadable,
         }
@@ -250,5 +251,10 @@ mod tests {
         assert!(tries_host_unlock(DeploymentProfile::Protected));
         assert!(tries_host_unlock(DeploymentProfile::Container));
         assert!(!tries_host_unlock(DeploymentProfile::Development));
+    }
+
+    #[test]
+    fn a_handoff_changed_after_its_check_is_refused_as_untrusted() {
+        assert_eq!(HostUnlockRefusal::from(HandoffError::Changed), HostUnlockRefusal::Untrusted);
     }
 }

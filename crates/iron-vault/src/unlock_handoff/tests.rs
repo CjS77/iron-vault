@@ -56,7 +56,12 @@ impl Dir {
 
     /// Writes `bytes` to `host-unlock` with `mode`.
     fn handoff(&self, bytes: &[u8], mode: u32) -> PathBuf {
-        let path = self.0.join("host-unlock");
+        self.file("host-unlock", bytes, mode)
+    }
+
+    /// Writes `bytes` to a new file `name` with `mode`.
+    fn file(&self, name: &str, bytes: &[u8], mode: u32) -> PathBuf {
+        let path = self.0.join(name);
         let _ = fs::remove_file(&path);
         fs::write(&path, bytes).unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
@@ -70,8 +75,23 @@ impl Drop for Dir {
     }
 }
 
+/// The leaf component the path walk would have collected.
+fn walk(path: &Path) -> PathComponent {
+    path_metadata::collect(path).unwrap().pop().unwrap()
+}
+
 fn read(path: &Path) -> Result<RecipientIdentity, HandoffError> {
-    read_leaf(PROFILE, owner(), path, &ancestors())
+    read_leaf(PROFILE, owner(), path, &walk(path), &ancestors())
+}
+
+/// Walks and checks the handoff at `path`, makes `change` at that point, then opens and reads it as [`read_handoff`]
+/// does. Returns the recipient key of the identity read.
+fn read_changed_after_check(path: &Path, change: impl FnOnce()) -> Result<RecipientKey, HandoffError> {
+    let walked = walk(path);
+    let chain: Vec<PathComponent> = ancestors().into_iter().chain([walked.clone()]).collect();
+    trusted_path::check(TrustedPathRule::UnlockHandoff, PROFILE, owner(), &chain).unwrap();
+    change();
+    read_leaf(PROFILE, owner(), path, &walked, &ancestors()).map(|identity| identity.recipient_key())
 }
 
 fn key() -> (String, RecipientKey) {
@@ -180,7 +200,9 @@ fn a_file_owned_by_another_account_is_refused() {
     let dir = Dir::new();
     let path = dir.handoff(secret.as_bytes(), 0o400);
     let stranger = ExpectedOwner { uid: me() + 1 };
-    let error = read_leaf(PROFILE, stranger, &path, &ancestors()).map(|_| ()).unwrap_err();
+    let error = read_leaf(PROFILE, stranger, &path, &walk(&path), &ancestors())
+        .map(|_| ())
+        .unwrap_err();
     assert_eq!(
         error,
         HandoffError::Untrusted(UnsafePath {
@@ -191,6 +213,42 @@ fn a_file_owned_by_another_account_is_refused() {
             }
         })
     );
+}
+
+/// Both files exist at the walk, so they cannot share an inode number; each passes the rule and holds a secret key.
+#[test]
+fn a_valid_handoff_swapped_in_after_the_check_is_refused() {
+    let ((checked, _), (other, _)) = (key(), key());
+    let dir = Dir::new();
+    let path = dir.handoff(checked.as_bytes(), 0o400);
+    let swapped = dir.file("swapped", other.as_bytes(), 0o400);
+    let read = read_changed_after_check(&path, || fs::rename(&swapped, &path).unwrap());
+    assert_eq!(read, Err(HandoffError::Changed));
+}
+
+#[test]
+fn a_handoff_whose_mode_changes_to_another_allowed_one_after_the_check_is_refused() {
+    let (secret, _) = key();
+    let dir = Dir::new();
+    let path = dir.handoff(secret.as_bytes(), 0o600);
+    let read = read_changed_after_check(&path, || {
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o400)).unwrap();
+    });
+    assert_eq!(read, Err(HandoffError::Changed));
+}
+
+#[test]
+fn an_unsafe_file_swapped_in_after_the_check_is_refused_for_what_is_unsafe() {
+    let (secret, _) = key();
+    let dir = Dir::new();
+    let path = dir.handoff(secret.as_bytes(), 0o400);
+    let swapped = dir.file("swapped", secret.as_bytes(), 0o700);
+    let read = read_changed_after_check(&path, || fs::rename(&swapped, &path).unwrap());
+    let problem = Problem::ModeTooOpen {
+        found: Mode::new(0o700),
+        allowed: Mode::new(0o600),
+    };
+    assert_eq!(read, Err(HandoffError::Untrusted(UnsafePath { path, problem })));
 }
 
 #[test]
@@ -227,6 +285,7 @@ fn no_error_shows_the_secret() {
             path: PathBuf::from(HANDOFF_PATH),
             problem: Problem::NotARegularFile,
         }),
+        HandoffError::Changed,
         HandoffError::Unreadable(io::ErrorKind::PermissionDenied),
     ];
     errors.iter().for_each(|error| {

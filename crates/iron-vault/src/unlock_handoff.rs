@@ -3,9 +3,11 @@
 //! unlock identity ([Host unlock][hu], [spec §17][s17]).
 //!
 //! The file holds the host unlock identity's secret text, so it is read only through its own trusted-path rule: whoever could
-//! plant or read it could unlock the vault. The path is walked first; the leaf is then opened without following a
-//! symlink and its open descriptor is checked against the same rule, so a file swapped in after the walk is judged as
-//! itself. No error carries the file's bytes.
+//! plant or read it could unlock the vault. The path is walked and checked first; the leaf is then opened without
+//! following a symlink. The open file must pass the same rule, and must be the file the walk checked, with the same
+//! type, owner, group, mode, device and inode. Otherwise it is refused, not read. The comparison sees only those
+//! fields: it cannot tell a write to that same file, or a replacement that matches in all of them, as it can when the
+//! inode number is reused. No error carries the file's bytes.
 //!
 //! [hu]: ../../../design/docker-compose.md#host-unlock
 //! [s17]: ../../../design/iron-vault-specification.md#17-docker-remote-servers-and-appliances
@@ -15,9 +17,10 @@ use std::path::Path;
 
 use iron_vault_store::RecipientIdentity;
 
+use crate::admin_file::{self, Opened};
 use crate::deployment::DeploymentProfile;
 use crate::path_metadata::{self, CollectError};
-use crate::trusted_path::{self, ExpectedOwner, PathComponent, TrustedPathRule, UnsafePath};
+use crate::trusted_path::{self, ComponentKind, ExpectedOwner, PathComponent, Problem, TrustedPathRule, UnsafePath};
 
 /// Where the unlock handoff is read. In a Protected install this is the host path itself, the handoff unit's ramfs. In
 /// the Container profile it is where the host directory appears inside the container; the directory is mounted, not the
@@ -38,6 +41,10 @@ pub enum HandoffError {
     /// The file or a directory above it broke the [`TrustedPathRule::UnlockHandoff`] rule, so it was not read.
     #[error("the unlock handoff is not trusted: {0}")]
     Untrusted(#[from] UnsafePath),
+    /// The file opened is not the one the path walk checked, or its owner, group or mode changed after the walk, so it
+    /// was not read.
+    #[error("the unlock handoff was replaced or changed after its path was checked, so it was not read")]
+    Changed,
     /// The file is longer than [`MAX_HANDOFF_LEN`].
     #[error("the unlock handoff is longer than {MAX_HANDOFF_LEN} bytes")]
     TooLong,
@@ -64,8 +71,11 @@ pub fn read_handoff(profile: DeploymentProfile, owner: ExpectedOwner, path: &Pat
         Err(e) => return Err(HandoffError::Unreadable(collect_kind(&e))),
     };
     trusted_path::check(TrustedPathRule::UnlockHandoff, profile, owner, &components)?;
-    let ancestors = components.split_last().map_or(&[][..], |(_, ancestors)| ancestors);
-    read_leaf(profile, owner, path, ancestors).map(Some)
+    let (walked, ancestors) = components.split_last().ok_or_else(|| UnsafePath {
+        path: path.to_path_buf(),
+        problem: Problem::NoComponents,
+    })?;
+    read_leaf(profile, owner, path, walked, ancestors).map(Some)
 }
 
 /// Returns `true` if and only if the unseal-failure file is at `path`: a regular file owned by `owner`, found without
@@ -91,24 +101,47 @@ fn parse(bytes: &[u8]) -> Result<RecipientIdentity, HandoffError> {
     RecipientIdentity::from_secret_text(text).ok_or(HandoffError::NotAnIdentity)
 }
 
-/// Opens the leaf, checks the open file against the rule beneath the already-checked `ancestors`, and reads it.
+/// Opens the leaf the walk checked as `walked`, checks the open file against the rule beneath the already-checked
+/// `ancestors`, and reads it, refusing any file but the one the walk checked. The rule comes first, so an unsafe file
+/// swapped in is refused for what is unsafe about it.
 fn read_leaf(
     profile: DeploymentProfile,
     owner: ExpectedOwner,
     path: &Path,
+    walked: &PathComponent,
     ancestors: &[PathComponent],
 ) -> Result<RecipientIdentity, HandoffError> {
     let file = linux::open(path)?;
-    let leaf = linux::opened(path, &file).map_err(|e| HandoffError::Unreadable(e.kind()))?;
-    let chain: Vec<PathComponent> = ancestors.iter().cloned().chain([leaf]).collect();
+    let opened = admin_file::opened(&file).map_err(|e| HandoffError::Unreadable(e.kind()))?;
+    let chain: Vec<PathComponent> = ancestors.iter().cloned().chain([component(path, &opened)]).collect();
     trusted_path::check(TrustedPathRule::UnlockHandoff, profile, owner, &chain)?;
+    if !admin_file::matches_walk(walked, &opened) {
+        return Err(HandoffError::Changed);
+    }
     parse(&linux::read_capped(file)?)
+}
+
+/// Describes the open file as the path walk would, so the rule can judge it.
+fn component(path: &Path, opened: &Opened) -> PathComponent {
+    PathComponent {
+        path: path.to_path_buf(),
+        uid: opened.uid,
+        owner_name: None,
+        gid: opened.gid,
+        group_name: None,
+        mode: opened.mode,
+        kind: if opened.regular {
+            ComponentKind::RegularFile
+        } else {
+            ComponentKind::Other
+        },
+        id: opened.id,
+    }
 }
 
 mod linux {
     use std::fs::File;
     use std::io::{self, Read};
-    use std::os::unix::fs::MetadataExt;
     use std::path::Path;
 
     use rustix::fs::OFlags;
@@ -116,7 +149,7 @@ mod linux {
     use zeroize::Zeroizing;
 
     use super::{HandoffError, MAX_HANDOFF_LEN};
-    use crate::trusted_path::{ComponentKind, FileId, Mode, PathComponent, Problem, UnsafePath};
+    use crate::trusted_path::{Problem, UnsafePath};
 
     /// One byte more than the cap, so a file over it is told from one exactly at it.
     const READ_LIMIT: u64 = MAX_HANDOFF_LEN as u64 + 1;
@@ -133,29 +166,6 @@ mod linux {
             })),
             Err(errno) => Err(HandoffError::Unreadable(io::Error::from(errno).kind())),
         }
-    }
-
-    /// Describes the open file as the path walk would, from `fstat`, which describes the file itself, not whatever now
-    /// stands at its path.
-    pub(super) fn opened(path: &Path, file: &File) -> io::Result<PathComponent> {
-        let metadata = file.metadata()?;
-        Ok(PathComponent {
-            path: path.to_path_buf(),
-            uid: metadata.uid(),
-            owner_name: None,
-            gid: metadata.gid(),
-            group_name: None,
-            mode: Mode::new(metadata.mode()),
-            kind: if metadata.is_file() {
-                ComponentKind::RegularFile
-            } else {
-                ComponentKind::Other
-            },
-            id: FileId {
-                dev: metadata.dev(),
-                ino: metadata.ino(),
-            },
-        })
     }
 
     /// Reads at most one byte past the cap into a buffer sized for it before reading, so it never reallocates and leaves

@@ -91,18 +91,18 @@ pub fn read(file: AdminFile, profile: DeploymentProfile, owner: ExpectedOwner, p
 
 /// What `fstat` reports about an open file, in the terms the path walk used.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Opened {
-    regular: bool,
-    uid: u32,
-    gid: u32,
-    mode: Mode,
-    id: FileId,
+pub(crate) struct Opened {
+    pub(crate) regular: bool,
+    pub(crate) uid: u32,
+    pub(crate) gid: u32,
+    pub(crate) mode: Mode,
+    pub(crate) id: FileId,
     len: u64,
 }
 
 /// Returns `true` if and only if the open file is the regular file the walk checked, unchanged in owner, group and
 /// mode.
-fn matches_walk(walked: &PathComponent, opened: &Opened) -> bool {
+pub(crate) fn matches_walk(walked: &PathComponent, opened: &Opened) -> bool {
     walked.kind == ComponentKind::RegularFile
         && opened.regular
         && opened.uid == walked.uid
@@ -139,6 +139,8 @@ fn io_error(path: &Path) -> impl Fn(io::Error) -> AdminFileError + '_ {
     }
 }
 
+pub(crate) use linux::opened;
+
 mod linux {
     use std::fs::File;
     use std::io::{self, Read};
@@ -164,7 +166,7 @@ mod linux {
     }
 
     /// Returns the open file's `fstat`, which describes the file itself, not whatever now stands at its path.
-    pub(super) fn opened(file: &File) -> io::Result<Opened> {
+    pub(crate) fn opened(file: &File) -> io::Result<Opened> {
         let metadata = file.metadata()?;
         Ok(Opened {
             regular: metadata.is_file(),
