@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
-//! A filesystem whose first read of an armed file blocks, so a test can hold a config check mid-way.
+//! A filesystem whose first read or rename of an armed file blocks, so a test can hold a config check or a vault write
+//! mid-way.
 
 use std::ffi::{OsStr, OsString};
 use std::fs;
@@ -12,20 +13,22 @@ use tokio::sync::oneshot;
 
 use super::WAIT;
 
-/// One armed stop: the file whose first read blocks, the signal that a read reached it, and the release.
+/// One armed stop: the file whose first read or rename blocks, the signal that one reached it, and the release.
 struct Gate {
     file: String,
     reached: oneshot::Sender<()>,
     release: mpsc::Receiver<()>,
 }
 
-/// The real filesystem, except that the first read of an armed file blocks until the test releases it (or [`WAIT`]
-/// passes), so a test can hold the unlock or the config check mid-way.
+/// The real filesystem, except that the first read of an armed file, or the first rename from it, blocks until the test
+/// releases it (or [`WAIT`] passes), so a test can hold the unlock, the config check or a write mid-way. Dropping the
+/// release opens the gate too, so a failed assertion never leaves the blocked thread waiting. Only a durable write
+/// renames from a temp name, so arming one holds that write just before its rename.
 #[derive(Clone, Default)]
 pub struct GatedFs(Arc<Mutex<Option<Gate>>>);
 
 impl GatedFs {
-    /// Arms the gate on `file`; returns the signal that a read reached it and its release.
+    /// Arms the gate on `file`; returns the signal that a read or rename reached it and its release.
     pub fn arm(&self, file: impl Into<String>) -> (oneshot::Receiver<()>, mpsc::Sender<()>) {
         let (reached, on_reached) = oneshot::channel();
         let (release, on_release) = mpsc::channel();
@@ -66,6 +69,7 @@ impl StoreFs for GatedFs {
     }
 
     fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
+        self.pass(from);
         OsFs.rename(from, to)
     }
 
