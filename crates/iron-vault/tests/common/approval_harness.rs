@@ -329,6 +329,7 @@ rate_limit = {{ requests = 100000, per_seconds = 1, burst = 100000 }}
             passwd,
             STAND_IN_SERVICE_UID,
             upstream,
+            PassedSockets::default(),
         );
         let service = enter_checking(service, Arc::new(SystemClock)).await;
         assert_eq!(service.state().await, ServiceState::Ready);
@@ -342,7 +343,22 @@ rate_limit = {{ requests = 100000, per_seconds = 1, burst = 100000 }}
         let upstream = self.upstream_settings().with_test_network(hosts, self.ca.trust());
         let owner = invoking_user().unwrap().uid;
         let profile = DeploymentProfile::Development;
-        let service = self.start_resolving(OsFs, log, profile, MemoryProtection::Unsupported, "", owner, upstream);
+        let passed = PassedSockets::default();
+        let service = self.start_resolving(OsFs, log, profile, MemoryProtection::Unsupported, "", owner, upstream, passed);
+        let service = enter_checking(service, Arc::new(SystemClock)).await;
+        assert_eq!(service.state().await, ServiceState::Ready);
+        service
+    }
+
+    /// [`ready`](Self::ready) as a protected install that systemd passed the sockets `passed`. Ask it through
+    /// [`spawn_owner_admin`]: only root may ask a protected service.
+    pub async fn ready_protected(&self, passed: PassedSockets) -> Arc<ServiceContext> {
+        let log = LogSwitch::stdout_for_tests(invoking_user().unwrap()).unwrap();
+        let owner = invoking_user().unwrap().uid;
+        let (profile, memory) = (DeploymentProfile::Protected, MemoryProtection::Locked);
+        let service = self.start_resolving(OsFs, log, profile, memory, "", owner, self.upstream_settings(), passed);
+        // A protected service stays in Starting until its host unlock is tried; with no handoff it goes on to Locked.
+        service.unlock_at_start(&self.path("no-handoff")).await;
         let service = enter_checking(service, Arc::new(SystemClock)).await;
         assert_eq!(service.state().await, ServiceState::Ready);
         service
@@ -362,12 +378,13 @@ rate_limit = {{ requests = 100000, per_seconds = 1, burst = 100000 }}
         memory: MemoryProtection,
     ) -> ServiceContext<F> {
         let owner = invoking_user().unwrap().uid;
-        self.start_resolving(fs, log, profile, memory, "", owner, self.upstream_settings())
+        let passed = PassedSockets::default();
+        self.start_resolving(fs, log, profile, memory, "", owner, self.upstream_settings(), passed)
     }
 
     /// [`start_as`](Self::start_as), resolving peer callers against the passwd file, written with `passwd` first, with
-    /// `service_uid` as the service account's uid, and building upstream clients by `upstream`. The service's files still
-    /// belong to the test's own uid.
+    /// `service_uid` as the service account's uid, building upstream clients by `upstream`, and with `passed` as the sockets
+    /// systemd passed. The service's files still belong to the test's own uid.
     #[allow(clippy::too_many_arguments)]
     fn start_resolving<F: StoreFs + Send + Sync + 'static>(
         &self,
@@ -378,6 +395,7 @@ rate_limit = {{ requests = 100000, per_seconds = 1, burst = 100000 }}
         passwd: &str,
         service_uid: u32,
         upstream: UpstreamSettings,
+        passed: PassedSockets,
     ) -> ServiceContext<F> {
         let paths = ServicePaths {
             profile,
@@ -404,7 +422,7 @@ rate_limit = {{ requests = 100000, per_seconds = 1, burst = 100000 }}
             },
             log,
         };
-        let service = ServiceContext::start(locks, setup, &provisional, PassedSockets::default()).unwrap();
+        let service = ServiceContext::start(locks, setup, &provisional, passed).unwrap();
         self.with_own_helper(service, profile)
     }
 

@@ -8,6 +8,7 @@
 mod common;
 
 mod acceptance_index;
+mod adopted_listener;
 mod cli;
 mod deployment_profile;
 mod hardening;
