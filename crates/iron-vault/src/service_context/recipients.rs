@@ -238,7 +238,11 @@ pub(super) fn step_failure_kind(error: &RecipientChangeWriteError) -> ErrorKindL
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{Weak, mpsc};
+    use std::time::Duration;
+
     use iron_vault_store::{RecipientLabel, RecipientRole, RecoveryKey, UtcSecond};
+    use tokio::sync::oneshot;
 
     use super::*;
     use crate::logging::tests::{capture_here, parse};
@@ -249,6 +253,15 @@ mod tests {
     impl Drop for PanicsOnRelease {
         fn drop(&mut self) {
             panic!("the guard's release");
+        }
+    }
+
+    /// A guard whose release sends whether the identity is gone.
+    struct TellsOnRelease(Weak<()>, mpsc::Sender<bool>);
+
+    impl Drop for TellsOnRelease {
+        fn drop(&mut self) {
+            let _ = self.1.send(self.0.upgrade().is_none());
         }
     }
 
@@ -305,5 +318,30 @@ mod tests {
         assert!(written.is_none());
         assert!(logged.load(Ordering::SeqCst));
         assert_eq!(read(), "");
+    }
+
+    /// A `lock` that was waiting for the guard must not find the identity still held. With the caller dropped, the task's
+    /// guard is the last one.
+    #[tokio::test]
+    async fn the_identity_is_dropped_before_the_guard_when_the_caller_is_gone() {
+        let identity = Arc::new(());
+        let (told, on_told) = mpsc::channel();
+        let held = TellsOnRelease(Arc::downgrade(&identity), told);
+        let (started, on_started) = oneshot::channel();
+        let (release, on_release) = mpsc::channel();
+        let rewrap = move || {
+            started.send(()).unwrap();
+            on_release.recv_timeout(Duration::from_secs(10)).unwrap();
+            assert_eq!(Arc::strong_count(&identity), 1);
+            committed()
+        };
+        let changing = tokio::spawn(write_change("remove", key(), held, rewrap, |_| ()));
+        on_started.await.unwrap();
+
+        changing.abort();
+        assert!(changing.await.unwrap_err().is_cancelled());
+        release.send(()).unwrap();
+
+        assert_eq!(on_told.recv_timeout(Duration::from_secs(10)), Ok(true));
     }
 }
