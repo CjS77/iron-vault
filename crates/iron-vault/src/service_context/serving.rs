@@ -6,7 +6,8 @@
 //! ```text
 //!   Serving::start ──▶ accept loop ──▶ Connections ──▶ ProxyHandler ──▶ SnapshotHolder::load
 //!   Serving::rebuild:  halt the loop (connections keep running) ──▶ RequestListeners::rebuild
-//!                      ──▶ close the connections of closed listeners, or all of them on new limits ──▶ accept again
+//!                      ──▶ close the connections of changed and closed listeners, or all of them on new limits
+//!                      ──▶ accept again
 //! ```
 
 use std::collections::BTreeMap;
@@ -92,10 +93,11 @@ impl Serving {
     /// Runs the listener rebuild against the verified `listeners` and `limits`, adopting from `passed` where it can.
     ///
     /// Accepting pauses while the set is rebuilt; a connection that arrives meanwhile waits in its socket's backlog.
-    /// The connections of every listener the rebuild closes are closed before this returns, so the next snapshot is
-    /// never served through them. The rest stay open, so a request admitted on the old snapshot finishes on it. New
-    /// limits close every connection, since the old ones were admitted under the old limits and hold the old server's
-    /// connection permits.
+    /// The connections of every listener the rebuild closes, or keeps only as a socket for a changed configuration, are
+    /// closed before this returns, so the next snapshot is never served through them. A TLS session or plaintext
+    /// connection opened under the old settings goes with them. The rest stay open, so a request admitted on the old
+    /// snapshot finishes on it. New limits close every connection, since the old ones were admitted under the old limits
+    /// and hold the old server's connection permits.
     pub(super) async fn rebuild(
         self,
         listeners: &BTreeMap<ListenerName, ListenerConfig>,
@@ -107,11 +109,11 @@ impl Serving {
         let (current, mut connections) = self.halt().await;
         let Rebuilt {
             listeners: rebuilt,
-            kept,
+            unchanged,
             failures,
         } = current.rebuild(listeners, paths, passed);
         let server = if *server.limits() == limits {
-            connections.close_except(&kept).await;
+            connections.close_except(&unchanged).await;
             server
         } else {
             connections.close_all().await;

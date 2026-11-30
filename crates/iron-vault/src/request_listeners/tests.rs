@@ -462,14 +462,14 @@ async fn a_rebuild_keeps_identical_listeners_and_reopens_changed_ones_after_clos
 
     let Rebuilt {
         listeners: rebuilt,
-        kept,
+        unchanged,
         failures,
     } = listeners.rebuild(&after, &paths, &mut PassedSockets::default());
 
     assert!(failures.is_empty(), "{failures:?}");
     let names: Vec<_> = rebuilt.names().cloned().collect();
     assert_eq!(names, [name("added"), name("changed"), name("kept")]);
-    assert_eq!(kept, BTreeSet::from([name("kept")]));
+    assert_eq!(unchanged, BTreeSet::from([name("kept")]));
     assert_eq!(inode(&dir.socket("kept.sock")), kept_inode, "the identical listener was rebound");
     assert!(
         fs::symlink_metadata(dir.socket("gone.sock")).is_err(),

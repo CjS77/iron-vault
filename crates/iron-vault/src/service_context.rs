@@ -32,8 +32,8 @@
 //! Entering Ready rebuilds them from the verified config before the snapshot is served, so a socket the verified
 //! config does not name is closed, with its connections, before the snapshot could serve through it. A listener that
 //! cannot be opened is left out and reported by `status` (see [`listener_failure`]). The connections of the listeners
-//! kept stay open, so re-entering Ready after a reload or an approval lets the requests admitted before it finish on
-//! the old snapshot ([config approval: open question 1](../../../design/config-approval.md#open-questions)).
+//! whose config is unchanged stay open, so re-entering Ready after a reload or an approval lets the requests admitted on
+//! them before it finish on the old snapshot ([config approval: open question 1](../../../design/config-approval.md#open-questions)).
 
 mod account_writer;
 mod approval;

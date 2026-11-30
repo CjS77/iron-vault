@@ -12,7 +12,7 @@
 //! ---------------------------------  ----------------------------  ---------------------------------------------------------
 //! startup, before any thread         PassedSockets::take           takes the fds systemd passed; listenfd edits the environment
 //! startup, inside the runtime        RequestListeners::open_each   the provisional set, from the unverified config
-//! entry to Ready                     RequestListeners::rebuild     the verified set: unchanged listeners kept, the rest reopened
+//! entry to Ready                     RequestListeners::rebuild     the verified set: some sockets kept, the rest reopened
 //! every connection                   RequestListeners::accept      tags the stream with its listener and peer
 //! ```
 //!
@@ -70,8 +70,11 @@ pub struct RequestListeners {
 #[derive(Debug)]
 struct OpenListener {
     name: ListenerName,
-    /// The configuration it was opened for, which a rebuild compares with the verified one.
+    /// The configuration its socket and TLS setup were last checked against, which a rebuild compares with the verified
+    /// one.
     config: ListenerConfig,
+    /// Whether systemd passed the socket. A rebuild in a protected install could not bind it again once closed.
+    adopted: bool,
     socket: Socket,
     tls: Option<Arc<ListenerTls>>,
     /// The socket file the service bound, held to be removed on drop; `None` for a TCP listener or one systemd passed.
@@ -95,8 +98,9 @@ enum Accepted {
 pub struct Rebuilt {
     /// The rebuilt set.
     pub listeners: RequestListeners,
-    /// The listeners kept open through the rebuild, whose connections may stay open with them.
-    pub kept: BTreeSet<ListenerName>,
+    /// The listeners still open with exactly the configuration they had, whose connections may stay open. A listener
+    /// whose socket was kept for a changed configuration is not one: its connections were opened under the old settings.
+    pub unchanged: BTreeSet<ListenerName>,
     /// The verified listeners that could not be opened.
     pub failures: Vec<OpenError>,
 }
@@ -213,37 +217,48 @@ impl RequestListeners {
 
     /// Rebuilds the set as the verified `listeners` name it (the listener rebuild on entry to Ready).
     ///
-    /// An open listener is kept only when `listeners` names it with exactly the configuration it was opened for: the
-    /// same endpoint, TLS files and token header. Its socket is then checked again as an adopted socket is, and its TLS
-    /// files read again through their trusted-path rules, so it holds no certificate or key the unverified config
-    /// chose. Every other open listener is closed, its socket file removed, before anything is bound, so a changed
-    /// listener can take its old path. Each verified listener not kept is then adopted from `passed`, or else bound.
-    /// One that fails is left out and its error returned.
+    /// An open listener is kept when `listeners` names it with exactly the configuration it has: the same endpoint, TLS
+    /// files and token header. A TCP listener on a socket systemd passed is also kept when `listeners` names it with the
+    /// same address, whatever its TLS files and token header, because a protected install cannot bind the address again
+    /// and systemd passes its sockets only at startup. Any other listener is closed, its socket file removed, before
+    /// anything is bound, so a changed listener can take its old path.
+    ///
+    /// A kept listener is checked again against its verified configuration: the plain-HTTP-off-loopback rule, its socket
+    /// as an adopted socket is, and its TLS files, read again through their trusted-path rules. Only then does it take
+    /// that configuration, so it holds no certificate or key the unverified or previous config chose. Each verified
+    /// listener not kept is adopted from `passed`, or else bound. One that fails is left out, its socket closed, and its
+    /// error returned.
+    ///
+    /// The caller must close the connections of every listener not in [`Rebuilt::unchanged`] before it accepts again.
     pub fn rebuild(self, listeners: &BTreeMap<ListenerName, ListenerConfig>, paths: &ServicePaths, passed: &mut PassedSockets) -> Rebuilt {
         let read = |file, path: &Path| admin_file::read(file, paths.profile, paths.owner, path);
         let (kept, closed): (Vec<_>, Vec<_>) = self
             .open
             .into_iter()
-            .partition(|open| listeners.get(&open.name) == Some(&open.config));
+            .partition(|open| listeners.get(&open.name).is_some_and(|verified| open.stays_open_for(verified)));
         drop(closed);
         let mut kept: BTreeMap<_, _> = kept.into_iter().map(|open| (open.name.clone(), open)).collect();
         let results: Vec<_> = match prerequisites(paths) {
             Ok(admin_socket) => listeners
                 .iter()
                 .map(|(name, config)| match kept.remove(name) {
-                    Some(open) => (true, open.recheck(paths, read)),
+                    Some(open) => (open.config == *config, open.recheck(config, paths, read)),
                     None => (false, open_one(name, config, paths, &admin_socket, passed, read)),
                 })
                 .collect(),
             Err(error) => vec![(false, Err(error))],
         };
-        let kept = results
+        let unchanged = results
             .iter()
-            .filter_map(|(kept, result)| result.as_ref().ok().filter(|_| *kept))
+            .filter_map(|(unchanged, result)| result.as_ref().ok().filter(|_| *unchanged))
             .map(|open| open.name.clone())
             .collect();
         let (listeners, failures) = Self::partition(results.into_iter().map(|(_, result)| result).collect());
-        Rebuilt { listeners, kept, failures }
+        Rebuilt {
+            listeners,
+            unchanged,
+            failures,
+        }
     }
 
     /// Returns a set with no listeners, which never accepts.
@@ -311,15 +326,28 @@ impl RequestListeners {
 }
 
 impl OpenListener {
-    /// Checks this listener's socket and TLS files again, for a listener kept through a rebuild.
+    /// Whether a rebuild keeps this listener's socket for the `verified` configuration of the same name.
+    fn stays_open_for(&self, verified: &ListenerConfig) -> bool {
+        self.config == *verified || (self.adopted && same_tcp_address(self.config.endpoint(), verified.endpoint()))
+    }
+
+    /// Checks this listener's socket and TLS files against its verified `config`, for a listener kept through a rebuild,
+    /// and takes `config` once every check passes. A failed check closes the socket, so nothing is served under the
+    /// configuration it had.
     fn recheck(
-        mut self,
+        self,
+        config: &ListenerConfig,
         paths: &ServicePaths,
         read: impl Fn(AdminFile, &Path) -> Result<Zeroizing<Vec<u8>>, AdminFileError>,
     ) -> Result<Self, OpenError> {
-        verify(&self.name, self.socket.as_fd(), self.config.endpoint(), paths.owner)?;
-        self.tls = load_tls(&self.name, self.config.endpoint(), read)?;
-        Ok(self)
+        refuse_plain_off_loopback(&self.name, config)?;
+        verify(&self.name, self.socket.as_fd(), config.endpoint(), paths.owner)?;
+        let tls = load_tls(&self.name, config.endpoint(), read)?;
+        Ok(Self {
+            config: config.clone(),
+            tls,
+            ..self
+        })
     }
 
     /// Tags an accepted stream with this listener and its peer, or closes it when its peer credentials are unreadable.
@@ -373,8 +401,7 @@ async fn pause(listener: &ListenerName, error: &io::Error) {
 }
 
 /// Opens one listener: the socket systemd passed for it in `passed` if there is one and it passes its checks, otherwise
-/// one the service binds. Every listener is opened here, so the plain-HTTP-off-loopback rule is enforced here for the
-/// unverified provisional set as well as for verified configs. Its TLS files load first.
+/// one the service binds. Its TLS files load first.
 fn open_one(
     name: &ListenerName,
     config: &ListenerConfig,
@@ -383,24 +410,36 @@ fn open_one(
     passed: &mut PassedSockets,
     read: impl Fn(AdminFile, &Path) -> Result<Zeroizing<Vec<u8>>, AdminFileError>,
 ) -> Result<OpenListener, OpenError> {
-    if let Some(address) = config.plain_off_loopback() {
-        return Err(OpenError::PlainOffLoopback {
-            listener: name.clone(),
-            address,
-        });
-    }
+    refuse_plain_off_loopback(name, config)?;
     let tls = load_tls(name, config.endpoint(), read)?;
-    let (socket, file) = match passed.adopt(name, config.endpoint(), paths.owner) {
-        Some(adopted) => (register(name, adopted?)?, None),
-        None => bind(name, config.endpoint(), paths, admin_socket)?,
+    let (adopted, (socket, file)) = match passed.adopt(name, config.endpoint(), paths.owner) {
+        Some(socket) => (true, (register(name, socket?)?, None)),
+        None => (false, bind(name, config.endpoint(), paths, admin_socket)?),
     };
     Ok(OpenListener {
         name: name.clone(),
         config: config.clone(),
+        adopted,
         socket,
         tls,
         _file: file,
     })
+}
+
+/// Refuses a plain-HTTP TCP listener off loopback. Every listener opened passes this, and so does one kept through a
+/// rebuild, so it holds for the unverified provisional set as well as for a verified config.
+fn refuse_plain_off_loopback(name: &ListenerName, config: &ListenerConfig) -> Result<(), OpenError> {
+    config.plain_off_loopback().map_or(Ok(()), |address| {
+        Err(OpenError::PlainOffLoopback {
+            listener: name.clone(),
+            address,
+        })
+    })
+}
+
+/// Whether both endpoints are TCP on the same address, whatever their TLS files.
+fn same_tcp_address(a: &Endpoint, b: &Endpoint) -> bool {
+    matches!((a, b), (Endpoint::Tcp { address: a, .. }, Endpoint::Tcp { address: b, .. }) if a == b)
 }
 
 /// What opening any listener needs: a runtime to register with, and the admin socket's path.
