@@ -1522,8 +1522,9 @@ command the service never prompts for touches neither the terminal nor stdin. No
 - **A reveal** is written to the controlling terminal, `/dev/tty`, whether or not stdin is a terminal, and nowhere
   else: never to stdout, and never to stderr, which a script may capture. When there is no controlling terminal, the
   CLI shows nothing, reports on stderr that the value can only be shown on a terminal, and cancels the command with
-  exit code 3, so the service writes nothing ([open question 5](vault-initialization.md#open-questions)). `init` checks
-  for the terminal before it sends its request, so this is its backstop, not its first check.
+  exit code 3, so the service writes nothing more ([open question 5](vault-initialization.md#open-questions)). `init`,
+  `import` and `recipient add --recovery` check for the terminal before they send their requests, so this is their
+  backstop, not their first check.
 
 The label is the service's text with control characters removed, so a label cannot move the cursor or reprogram the
 terminal. A notice's text has every control character except `\n` removed, for the same reason. It is written to

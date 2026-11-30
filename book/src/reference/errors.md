@@ -24,10 +24,13 @@ passphrase you typed, so it is safe to paste into a ticket, though it may name r
 three codes the CLI adds a line saying what to do: `not-admin-principal`, `unsupported-version` and
 `memory-unprotected`.
 
-The other exit statuses are `0` for success, `2` for a usage error caught before anything was sent, `3` when no answer
-came back (the service is not running, this account may not connect, the exchange failed, a prompt got no value, or a
-secret value the service sent could not be shown on a terminal), and `4` when `status` found the service in a state
-other than Ready, or `list` found no vault open.
+The other exit statuses are `0` for success, `2` for a usage error caught before anything was sent, and `3` when no
+usable answer came back (the service is not running, this account may not connect, the exchange failed, a prompt got no
+value, or a secret value the service sent could not be shown on a terminal). `init`, `import`,
+`recipient add --recovery` and `reset` also exit `3`, before they connect, when `/dev/tty` cannot be opened, and `reset`
+when stdin is not a terminal. `export` also exits `3` when the bundle it received is incomplete or cannot be kept, and
+`caller-token` when it cannot write the token to stdout. `status` exits `4` when it found the service in a state other
+than Ready, and `list` when it found no vault open.
 
 `config check` never reaches the service, so it has no error codes. It exits `0` for a config that parses and validates,
 `1` for one that does not (the line on stderr names the key, line and column), and `2` when the file cannot be read or is
