@@ -21,7 +21,9 @@ const CONFIG_LOCK_FILE: &str = "config.toml.lock";
 /// is found from the process itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServicePaths {
-    /// Who may own the binary.
+    /// The deployment profile. In the trusted-path report it decides only who may own the binary and whether the binary
+    /// can have path cautions. Other parts of the service read it from here too, for example to decide who may use the
+    /// admin socket and whether to try a host unlock.
     pub profile: DeploymentProfile,
     /// Who must own the config, the state and runtime directories and the state files.
     pub owner: ExpectedOwner,

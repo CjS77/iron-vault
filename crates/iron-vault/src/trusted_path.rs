@@ -451,8 +451,9 @@ pub struct PathCaution {
 /// Checks a trusted path as [`check`] does and, when it passes, returns its path cautions from `/` down, each folder
 /// once.
 ///
-/// Only the protected profile's binary has cautions: development already reports that it gives no isolation, and the
-/// other rules expect the service account to own their directories. A refused path has its refusal only.
+/// Only the binary has cautions, and only in the Protected and Container profiles: development already reports that it
+/// gives no isolation, and the other rules expect the service account to own their directories. A refused path has its
+/// refusal only.
 pub fn check_with_cautions(
     rule: TrustedPathRule,
     profile: DeploymentProfile,
@@ -637,8 +638,8 @@ impl Walk {
         Ok(self.caution(component))
     }
 
-    /// Returns a passing ancestor's caution, if it has one: in the protected profile, the binary must be root's alone,
-    /// so an ancestor the service account owns lets that account replace it.
+    /// Returns a passing ancestor's caution, if it has one: in the Protected and Container profiles, the binary must be
+    /// root's alone, so an ancestor the service account owns lets that account replace it.
     fn caution(self, component: &PathComponent) -> Option<PathCaution> {
         let cautioned = self.profile.is_service_account_install() && component.uid != ROOT_UID;
         self.rule.cautioned_file().filter(|_| cautioned).map(|file| PathCaution {
