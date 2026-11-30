@@ -56,7 +56,8 @@ impl fmt::Display for LogDestination {
     }
 }
 
-/// Why a log destination cannot be used. Each variant holds an error kind, never an `io::Error`: its text can carry a path.
+/// Why a log destination cannot be used. No variant holds an `io::Error`: only an I/O error's kind is kept, with a path in
+/// some variants. `Display` and `Debug` can name a path; [`phrase`](Self::phrase) never does.
 #[derive(Debug, thiserror::Error)]
 pub enum LogOpenError {
     /// The account that must own the log directory could not be found.

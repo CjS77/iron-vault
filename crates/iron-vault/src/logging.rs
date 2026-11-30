@@ -22,7 +22,8 @@
 //! ([spec §10](../../../design/iron-vault-specification.md#10-outbound-tls-and-environment),
 //! [spec §18](../../../design/iron-vault-specification.md#18-logging)). [`dependency_caps`] is installed as its own
 //! layer, so no global level, `RUST_LOG` value or trace setting can lift it: a layer filter only ever narrows what
-//! reaches the subscriber. Any logging configuration EP-26 adds must keep this layer.
+//! reaches the subscriber. Any later logging configuration must keep this layer: at a level more verbose than `INFO`,
+//! nothing else holds those records back.
 //!
 //! `reqwest` and `rustls` also log through the `log` crate. No `log` backend is installed, so those records are
 //! discarded. If a future change installs a `log` bridge, the bridged records carry the same targets and the caps
