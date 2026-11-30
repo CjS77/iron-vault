@@ -409,12 +409,16 @@ The same exchange, with the recovery key shown between the summary and the chall
 |---|---|---|
 | 1 | The service is Ready; the label follows its rule | `wrong-state`, `recipient-invalid` |
 | 2 | `begin_migration` | `busy` |
-| 3 | The inventory check; the independence rule allows a set with one more recipient; then generate the recovery key | `recipient-inventory-damaged`, `vault-write-failed`, `recipient-set-invalid` |
+| 3 | Generate the recovery key; the inventory check; the independence rule allows a set with one more recipient | `recipient-inventory-damaged`, `vault-write-failed`, `recipient-set-invalid` |
 | 4 | The summary, which names the new key's recipient key | |
 | 4a | The recovery key notices, one reveal of its `AGE-SECRET-KEY-1…` text, and the prompt `Type yes once you have saved the recovery key`, as `init` presents them ([vault-initialization.md](vault-initialization.md#recovery-key-presentation)). Unlike `init`, the command holds the service-wide lock here, so a `lock` cancels this prompt | `declined`; `migration-unavailable` when a `lock` cancels the prompt, and no migration challenge is issued |
 | 5–7 | Migration authorization for `AddRecipient(<new key's recipient key>)` | as above |
 | 9 | as above | as above |
 | 10 | The recipient change, which proves the new envelope with the recovery identity before writing; then the completion notice | `vault-write-failed` |
+
+The key is generated before the inventory check because step 3 also prepares the change, which names the new
+recipient and keeps the recovery identity for step 10's proof. If step 3 refuses, the service drops the key, which
+the owner has not seen.
 
 The key is shown before the challenge is issued, not after it is proved, because a challenge lives 2 minutes and saving
 a key into a password manager can take longer ([open question 7](#open-questions)). A key shown to an exchange that
