@@ -35,6 +35,10 @@ clap_complete.workspace = true
 flate2.workspace = true
 # The `Stream` trait of the upstream client's upstream body.
 futures-core.workspace = true
+# The request server: hyper serves HTTP/1.1 on each request stream; HTTP/2 from callers is not offered.
+http-body-util.workspace = true
+hyper = { workspace = true, features = ["server", "http1"] }
+hyper-util = { workspace = true, features = ["tokio"] }
 # Credential kinds, the serving snapshot's resolver half: the pipeline resolves a record's material through them,
 # and the scrubber watches for the scrub patterns they produce.
 iron-vault-kinds = { path = "../iron-vault-kinds" }
@@ -43,12 +47,16 @@ iron-vault-policy = { path = "../iron-vault-policy" }
 iron-vault-store = { path = "../iron-vault-store" }
 # The TPM signing helper's wire protocol and the TPM approval PIN; pure, so the service links no TPM library.
 iron-vault-tpm-protocol = { path = "../iron-vault-tpm-protocol" }
+# Adopting request listeners from systemd socket activation.
+listenfd.workspace = true
 # OsRng for caller-token generation and migration challenge nonces; only the binary reaches for the operating system's random source.
 rand_core = { workspace = true, features = ["getrandom"] }
 # The QR code the owner console draws beside a revealed value.
 qrcode.workspace = true
 # The upstream client: the one outbound HTTP client, over the rustls config from the route's upstream trust.
 reqwest.workspace = true
+# Process hardening, the getuid call for trusted-path checks, the admin socket, and the CLI's terminal handling.
+rustix.workspace = true
 # Upstream trust: the outbound client's rustls config over the built-in roots or a route's pinned CA.
 rustls.workspace = true
 rustls-pki-types.workspace = true
@@ -57,9 +65,13 @@ secrecy.workspace = true
 # `init` compares each chosen passphrase with its repeat in constant time.
 subtle.workspace = true
 thiserror.workspace = true
-# The upstream client's deadline for response headers; reqwest itself runs on tokio on every platform. `sync` is for the
-# serving snapshot's release signal (a oneshot channel), which is not Linux-only.
-tokio = { workspace = true, features = ["time", "sync"] }
+# The upstream client's deadline for response headers; reqwest itself runs on tokio. The admin server: a current-thread
+# runtime, Unix sockets and their peer credentials, request deadlines and the stop signals. The CLI uses the signal
+# support too, to restore the terminal on SIGINT. `sync` is for the serving snapshot's release signal (a oneshot
+# channel) and the request server's connection limit (a semaphore).
+tokio = { workspace = true, features = ["rt", "net", "io-util", "time", "signal", "macros", "sync"] }
+# TLS listeners: the acceptor that terminates TLS on an accepted TCP connection.
+tokio-rustls.workspace = true
 # The serving snapshot's withdrawal signal: a request on a withdrawn snapshot stops where the transport permits.
 tokio-util.workspace = true
 tracing.workspace = true
@@ -69,22 +81,6 @@ uuid.workspace = true
 tracing-subscriber.workspace = true
 webpki-roots.workspace = true
 zeroize.workspace = true
-
-# Process hardening, the getuid call for trusted-path checks, the admin socket and its peer credentials, and the CLI's
-# terminal handling are Linux-only for now; other platforms report them as unsupported without these syscalls.
-[target.'cfg(target_os = "linux")'.dependencies]
-# The request server: hyper serves HTTP/1.1 on each request stream; HTTP/2 from callers is not offered.
-http-body-util.workspace = true
-hyper = { workspace = true, features = ["server", "http1"] }
-hyper-util = { workspace = true, features = ["tokio"] }
-# Adopting request listeners from systemd socket activation.
-listenfd.workspace = true
-rustix.workspace = true
-# The admin server: a current-thread runtime, Unix sockets, request deadlines and the stop signals. The CLI uses the
-# signal support too, to restore the terminal on SIGINT. The request server's connection limit is a semaphore (sync).
-tokio = { workspace = true, features = ["rt", "net", "io-util", "time", "signal", "macros", "sync"] }
-# TLS listeners: the acceptor that terminates TLS on an accepted TCP connection.
-tokio-rustls.workspace = true
 
 [dev-dependencies]
 # Generates the Linux package's man pages; test-only, so the release binary carries none of it.
