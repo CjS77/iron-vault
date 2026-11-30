@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use proptest::prelude::*;
 
 use super::*;
+use crate::query_value::encode_query_value;
 
 const FX: &str = r#"
 prefix = "/fx"
@@ -221,6 +224,148 @@ fn header_slot_routes_keep_the_query_untouched() {
     expect_rewrite(SVC, request, "?x=%2F&access_key=1", "/svc/items?x=%2F&access_key=1");
 }
 
+/// A secret that needs percent-encoding, with `&` and `=` in it. It has no uppercase letters, so lowercasing its encoded
+/// form changes only the hex digits.
+const ENCODED_SECRET: &str = "fx/key+9=zq&é%";
+
+/// `ENCODED_SECRET` as stored and in each encoding a URL could carry.
+fn secret_forms() -> Vec<String> {
+    let upper = encode_query_value(ENCODED_SECRET);
+    let lower = upper.to_lowercase();
+    let form = url::form_urlencoded::byte_serialize(ENCODED_SECRET.as_bytes()).collect();
+    vec![
+        ENCODED_SECRET.to_owned(),
+        upper,
+        lower,
+        form,
+        BASE64_STANDARD.encode(ENCODED_SECRET),
+    ]
+}
+
+/// Expects `request`, in which `<secret>` stands for the encoded secret, to have exactly the location base URL
+/// `expected`, with no form of the secret in it.
+fn expect_base(route_text: &str, request: &str, expected: &str) {
+    let request = url(&request.replace("<secret>", &encode_query_value(ENCODED_SECRET)));
+    let base = location_base_url(&route(route_text), &request);
+    assert_eq!(base, url(expected), "{request}");
+    assert_eq!(base.as_str(), expected, "{request}");
+    secret_forms()
+        .iter()
+        .for_each(|form| assert!(!base.as_str().contains(form), "{form} in {base}"));
+}
+
+#[test]
+fn the_location_base_url_drops_the_secret_wherever_its_parameter_is() {
+    [
+        // The caller sent no query, so the slot's parameter is the only one and the base has no query.
+        ("?access_key=<secret>", ""),
+        ("?access_key=<secret>&base=USD&symbols=EUR", "?base=USD&symbols=EUR"),
+        ("?base=USD&access_key=<secret>&symbols=EUR", "?base=USD&symbols=EUR"),
+        ("?base=USD&symbols=EUR&access_key=<secret>", "?base=USD&symbols=EUR"),
+    ]
+    .into_iter()
+    .for_each(|(request, expected)| {
+        expect_base(
+            FX,
+            &format!("https://api.fx.example/latest{request}"),
+            &format!("https://api.fx.example/latest{expected}"),
+        )
+    });
+}
+
+#[test]
+fn the_location_base_url_keeps_the_callers_other_parameters_exactly() {
+    [
+        ("?q=%2f%7B%20+/?x&a%5Fb=1&access_key=<secret>", "?q=%2f%7B%20+/?x&a%5Fb=1"),
+        ("?flag&empty=&=v&access_key=<secret>", "?flag&empty=&=v"),
+        ("?b=2&a=1&b=2&access_key=<secret>", "?b=2&a=1&b=2"),
+        ("?a=b=c&q=access_key&access_key=<secret>", "?a=b=c&q=access_key"),
+        // The caller sent `?&access_key=x`, `?&` or `?a=1&&b=2`: each empty parameter is kept.
+        ("?&access_key=<secret>", "?"),
+        ("?&&access_key=<secret>", "?&"),
+        ("?a=1&&b=2&access_key=<secret>", "?a=1&&b=2"),
+        // Names that do not decode to the slot's.
+        (
+            "?Access_Key=1&access_keys=2&access+key=3&access_key=<secret>",
+            "?Access_Key=1&access_keys=2&access+key=3",
+        ),
+        // Every parameter whose name decodes to the slot's goes, whatever its value.
+        ("?access%5Fkey=x&base=USD&%61ccess_key&access_key=<secret>", "?base=USD"),
+    ]
+    .into_iter()
+    .for_each(|(request, expected)| {
+        expect_base(
+            FX,
+            &format!("https://api.fx.example/latest{request}"),
+            &format!("https://api.fx.example/latest{expected}"),
+        )
+    });
+}
+
+#[test]
+fn the_location_base_url_keeps_the_origin_and_path() {
+    [
+        ("https://api.fx.example:8443", "https://api.fx.example:8443/v1/caf%C3%A9/a%20b;c/"),
+        ("https://[::1]:8443/v1", "https://[::1]:8443/v1"),
+        ("https://api.fx.example", "https://api.fx.example/"),
+    ]
+    .into_iter()
+    .for_each(|(upstream, sent)| {
+        let route_text = FX.replace("https://api.fx.example", upstream);
+        expect_base(&route_text, &format!("{sent}?access_key=<secret>"), sent);
+    });
+}
+
+#[test]
+fn a_header_or_basic_slots_location_base_url_is_the_request_url() {
+    let basic = SVC.replace(r#"{ header = "X-Key" }"#, r#""basic""#);
+    [
+        "https://api.svc.example/v1/items?access_key=abc&q=%2f+x&&flag",
+        "https://api.svc.example/v1/items/?",
+        "https://api.svc.example/v1",
+    ]
+    .into_iter()
+    .for_each(|sent| {
+        expect_base(SVC, sent, sent);
+        expect_base(&basic, sent, sent);
+    });
+}
+
+/// Each form of `Location` gives the value a caller gets when it resolves against the URL sent, secret and all, and the
+/// same value when it resolves against the location base URL.
+#[test]
+fn every_location_form_resolves_the_same_without_the_secret() {
+    let kept = "base=USD&flag&q=%2f+x";
+    let path = "/fx/historical/2024/05";
+    let request = url(&format!("https://api.fx.example/historical/2024/05?{kept}&access_key={SECRET}"));
+    let route = route(FX);
+    let base = location_base_url(&route, &request);
+    let inherited = format!("{path}?{kept}");
+    [
+        ("", Some(inherited.as_str())),
+        ("#f", Some(&format!("{inherited}#f"))),
+        ("https:", Some(&inherited)),
+        ("https:#f", Some(&format!("{inherited}#f"))),
+        ("?", Some(&format!("{path}?"))),
+        ("?page=2", Some(&format!("{path}?page=2"))),
+        (".", Some("/fx/historical/2024/")),
+        ("06", Some("/fx/historical/2024/06")),
+        ("https:06", Some("/fx/historical/2024/06")),
+        ("../2025/01?x=1#f", Some("/fx/historical/2025/01?x=1#f")),
+        ("/latest?x=1", Some("/fx/latest?x=1")),
+        ("//api.fx.example/latest", Some("/fx/latest")),
+        ("https://api.fx.example/latest?access_key=y&x=1", Some("/fx/latest?x=1")),
+        ("https://other.example/x?y=1", None),
+        ("//other.example/x", None),
+    ]
+    .into_iter()
+    .for_each(|(location, expected)| {
+        let outcome = rewrite_location(&route, &base, location.as_bytes());
+        assert_eq!(rewritten_text(&outcome).as_deref(), expected, "{location:?}: {outcome:?}");
+        assert_eq!(outcome, rewrite_location(&route, &request, location.as_bytes()), "{location:?}");
+    });
+}
+
 #[test]
 fn refusals_hold_no_input_bytes() {
     [
@@ -328,6 +473,20 @@ proptest! {
             prop_assert!(!value.contains(SECRET), "{value}");
             prop_assert!(starts_on_prefix_boundary(&value, route.prefix().as_str()), "{value}");
         }
+    }
+
+    #[test]
+    fn the_location_base_url_gives_the_same_outcome_as_the_request_url(
+        location in location_bytes(),
+        (route_text, request) in request_url(),
+    ) {
+        let (route, request) = (route(route_text), url(&request));
+        let base = location_base_url(&route, &request);
+        prop_assert!(!base.as_str().contains(SECRET), "{base}");
+        prop_assert_eq!(
+            rewrite_location(&route, &base, &location),
+            rewrite_location(&route, &request, &location)
+        );
     }
 
     #[test]

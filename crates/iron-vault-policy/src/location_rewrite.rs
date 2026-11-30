@@ -5,7 +5,8 @@
 //! [`rewrite_location`] on every upstream response that carries one, before response scrubbing.
 //!
 //! The upstream client never follows a redirect, so the `Location` it returns is the caller's to follow. The value is
-//! resolved against the URL actually sent ([RFC 3986 §5](https://www.rfc-editor.org/rfc/rfc3986#section-5)) and then:
+//! resolved against the URL actually sent ([RFC 3986 §5](https://www.rfc-editor.org/rfc/rfc3986#section-5)), without its
+//! query slot's parameter ([`location_base_url`]), and then:
 //!
 //! - a same-origin destination inside the upstream base path is rewritten under the route prefix, as an absolute path,
 //!   because the service does not know which listener origin the caller used;
@@ -30,8 +31,9 @@
 //! //other.example/v1/a              refused: RelativeCrossOrigin
 //! ```
 //!
-//! An empty or fragment-only `Location` inherits the request's query, and a query slot's credential is in that query,
-//! so every parameter that decodes to the slot's name is removed from a rewritten value.
+//! An empty or fragment-only `Location` (or `https:` with nothing but a fragment after it) inherits the base URL's query,
+//! which no longer holds the query slot's parameter. A `Location` may name that parameter in its own query too, so every
+//! parameter that decodes to the slot's name is also removed from a rewritten value.
 
 use std::str;
 
@@ -63,7 +65,8 @@ pub enum LocationRewrite {
 
 /// Why a `Location` was refused.
 ///
-/// Variants carry nothing: the `Location` and the request URL it resolves against may both hold the credential.
+/// Variants carry nothing: the `Location` may hold the credential, and the URL it resolves against may hold caller
+/// secrets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum LocationRefusal {
     /// The value is not visible ASCII, holds a `\`, does not parse as a URI reference, or did not rebuild exactly.
@@ -92,12 +95,30 @@ struct RemainingPath {
     trailing_slash: bool,
 }
 
+/// Returns the location base URL for a request sent on `route`: `request_url` without its query slot's parameter, so it
+/// can be kept until the response arrives without keeping the credential. With a header or `Basic` slot it equals
+/// `request_url`.
+///
+/// `request_url` must be the URL about to be sent on `route`, [`CheckedRequest::url`](crate::CheckedRequest::url): its
+/// scheme, host and port are the upstream's, which the final check proved, so they come from the configured upstream.
+///
+/// A `url::Url` cannot be wiped, so the credential is never copied on the way: cloning `request_url` and then changing
+/// its query would copy it first. Only the path and the kept parameters are read from `request_url`, as borrowed text.
+/// The path and parameters were read back from that URL exactly as they were written to it, so writing them again does
+/// not change them.
+pub fn location_base_url(route: &RouteConfig, request_url: &Url) -> Url {
+    let mut base = route.upstream().as_url().clone();
+    base.set_path(request_url.path());
+    base.set_query(kept_query(request_url.query(), route.slot()).as_deref());
+    base
+}
+
 /// Decides what the caller sees of `location`, an upstream response's `Location` value, on `route`.
 ///
-/// `request_url` must be the URL actually sent, [`CheckedRequest::url`](crate::CheckedRequest::url), because relative
-/// references resolve against it; with a query slot it holds the credential, which this removes from a rewritten value.
-pub fn rewrite_location(route: &RouteConfig, request_url: &Url, location: &[u8]) -> LocationRewrite {
-    match decide(route, request_url, location) {
+/// `base_url` must be the [`location_base_url`] of the request the response answers, because relative references
+/// resolve against it and resolving may copy it whole.
+pub fn rewrite_location(route: &RouteConfig, base_url: &Url, location: &[u8]) -> LocationRewrite {
+    match decide(route, base_url, location) {
         Ok(Some(value)) => LocationRewrite::Rewritten(value),
         Ok(None) => LocationRewrite::PassThrough,
         Err(refusal) => LocationRewrite::Refused(refusal),
@@ -105,9 +126,9 @@ pub fn rewrite_location(route: &RouteConfig, request_url: &Url, location: &[u8])
 }
 
 /// Returns the rewritten value, `None` to pass the value through, or the refusal.
-fn decide(route: &RouteConfig, request_url: &Url, location: &[u8]) -> Result<Option<HeaderValue>, LocationRefusal> {
+fn decide(route: &RouteConfig, base_url: &Url, location: &[u8]) -> Result<Option<HeaderValue>, LocationRefusal> {
     let text = uri_characters(location)?;
-    let resolved = request_url.join(text).map_err(|_| LocationRefusal::Malformed)?;
+    let resolved = base_url.join(text).map_err(|_| LocationRefusal::Malformed)?;
     if !is_same_origin(&resolved, route.upstream()) {
         return require(has_scheme_and_authority(text), LocationRefusal::RelativeCrossOrigin).map(|()| None);
     }
@@ -215,6 +236,9 @@ fn remaining_path(resolved: &Url, upstream: &UpstreamUrl) -> Result<RemainingPat
 
 /// Drops every parameter whose decoded name is the query slot's, keeping the others in order, and leaves the query
 /// unchanged for a header or `Basic` slot. Returns `None` when nothing is left.
+///
+/// The parameters are compared and filtered as borrowed text, and only the part before a parameter's `=` is decoded, so
+/// a dropped parameter's value is never copied.
 fn kept_query(query: Option<&str>, slot: &Slot) -> Option<String> {
     let query = query?;
     let Slot::Query(name) = slot else {

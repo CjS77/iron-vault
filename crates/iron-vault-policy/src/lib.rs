@@ -29,6 +29,7 @@
 //! sanitize                    caller headers minus reserved headers        (outgoing_headers)
 //! OutgoingRequest::assemble   slot filled exactly once                     (outgoing_request)
 //! final_check                 read back the URL and headers before sending (final_check) ─▶ CheckedRequest
+//! location_base_url           the URL to be sent, less its query slot      (location_rewrite)
 //!      ── the service sends the request ──
 //! rewrite_location            what the caller sees of a redirect           (location_rewrite)
 //! ```
@@ -107,7 +108,7 @@ pub use header_value::{HeaderValue, HeaderValueError};
 pub use host::{Host, HostError};
 pub use limits::{Limits, LimitsError};
 pub use listener::{Endpoint, ListenerConfig, ListenerError, TlsFiles};
-pub use location_rewrite::{LocationRefusal, LocationRewrite, rewrite_location};
+pub use location_rewrite::{LocationRefusal, LocationRewrite, location_base_url, rewrite_location};
 pub use log_destination::{LogDestinationError, LogDestinationSetting};
 pub use marker::{MarkerError, markers};
 pub use method::{Method, MethodError};
