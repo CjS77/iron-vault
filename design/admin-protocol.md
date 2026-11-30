@@ -758,7 +758,7 @@ The exchange, after the request, follows [oauth.md](oauth.md#login)'s steps:
    [vault change summary](credential-commands.md#vault-change-summary) goes out as notices, followed by the old and
    new account (display name, issuer and subject), the old and new client record, and the scopes and origins added,
    each list `none` when empty. Then comes the [owner presence](credential-commands.md#owner-presence) prompt, secret
-   and switchable while more than one approver is pinned, as for `replace`. These are the existing notice, prompt and
+   and switchable when more than one approver can be asked, as for `replace`. These are the existing notice, prompt and
    switch frames: `login` adds no frame kind. When presence fails, nothing is written.
 7. The service takes the service-wide lock, unless step 6 holds it (`busy` while it is held), writes the record, a
    replaced record under a new record ID, and runs the config check. Once the check settles in Ready and the lock is
@@ -821,7 +821,9 @@ name or a fixed byte. Errors specific to `login`:
 | 3 | switchable | flag: when `1`, the CLI may answer with a [switch](#switch-kind-8) instead of owner input |
 
 Every prompt carries `switchable`. It is `1` only on an [approver prompt](approval-signers.md#the-approver-prompt)
-while more than one approver is pinned; every other prompt sends `0`.
+when more than one approver can be asked, or on a
+[migration authorization prompt](migration-authorization.md#which-method-is-asked) when more than one source-owner
+method can be asked. Every other prompt sends `0`.
 
 ### Notice (kind 6)
 

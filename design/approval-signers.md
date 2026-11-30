@@ -300,8 +300,8 @@ not check, because it would have to open every other key file to know.
 
 Owner presence ([credential-commands.md](credential-commands.md#owner-presence)) and step 2 of `config approve`
 ([config-approval.md](config-approval.md#choosing-the-signer)) ask through the [approver prompt](glossary.md). It names
-one pinned approver by its label, and when more than one is pinned it lets the owner switch to the next before
-answering.
+one pinned approver by its label, and when more than one approver
+[can be asked](tpm-approval-signer.md#prompt-and-proof) it lets the owner switch to the next before answering.
 
 ### Approver order
 
@@ -332,8 +332,10 @@ The service writes the prompt label from the approver's kind and label:
 | `tpm` | `TPM approval PIN for "<label>"` | yes |
 | `hardware` | the hardware-key phase's, for a PIN and then a touch, such as `Tap "<label>" to approve` | |
 
-The label is the pinned approver's own, which the CLI shows with control characters removed, as it shows every label.
-It may hold a `"`; it is the owner's text, shown as is and never parsed.
+The label is the pinned approver's own, which the service writes through the configured-name escaping, as in
+[the audit events](config-approval.md#audit-events): control and non-ASCII characters are escaped, and `"` and `\` are
+not. The CLI removes control characters from the prompt, as from every prompt. The label is the owner's text and is
+never parsed.
 
 At a terminal, the CLI writes a switchable prompt as the label, then ` (Ctrl-Y to try another way): `:
 
@@ -341,7 +343,7 @@ At a terminal, the CLI writes a switchable prompt as the label, then ` (Ctrl-Y t
 Approval passphrase for "backup passphrase" (Ctrl-Y to try another way):
 ```
 
-A prompt that cannot switch, such as the approver prompt while one approver is pinned, is written as the label and
+A prompt that cannot switch, such as the approver prompt when only one approver can be asked, is written as the label and
 `: `, as every other prompt is. When stdin is not a terminal the CLI cannot switch, so it writes the label alone, to
 stderr when that is a terminal. The text in
 [§14](iron-vault-specification.md#14-recipients-startup-and-memory), `Tap "Dave YubiKey 3" to approve. Ctrl-Y to try
@@ -350,10 +352,13 @@ another way.`, is the touch form, which arrives with hardware keys ([Later signe
 ### Switching
 
 The [prompt frame](admin-protocol.md#prompt-kind-2) gains a third field, `switchable`, a flag that every prompt
-carries. It is `1` only on an approver prompt while more than one approver is pinned. The CLI may answer a switchable
-prompt with a [switch frame](glossary.md), kind 8 with an empty body, instead of owner input. A switch frame answering
-any other prompt is `unexpected-frame`, and a switch frame with a body is `malformed-frame`. On a switch frame the
-service sends the approver prompt for the next approver in approver order. Nothing typed was sent, so nothing is dropped.
+carries. It is `1` only on an approver prompt when more than one approver can be asked, or on a
+[migration authorization prompt](migration-authorization.md#which-method-is-asked) when more than one source-owner
+method can be asked. The CLI may answer a switchable prompt with a
+[switch frame](glossary.md), kind 8 with an empty body, instead of owner input. A switch frame answering
+any other prompt is `unexpected-frame`, and a switch frame with a body is `malformed-frame`. On a switch frame at
+an approver prompt, the service sends the prompt for the next approver in approver order. Nothing typed was
+sent, so nothing is dropped.
 
 **Ctrl-Y.** For a switchable prompt at a terminal, the CLI sets `c_cc[VEOL]` to Ctrl-Y (`0x19`) for the read, beside
 turning echo off, and the guard that restores echo restores it too. In canonical mode `VEOL` ends a line as Enter does,
@@ -410,7 +415,7 @@ remove an approval signer
   authorize with: any pinned approver
 ```
 
-Labels are written with control characters removed.
+Labels go through the same escaping as in the [prompt text](#prompt-text).
 
 ### The completion notice
 

@@ -168,8 +168,9 @@ consume their versions").
 ### Choosing the signer
 
 The approval state pins one or more approvers ([§14](iron-vault-specification.md#14-recipients-startup-and-memory)),
-and any one of them may approve. Step 2 asks for one, names it by its label, and lets the owner switch to another
-pinned approver before answering, for example `Tap "Dave YubiKey 3" to approve. Ctrl-Y to try another way.` Switching
+and any one of them may approve. Step 2 asks for one, names it by its label, and when more than one approver can be
+asked, lets the owner switch to another before answering, for example
+`Tap "Dave YubiKey 3" to approve. Ctrl-Y to try another way.` Switching
 asks for the next approver; nothing is reserved or signed until one of them authorizes. A wrong answer to one
 approver's prompt ends the approval as `approval-denied`, as a wrong approval passphrase does today: it does not move
 on to another approver, so switching is the owner's choice, never a retry ([open question 15](#open-questions)).

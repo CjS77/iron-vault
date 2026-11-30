@@ -23,8 +23,8 @@ Three rules drive the design:
 approval mechanism" for `replace` and `rm`. In v0 the service proves it like this, inside one exchange:
 
 1. It sends a secret prompt naming the first approver in [approver order](approval-signers.md#approver-order) by its
-   label, `Approval passphrase for "<label>"`, the same prompt `config approve` uses. While more than one approver is
-   pinned the prompt is switchable: a switch frame moves to the next approver in the order, wrapping after the last,
+   label, `Approval passphrase for "<label>"`, the same prompt `config approve` uses. When more than one approver
+   can be asked the prompt is switchable: a switch frame moves to the next approver in the order, wrapping after the last,
    and one prompt deadline covers every switch.
 2. It reads the answered approver's own key envelope, `approver-<approver ID>.age`, and opens it with the passphrase
    (`open_signer_key`), one scrypt run. The key inside must be the answered approver in the approval state the service
