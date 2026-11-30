@@ -731,7 +731,7 @@ other approval.
 |---|---|---|---|
 | `vault.reset-confirmed` | WARN | the owner confirmed, before `reset.unfinished` is written | `vault_id` (an Initialized vault only), `verified`, `initialization` (`initialized`, `unfinished`, `unfinished_import`, `unfinished_reset` or `unrecognized`), `from_state`, `resumes` |
 | `vault.reset` | WARN | the vault is discarded and `reset.unfinished` is removed | `vault_id`, `files`, `foreign` (escaped names, in a [list](#field-rules)), `finish_uncertain` |
-| `vault.reset-failed` | WARN | writing `reset.unfinished` or a removal failed | `step` (`begin`, `remove` or `finish`), `file`, `error_kind`, `removed` |
+| `vault.reset-failed` | WARN | writing `reset.unfinished` or a removal failed | `step` (`begin`, `remove` or `finish`), `error_kind`; `file` when the failure is about a file; `removed` when a file was removed before it |
 
 The lock from Ready or Unavailable raises the existing `service.lock-transition`.
 

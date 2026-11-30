@@ -345,7 +345,7 @@ or config directory, and `lock` does not move it, so the log reaches every event
 |---|---|---|---|
 | `vault.reset-confirmed` | WARN | step 5, before `reset.unfinished` is written | the vault ID when the state was Initialized (`vault_id`), whether it is verified, the initialization state, the service state reset started from (`from_state`), whether this resumes an interrupted reset |
 | `vault.reset` | WARN | step 7, `reset.unfinished` removed | `vault_id`, the store-owned file names removed (`files`), the foreign files kept, each escaped with `display::escaped` as `vault.foreign-file` escapes its `file`, whether the removal of `reset.unfinished` is uncertain |
-| `vault.reset-failed` | WARN | any failure from step 5 on | the step (`begin`, `remove`, `finish`), the file name, the error's fixed kind label (`error_kind`), the names removed before it |
+| `vault.reset-failed` | WARN | any failure from step 5 on | the step (`begin`, `remove`, `finish`), the file name (`file`) when the failure is about a file, the error's fixed kind label (`error_kind`), the names removed before it (`removed`) when there are any |
 
 `vault.reset-confirmed` is written before `reset.unfinished` so that a log write failure, which stops the service,
 stops it with the vault intact. A refusal before step 5 (`wrong-state`, `declined`, `nothing-to-reset`) records only
