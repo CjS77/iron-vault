@@ -5,7 +5,7 @@ use iron_vault_kinds::SecretField;
 use iron_vault_policy::{CredentialKind, CredentialName, Host, Port, RouteName};
 use iron_vault_store::{
     DamagedRecord, DigestPrefix, ErrorKindLabel, InitFailure, InitStep, RecipientEntry, RecipientLabel, RecipientRole, RecordDamage,
-    RecordId, SealError, SharedStateDamage, StateFileName, UnlockError, UtcSecond, VaultId, WriteError,
+    RecordId, ResetStep, SealError, SharedStateDamage, StateFileName, UnlockError, UtcSecond, VaultId, WriteError,
 };
 
 use super::admin::*;
@@ -62,6 +62,46 @@ fn initialization_events_carry_ids_step_labels_and_kinds_only() {
         (Some("3"), Some("identity_mismatch"))
     );
     record_of(InitFailed::TaskEnded, "WARN", &[]);
+}
+
+/// The record of a failed reset that acted on `file` after removing `removed`, checked for exactly `fields`.
+fn reset_failed(file: Option<&str>, removed: &[&str], fields: &[&str]) -> serde_json::Value {
+    let removed: Vec<String> = removed.iter().map(ToString::to_string).collect();
+    let event = ResetFailed {
+        step: ResetStep::Remove,
+        file,
+        error_kind: &ErrorKindLabel::fixed("permission_denied"),
+        removed: &removed,
+    };
+    let record = record_of(event, "WARN", fields);
+    assert_eq!(
+        (record["step"].as_str(), record["error_kind"].as_str()),
+        (Some("remove"), Some("permission_denied"))
+    );
+    record
+}
+
+#[test]
+fn a_reset_failure_with_no_file_and_nothing_removed_leaves_both_fields_out() {
+    reset_failed(None, &[], &["step", "error_kind"]);
+}
+
+#[test]
+fn a_reset_failure_names_its_file_escaped_and_the_files_removed_in_order() {
+    let removed = ["manifest.age", "identity.age"];
+    let record = reset_failed(Some("a\u{202e}b"), &removed, &["step", "file", "error_kind", "removed"]);
+    assert_eq!(
+        (record["file"].as_str(), record["removed"].as_str()),
+        (Some("a\\u{202e}b"), Some("manifest.age,identity.age"))
+    );
+}
+
+#[test]
+fn a_reset_failure_leaves_out_either_field_without_the_other() {
+    let file_only = reset_failed(Some("reset.unfinished"), &[], &["step", "file", "error_kind"]);
+    assert_eq!(file_only["file"], "reset.unfinished");
+    let removed_only = reset_failed(None, &["manifest.age"], &["step", "error_kind", "removed"]);
+    assert_eq!(removed_only["removed"], "manifest.age");
 }
 
 /// A disk failure writing `recipients.age` is labelled like every other init write failure; the rest of the inventory

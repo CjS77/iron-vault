@@ -70,16 +70,17 @@ impl AuditEvent for VaultReset<'_> {
     }
 }
 
-/// `vault.reset-failed`: a step from the write of `reset.unfinished` on failed.
+/// `vault.reset-failed`: a step from the write of `reset.unfinished` on failed. `file` is left out when the failure is not
+/// about a file, and `removed` when no file was removed.
 #[derive(Debug, Clone, Copy)]
 pub struct ResetFailed<'a> {
     /// The step that failed.
     pub step: ResetStep,
-    /// The file it acted on; empty when no file was.
-    pub file: &'a str,
+    /// The file the failure is about, if any.
+    pub file: Option<&'a str>,
     /// Why it failed.
     pub error_kind: &'a ErrorKindLabel,
-    /// The files removed before it failed.
+    /// The files removed before it failed; may be empty.
     pub removed: &'a [String],
 }
 
@@ -91,9 +92,9 @@ impl AuditEvent for ResetFailed<'_> {
             target: AUDIT_TARGET,
             event = Self::NAME.as_str(),
             step = self.step.to_string().as_str(),
-            file = iron_vault_policy::escaped(self.file).as_str(),
+            file = self.file.map(iron_vault_policy::escaped).as_deref(),
             error_kind = self.error_kind.as_str(),
-            removed = self.removed.join(",").as_str(),
+            removed = (!self.removed.is_empty()).then(|| self.removed.join(",")).as_deref(),
             "reset failed",
         );
     }

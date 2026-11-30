@@ -117,12 +117,12 @@ pub fn failure_step(cause: &DiscardFailure) -> ResetStep {
 }
 
 /// Returns the file, if any, and the error kind a failed discard logs.
-fn failure_facts(cause: &DiscardFailure) -> (&str, ErrorKindLabel) {
+fn failure_facts(cause: &DiscardFailure) -> (Option<&str>, ErrorKindLabel) {
     match cause {
-        DiscardFailure::NothingToReset => ("", ErrorKindLabel::fixed("nothing_to_reset")),
-        DiscardFailure::ListStateDir { kind } | DiscardFailure::ListConfigDir { kind } => ("", ErrorKindLabel::from(*kind)),
-        DiscardFailure::NotARegularFile { file } => (file, ErrorKindLabel::fixed("not_a_regular_file")),
-        DiscardFailure::Inspect { file, kind } | DiscardFailure::Io { file, kind, .. } => (file, ErrorKindLabel::from(*kind)),
+        DiscardFailure::NothingToReset => (None, ErrorKindLabel::fixed("nothing_to_reset")),
+        DiscardFailure::ListStateDir { kind } | DiscardFailure::ListConfigDir { kind } => (None, ErrorKindLabel::from(*kind)),
+        DiscardFailure::NotARegularFile { file } => (Some(file), ErrorKindLabel::fixed("not_a_regular_file")),
+        DiscardFailure::Inspect { file, kind } | DiscardFailure::Io { file, kind, .. } => (Some(file), ErrorKindLabel::from(*kind)),
     }
 }
 
@@ -313,4 +313,84 @@ fn nothing_to_reset(scope: &ResetScope) -> ResetRefusal {
         (InitializationState::Uninitialized, _) | (_, None) => "no vault is there; run `iron-vault init` to make one".to_owned(),
         (_, Some(first)) => format!("no vault file is there, only {first}; move it aside, then run `iron-vault init`"),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::ErrorKind;
+
+    use iron_vault_store::WriteStep;
+
+    use super::*;
+    use crate::logging::tests::{capture, parse};
+
+    /// The `step`, `file`, `error_kind` and `removed` that `vault.reset-failed` records for `error`: `None` when the key
+    /// is absent. A null would read as `Some(Null)`.
+    fn logged(error: impl Into<DiscardError>) -> [Option<serde_json::Value>; 4] {
+        let error = error.into();
+        let (file, error_kind) = failure_facts(&error.cause);
+        let event = ResetFailed {
+            step: failure_step(&error.cause),
+            file,
+            error_kind: &error_kind,
+            removed: &error.removed,
+        };
+        let record = parse(&capture(|| event.emit()));
+        ["step", "file", "error_kind", "removed"].map(|key| record.get(key).cloned())
+    }
+
+    fn fields(values: [Option<&str>; 4]) -> [Option<serde_json::Value>; 4] {
+        values.map(|value| value.map(Into::into))
+    }
+
+    #[test]
+    fn a_failure_with_no_file_logs_neither_a_file_nor_removed_files() {
+        let kind = ErrorKind::PermissionDenied;
+        [
+            (DiscardFailure::NothingToReset, "nothing_to_reset"),
+            (DiscardFailure::ListStateDir { kind }, "permission_denied"),
+            (DiscardFailure::ListConfigDir { kind }, "permission_denied"),
+        ]
+        .into_iter()
+        .for_each(|(cause, label)| assert_eq!(logged(cause), fields([Some("begin"), None, Some(label), None])));
+    }
+
+    #[test]
+    fn a_failure_before_the_first_removal_logs_its_file_and_no_removed_files() {
+        let (file, kind) = ("identity.age".to_owned(), ErrorKind::PermissionDenied);
+        let begin = DiscardFailure::Io {
+            step: ResetStep::Begin,
+            file: file.clone(),
+            failed: WriteStep::CreateTemp,
+            kind,
+        };
+        [
+            (DiscardFailure::NotARegularFile { file: file.clone() }, "not_a_regular_file"),
+            (DiscardFailure::Inspect { file, kind }, "permission_denied"),
+            (begin, "permission_denied"),
+        ]
+        .into_iter()
+        .for_each(|(cause, label)| assert_eq!(logged(cause), fields([Some("begin"), Some("identity.age"), Some(label), None])));
+    }
+
+    #[test]
+    fn a_failed_removal_logs_its_file_and_the_files_removed_before_it_if_any() {
+        let failed = |step, removed: &[&str]| DiscardError {
+            cause: DiscardFailure::Io {
+                step,
+                file: "approval.age".to_owned(),
+                failed: WriteStep::Remove,
+                kind: ErrorKind::PermissionDenied,
+            },
+            removed: removed.iter().map(ToString::to_string).collect(),
+        };
+        [(ResetStep::Remove, "remove"), (ResetStep::Finish, "finish")]
+            .into_iter()
+            .for_each(|(step, label)| {
+                let expected = |removed| fields([Some(label), Some("approval.age"), Some("permission_denied"), removed]);
+                assert_eq!(logged(failed(step, &[])), expected(None));
+                let both = failed(step, &["manifest.age", "identity.age"]);
+                assert_eq!(logged(both), expected(Some("manifest.age,identity.age")));
+            });
+    }
 }
