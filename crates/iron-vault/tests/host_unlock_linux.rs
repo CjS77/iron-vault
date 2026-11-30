@@ -10,7 +10,6 @@
 //! This file is its own test binary: `init`'s `locked_service` writes `vault.host-unlock` records into the same shared
 //! log buffer, and these tests count those records exactly, so sharing a binary with the lifecycle tests would skew them.
 
-#![cfg(target_os = "linux")]
 // Test helpers outside `#[test]` functions: a failed setup step should stop the test where it happened.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 

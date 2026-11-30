@@ -4,8 +4,6 @@
 //! envelopes, adding a key needs the vault passphrase even while Ready, and no secret reaches the log. The per-command
 //! suites (`recipient_*_linux.rs`) cover each command's exchange; these tests cover the promises that need them together.
 
-#![cfg(target_os = "linux")]
-
 use crate::common;
 
 use std::collections::BTreeMap;

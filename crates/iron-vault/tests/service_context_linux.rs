@@ -9,7 +9,6 @@
 //! Each test builds a vault and an approval state in a temporary state directory and approves a config through the
 //! approval transaction, then releases both locks so the service takes them. The service account is the test's own uid.
 
-#![cfg(target_os = "linux")]
 // Test helpers outside `#[test]` functions: a failed setup step should stop the test where it happened.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 

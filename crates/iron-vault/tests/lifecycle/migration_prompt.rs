@@ -4,8 +4,6 @@
 //! authorization, and every refusal gets its error code, retires the challenge, records one closing audit event, and
 //! counts against the passphrase attempt limit only when it shows a wrong guess.
 
-#![cfg(target_os = "linux")]
-
 use crate::common;
 
 use std::fs;

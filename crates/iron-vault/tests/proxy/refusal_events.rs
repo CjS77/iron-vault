@@ -3,8 +3,6 @@
 //! refusal event with `wrong_passphrase` (design/admin-protocol.md; design/audit-logging.md): `config.approval-refused`
 //! with the config's digest for `config approve`, and `vault.presence-refused` without one for `rm`.
 
-#![cfg(target_os = "linux")]
-
 use crate::common;
 
 use common::approval_harness::{

@@ -7,7 +7,6 @@
 //! The destination runs the development profile with the test's own account as its service account, except where a test
 //! asks for another profile. Each import runs scrypt at 256 MiB twice, so one test runs at a time.
 
-#![cfg(target_os = "linux")]
 // Test helpers outside `#[test]` functions: a failed setup step should stop the test where it happened.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 

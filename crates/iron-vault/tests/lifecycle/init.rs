@@ -8,8 +8,6 @@
 //! is the admin principal. The store seals at the real work factor. Every test's log goes to one captured buffer at
 //! TRACE, which must never hold a passphrase, a secret or a recovery key.
 
-#![cfg(target_os = "linux")]
-
 use crate::common;
 
 use std::fs;

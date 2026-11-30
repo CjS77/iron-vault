@@ -2,8 +2,6 @@
 //! `approver list` over a real admin socket (design/approval-signers.md, "`approver list`"): the approvers in approver
 //! order, the marker on the signer of the active approval, and the refusal outside Ready.
 
-#![cfg(target_os = "linux")]
-
 use crate::common;
 
 use std::path::Path;

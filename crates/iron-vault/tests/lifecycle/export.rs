@@ -4,8 +4,6 @@
 //! export passphrase; every other ending leaves no bundle and no partial file, and no secret reaches a file, the output
 //! or the log.
 
-#![cfg(target_os = "linux")]
-
 use crate::common;
 
 use std::collections::BTreeMap;

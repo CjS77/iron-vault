@@ -8,7 +8,6 @@
 //! activation, and a config that removes the setting. Directories are checked by their leaf only, since a temp
 //! directory's ancestors pass no log directory rule.
 
-#![cfg(target_os = "linux")]
 // Test helpers outside `#[test]` functions: a failed setup step should stop the test where it happened.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 

@@ -18,8 +18,6 @@
 //! through the public API; release check 2 in `design/v0-acceptance.md` names the tests that show the final check
 //! refusing one.
 
-#![cfg(target_os = "linux")]
-
 use crate::common;
 
 use std::cell::RefCell;

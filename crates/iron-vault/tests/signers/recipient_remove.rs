@@ -3,8 +3,6 @@
 //! (`design/recipients.md`, "`recipient remove <age1…>`"): the removal of an enrolled recipient, the refusals that come
 //! before any prompt, the owner presence that must follow the summary, and the sentence about old copies.
 
-#![cfg(target_os = "linux")]
-
 use crate::common;
 
 use std::collections::BTreeMap;

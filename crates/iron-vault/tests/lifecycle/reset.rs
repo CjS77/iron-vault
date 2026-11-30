@@ -3,8 +3,6 @@
 //! design/reset.md): the confirmation, the lock-first withdrawal, the discard and the state it leaves, the refusals that
 //! remove nothing, and the audit log.
 
-#![cfg(target_os = "linux")]
-
 use crate::common;
 
 use std::collections::BTreeMap;

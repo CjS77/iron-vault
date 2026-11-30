@@ -4,8 +4,6 @@
 //! The test runs in its own binary: it forks, and a forked child shares the parent's open lock fds until it execs, so
 //! a test in the same process that dropped and retook a state-directory lock in that window would find it held.
 
-#![cfg(target_os = "linux")]
-
 use std::process::Command;
 
 use rustix::process::{Resource, Rlimit, dumpable_behavior, getrlimit, setrlimit};

@@ -4,10 +4,6 @@
 //!
 //! This is the one test file that builds a reqwest client of its own, because its subject is the default policy that
 //! `UpstreamClient::new` replaces; `upstream_construction.rs` exempts it by name. The client carries no credential.
-//!
-//! Linux only: the test upstream terminates TLS with `tokio-rustls`, which this crate depends on only on Linux.
-
-#![cfg(target_os = "linux")]
 
 use crate::common;
 

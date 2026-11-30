@@ -2,8 +2,6 @@
 //! `status` reports the recovery check record in every form (design/recovery.md, "Status"), read from disk on each call
 //! with the service's own clock.
 
-#![cfg(target_os = "linux")]
-
 use crate::common;
 
 use std::fs;

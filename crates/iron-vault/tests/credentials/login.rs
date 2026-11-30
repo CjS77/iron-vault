@@ -6,8 +6,6 @@
 //! the code, the verifier, a token or the client secret. Last, the account a login wrote is refreshed through the
 //! service's own token slots, which write the rotated refresh token into its vault.
 
-#![cfg(target_os = "linux")]
-
 use crate::common;
 
 use std::fs;

@@ -6,7 +6,6 @@
 //! Each test uses the `config approve` harness: a vault holding `fx_key`, used by the route `fx`, with a software
 //! approver sealed under [`APPROVAL_PASSPHRASE`].
 
-#![cfg(target_os = "linux")]
 // Test helpers outside `#[test]` functions: a failed setup step should stop the test where it happened.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 

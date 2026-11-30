@@ -15,8 +15,6 @@
 //! import tests; `approver add --kind tpm`, which writes a TPM key blob and no `age` file, so it is outside this check;
 //! and the Compose host unlock enrolment, which needs a TPM and is on the `root + VM` checks.
 
-#![cfg(target_os = "linux")]
-
 use crate::common;
 
 use std::fs;

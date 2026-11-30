@@ -7,8 +7,6 @@
 //! the service starts. The service reaches Ready from the known vault identity, without reading those envelopes, so a
 //! test can plant another vault's envelopes under a Ready service.
 
-#![cfg(target_os = "linux")]
-
 use crate::common;
 
 use std::fs;

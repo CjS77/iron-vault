@@ -3,8 +3,6 @@
 //! (`design/recipients.md`, "`recipient list`"): the two entries `init` enrols, the refusal outside Ready, and a damaged
 //! inventory, which is reported by its code and label and leaves every file as it was.
 
-#![cfg(target_os = "linux")]
-
 use crate::common;
 
 use std::fs;

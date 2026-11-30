@@ -2,7 +2,6 @@
 //! `status` lists each approved listener that did not open, with a fixed reason (specification §15, §16;
 //! `design/admin-protocol.md#status`), and an approval that fixes or removes the listener clears the entry.
 
-#![cfg(target_os = "linux")]
 // Test helpers outside `#[test]` functions: a failed setup step should stop the test where it happened.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 

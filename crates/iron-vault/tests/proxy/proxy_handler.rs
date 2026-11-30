@@ -5,8 +5,6 @@
 //! The service account is the test's own uid, and the caller authenticates with a token in a dedicated header, so an
 //! upstream echoing that header back is the case the relay must strip.
 
-#![cfg(target_os = "linux")]
-
 use crate::common;
 
 use std::sync::Arc;

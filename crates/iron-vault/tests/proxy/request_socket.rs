@@ -3,8 +3,6 @@
 //! stale and foreign files at the path, and the admin socket's path. The service account
 //! is the test's own uid.
 
-#![cfg(target_os = "linux")]
-
 use std::fs;
 use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt, symlink};
 use std::path::PathBuf;

@@ -14,7 +14,6 @@
 //! The subscriber is the process-wide default. One test runs the HTTP/1.1 session and then the HTTP/2 session, because a
 //! global default can be installed once per process.
 
-#![cfg(target_os = "linux")]
 // Test helpers outside `#[test]` functions: a failed setup step should stop the test where it happened.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 

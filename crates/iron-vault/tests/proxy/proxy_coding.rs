@@ -5,8 +5,6 @@
 //!
 //! The upstream's bodies echo the key, so each test shows the scrubber saw the decoded bytes.
 
-#![cfg(target_os = "linux")]
-
 use crate::common;
 
 use std::io::{Read, Write};

@@ -7,7 +7,6 @@
 //! starts, `fx_key` is rewritten as a version 1 file under its record ID. Every test logs into one captured buffer, so
 //! each reads only the records naming its own record ID, which is random.
 
-#![cfg(target_os = "linux")]
 // Test helpers outside `#[test]` functions: a failed setup step should stop the test where it happened.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 

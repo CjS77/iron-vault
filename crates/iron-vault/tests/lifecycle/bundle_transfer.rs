@@ -2,8 +2,6 @@
 //! Bundle data frames over the admin server's exchange (`design/migration-bundle.md`, "Transfer"): the service sends a
 //! bundle and receives one, and each frame and the whole transfer have a deadline.
 
-#![cfg(target_os = "linux")]
-
 use std::io;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;

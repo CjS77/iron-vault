@@ -10,8 +10,6 @@
 //!
 //! The vault and its approver come from [`Fixture`], built through the store rather than `init`.
 
-#![cfg(target_os = "linux")]
-
 use crate::common;
 
 use std::net::Ipv4Addr;

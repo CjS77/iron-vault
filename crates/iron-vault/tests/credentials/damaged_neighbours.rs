@@ -22,8 +22,6 @@
 //! the same commands under a protected install, which needs root. Both reach the same vault writes as the software
 //! approver and the development profile used here.
 
-#![cfg(target_os = "linux")]
-
 use crate::common;
 
 use std::collections::BTreeMap;

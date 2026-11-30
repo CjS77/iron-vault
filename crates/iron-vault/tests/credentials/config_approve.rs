@@ -7,8 +7,6 @@
 //! [`APPROVAL_PASSPHRASE`], and approves the base config through the store, then releases both locks so the service
 //! takes them. The service account is the test's own uid.
 
-#![cfg(target_os = "linux")]
-
 use crate::common;
 
 use std::fs;

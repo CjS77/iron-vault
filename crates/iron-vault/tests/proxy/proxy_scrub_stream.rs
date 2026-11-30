@@ -3,8 +3,6 @@
 //! response compatibility"): a caller on the Unix request socket, the real request server and pipeline, and a test
 //! upstream that sends scripted chunks, as HTTP/1.1 chunks or as HTTP/2 DATA frames. `design/secret-handling.md` quotes the numbers the measuring tests print.
 
-#![cfg(target_os = "linux")]
-
 use crate::common;
 
 use std::sync::Arc;

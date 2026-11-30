@@ -5,8 +5,6 @@
 //! The harness serves one snapshot; a test builds another with [`Proxy::snapshot`] and swaps it in through the holder, the
 //! way the config check will.
 
-#![cfg(target_os = "linux")]
-
 use crate::common;
 
 use std::sync::Arc;

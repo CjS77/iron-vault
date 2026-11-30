@@ -3,10 +3,6 @@
 //!
 //! Each test sends a checked request built through the public policy API and asserts on what the upstream actually
 //! received, not on the request the client was given.
-//!
-//! Linux only: the test upstream terminates TLS with `tokio-rustls`, which this crate depends on only on Linux.
-
-#![cfg(target_os = "linux")]
 
 use crate::common;
 

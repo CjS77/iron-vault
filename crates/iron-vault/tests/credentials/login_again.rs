@@ -5,8 +5,6 @@
 //! `replace` refuse a client record an account record names, even one that needs login. An approval summary shows the
 //! verified account a route reaches through an account record.
 
-#![cfg(target_os = "linux")]
-
 use crate::common;
 
 use std::collections::BTreeSet;

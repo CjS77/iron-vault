@@ -5,7 +5,7 @@
 //! Development builds only: a protected build refuses to start as any account but `iron-vault` before its log opens, which
 //! `deployment_profile.rs` covers. The log destination code is the same in both profiles.
 
-#![cfg(all(target_os = "linux", feature = "dev-mode"))]
+#![cfg(feature = "dev-mode")]
 
 use std::fs::File;
 use std::os::unix::fs::MetadataExt;

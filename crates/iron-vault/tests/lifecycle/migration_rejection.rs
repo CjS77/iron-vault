@@ -24,8 +24,6 @@
 //! | attempt limit (*export*)                    | `the_attempt_limit_applies_after_repeated_wrong_passphrases`                      |
 //! | no typed secret in the log (*export*)       | `no_typed_secret_reaches_the_log`                                                 |
 
-#![cfg(target_os = "linux")]
-
 use crate::common;
 
 use std::sync::Arc;

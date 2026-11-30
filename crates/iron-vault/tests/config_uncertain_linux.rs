@@ -6,7 +6,6 @@
 //! A filesystem fails the state-directory fsync after the Nth rename of `approval.age` since it was armed. Every test
 //! logs into one captured buffer, so the tests take turns and each reads only the records written during its own run.
 
-#![cfg(target_os = "linux")]
 // Test helpers outside `#[test]` functions: a failed setup step should stop the test where it happened.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 

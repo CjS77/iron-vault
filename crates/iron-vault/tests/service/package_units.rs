@@ -6,8 +6,6 @@
 //! `tmpfiles.d` are checked by running the service's own trusted-path rules over a directory with that owner and
 //! mode, so the two cannot drift apart.
 
-#![cfg(target_os = "linux")]
-
 use std::fs;
 use std::path::{Path, PathBuf};
 

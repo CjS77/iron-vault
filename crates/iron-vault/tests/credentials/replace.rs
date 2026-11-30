@@ -7,8 +7,6 @@
 //! Each test uses the `config approve` harness: a vault holding `fx_key`, used by the route `fx` that the caller `agent`
 //! is granted, with a software approver sealed under [`APPROVAL_PASSPHRASE`].
 
-#![cfg(target_os = "linux")]
-
 use crate::common;
 
 use std::fs;

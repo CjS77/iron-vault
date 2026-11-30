@@ -10,8 +10,6 @@
 //! The first two tests serve a snapshot from [`Proxy`], whose buckets start full; the last three run the service from
 //! [`Fixture`], whose buckets start empty at each config check, as a real service's do.
 
-#![cfg(target_os = "linux")]
-
 use crate::common;
 
 use std::collections::BTreeSet;

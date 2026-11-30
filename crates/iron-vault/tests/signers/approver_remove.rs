@@ -3,8 +3,6 @@
 //! retiring a signer with its own passphrase, the refusals before any prompt, step 3's read-back, and a key file that
 //! cannot be deleted.
 
-#![cfg(target_os = "linux")]
-
 use crate::common;
 
 use std::collections::BTreeMap;

@@ -3,7 +3,6 @@
 //! service generates the key and shows it once, enrols it only after the owner confirms and authorizes, and the old recovery
 //! key can then be removed.
 
-#![cfg(target_os = "linux")]
 // Test helpers outside `#[test]` functions: a failed setup step should stop the test where it happened.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 

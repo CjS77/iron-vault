@@ -5,8 +5,6 @@
 //!
 //! The harness runs on a current-thread runtime, so the log captured on the test's thread holds every record.
 
-#![cfg(target_os = "linux")]
-
 use crate::common;
 
 use std::collections::BTreeSet;

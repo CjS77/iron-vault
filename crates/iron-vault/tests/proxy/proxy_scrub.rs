@@ -5,8 +5,6 @@
 //! The credential is Basic so one body can echo three of its forms at once: the password as stored, the `Basic` token
 //! and the URL-encoded password. The password holds `/`, `+` and `=`, so its URL-encoded form differs from it.
 
-#![cfg(target_os = "linux")]
-
 use crate::common;
 
 use std::time::Duration;

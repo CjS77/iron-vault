@@ -5,10 +5,6 @@
 //! The HTTP/1.1 tests in `upstream_client.rs` cover the rest of the client; these cover what only HTTP/2 has:
 //! `:authority`, HPACK's never-indexed literals, failures signalled by RST_STREAM and GOAWAY, and that a request the
 //! upstream refused unprocessed is not re-sent (implementation spec §1).
-//!
-//! Linux only: the test upstream terminates TLS with `tokio-rustls`, which this crate depends on only on Linux.
-
-#![cfg(target_os = "linux")]
 
 use crate::common;
 

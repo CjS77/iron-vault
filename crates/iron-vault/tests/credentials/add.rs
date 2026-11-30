@@ -7,8 +7,6 @@
 //! Each test builds a vault holding `fx_key`, pins a software approver whose key is sealed in its approver key envelope, and
 //! approves the base config through the store, then releases both locks so the service takes them.
 
-#![cfg(target_os = "linux")]
-
 use crate::common;
 
 use std::ffi::OsString;

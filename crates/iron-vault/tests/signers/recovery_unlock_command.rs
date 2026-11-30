@@ -6,8 +6,6 @@
 //! The log buffer is shared by every test of this binary, so each test checks only the records its own refusal produces,
 //! and every passphrase and key here is unique to this file.
 
-#![cfg(target_os = "linux")]
-
 use crate::common;
 
 use std::fs;

@@ -6,8 +6,6 @@
 //! The log buffer is shared by every test of this binary, so each test finds its own records by its vault ID, its new
 //! recipient key, or a refusal label only it produces.
 
-#![cfg(target_os = "linux")]
-
 use crate::common;
 
 use std::ffi::OsString;

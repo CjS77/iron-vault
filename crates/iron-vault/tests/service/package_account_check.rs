@@ -6,8 +6,6 @@
 //! test reads the host's account files or needs root. The baseline is the account `systemd-sysusers` creates from the
 //! package's `sysusers.d` line; each failing case changes one attribute of it.
 
-#![cfg(target_os = "linux")]
-
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};

@@ -5,8 +5,6 @@
 //! Here, the upstream TLS failures through the proxy and the approval that refuses a plain-HTTP listener off loopback.
 //! The listener failures at service start are in `service_context_linux.rs`, beside its `assert_safe_state`.
 
-#![cfg(target_os = "linux")]
-
 use crate::common;
 
 use common::approval_harness::{APPROVAL_PASSPHRASE, Fixture, approve, get, versions};

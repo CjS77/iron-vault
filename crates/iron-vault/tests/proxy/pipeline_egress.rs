@@ -13,8 +13,6 @@
 //! and `every_variant_has_its_status_body_and_headers` in `src/pipeline/tests/refusal.rs` (K-100), and by the
 //! `a_host_other_than_the_upstreams_is_refused` family in `iron-vault-policy/src/final_check/tests.rs`.
 
-#![cfg(target_os = "linux")]
-
 use crate::common;
 
 use std::sync::Arc;

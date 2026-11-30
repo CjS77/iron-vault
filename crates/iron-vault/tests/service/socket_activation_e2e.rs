@@ -7,7 +7,7 @@
 //! here. The test skips, printing why, when `systemd-socket-activate` is not on `PATH` or the build tree is not a
 //! trusted path (the service refuses to run from a directory other accounts can write).
 
-#![cfg(all(target_os = "linux", feature = "dev-mode"))]
+#![cfg(feature = "dev-mode")]
 
 use crate::common;
 

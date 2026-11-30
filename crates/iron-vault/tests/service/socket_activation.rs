@@ -3,8 +3,6 @@
 //! socket type, whether it listens, its exact local address, and for a Unix socket its directory. The service account
 //! is the test's own uid.
 
-#![cfg(target_os = "linux")]
-
 use std::fs;
 use std::net::{SocketAddr, TcpListener, UdpSocket};
 use std::os::fd::AsFd;

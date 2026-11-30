@@ -4,8 +4,6 @@
 //! healthy recovery path is, an overdue recovery check or a broken independence rule is a fact in the result, and the
 //! command spawns no process.
 
-#![cfg(target_os = "linux")]
-
 use crate::common;
 
 use std::fs;

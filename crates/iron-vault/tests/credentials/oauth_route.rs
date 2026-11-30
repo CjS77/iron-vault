@@ -10,8 +10,6 @@
 //! with Basic client authentication signs in and refreshes. Nothing the caller, the owner or the log sees holds a code,
 //! verifier, token or client secret.
 
-#![cfg(target_os = "linux")]
-
 use crate::common;
 
 use std::net::{Ipv4Addr, SocketAddr};

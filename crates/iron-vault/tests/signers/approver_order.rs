@@ -5,8 +5,6 @@
 //! The vault pins `init`'s approver, labelled `approval passphrase`, and a `second` approver enrolled after it with a
 //! passphrase of its own.
 
-#![cfg(target_os = "linux")]
-
 use crate::common;
 
 use std::fs;

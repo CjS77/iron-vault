@@ -5,12 +5,8 @@
 //! `UpstreamClient::for_provider_tests`, a `test-support` constructor that trusts the test CA and takes a short timeout.
 //! The tests of trust itself use the clients the service builds, through `UpstreamClient::new`.
 //!
-//! Linux only: the test upstream terminates TLS with `tokio-rustls`, which this crate depends on only on Linux.
-//!
 //! [pr]: ../../../../design/oauth.md#provider-requests
 //! [f]: ../../../../design/oauth.md#failures
-
-#![cfg(target_os = "linux")]
 
 use crate::common;
 

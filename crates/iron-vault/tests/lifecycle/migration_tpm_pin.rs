@@ -16,8 +16,6 @@
 //! ```
 //! `IRON_VAULT_TPM_SIGNER` names the helper binary when it is not `target/debug/iron-vault-tpm-signer`.
 
-#![cfg(target_os = "linux")]
-
 use crate::common;
 
 use std::path::PathBuf;

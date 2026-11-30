@@ -6,8 +6,6 @@
 //! Each test runs the `config approve` harness with its passwd file in the fixture directory, rewritten while the
 //! service runs.
 
-#![cfg(target_os = "linux")]
-
 use crate::common;
 
 use std::fs;

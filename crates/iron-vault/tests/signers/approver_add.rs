@@ -3,8 +3,6 @@
 //! software approver that then approves a config, the refusals before any prompt, owner presence that only a pinned
 //! approver can give, the new passphrase's rules, step 3's read-back and orphan sweep, and a log with no passphrase.
 
-#![cfg(target_os = "linux")]
-
 use crate::common;
 
 use std::collections::BTreeMap;

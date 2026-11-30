@@ -6,8 +6,6 @@
 //! Each test starts from the `config approve` harness: a vault holding `fx_key`, used by the route `fx`, plus an
 //! `old_key` that no route uses.
 
-#![cfg(target_os = "linux")]
-
 use crate::common;
 
 use std::fs;

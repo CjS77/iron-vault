@@ -15,8 +15,6 @@
 //! so the account running the test and the binary is the admin principal. Each test checks the manifest bytes and the
 //! requests the upstreams received, and ends by scanning every run of the binary and the service log for secrets.
 
-#![cfg(target_os = "linux")]
-
 use crate::common;
 
 use std::fs;

@@ -8,8 +8,6 @@
 //! component the test creates is checked exactly as collected. Cases that need root-owned files are covered by the
 //! pure rule tests.
 
-#![cfg(target_os = "linux")]
-
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};

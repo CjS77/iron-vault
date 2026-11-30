@@ -12,8 +12,6 @@
 //! design/config-approval.md. They print a table of call against outcome (`cargo test -- --nocapture`), which the
 //! design document reproduces.
 
-#![cfg(target_os = "linux")]
-
 use crate::common;
 
 use std::fs;

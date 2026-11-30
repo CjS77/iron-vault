@@ -2,8 +2,6 @@
 //! The CLI binary end to end against an in-process admin server on a temporary socket, reached with `--admin-socket`:
 //! its output, its exit codes and the hints it gives. The service account is the test's own uid.
 
-#![cfg(target_os = "linux")]
-
 use std::fs;
 use std::io::{Read, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};

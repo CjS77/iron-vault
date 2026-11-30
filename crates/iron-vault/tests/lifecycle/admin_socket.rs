@@ -2,8 +2,6 @@
 //! The admin socket end to end, as the unprivileged test user: binding, the peer check, one exchange per connection,
 //! the limits and shutdown. The service account is the test's own uid.
 
-#![cfg(target_os = "linux")]
-
 use std::fs;
 use std::future;
 use std::io;

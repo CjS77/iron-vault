@@ -11,8 +11,6 @@
 //! Each step's own calls are held to [`assert_trace_properties`] once it has reported success, so a rename whose
 //! directory only a later command happens to fsync still fails.
 
-#![cfg(target_os = "linux")]
-
 use crate::common;
 
 use std::cell::Cell;

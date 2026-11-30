@@ -4,8 +4,6 @@
 //! sends scripted, already compressed chunks. `design/secret-handling.md` ("Compressed responses") quotes the numbers
 //! the measuring tests print. The refused codings are covered in `proxy_coding.rs`.
 
-#![cfg(target_os = "linux")]
-
 use crate::common;
 
 use std::io::{Read, Write};

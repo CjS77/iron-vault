@@ -6,8 +6,6 @@
 //! Each test enrols a fresh recovery key in the harness vault's `identity.age`. The log buffer is shared by every test of
 //! this binary, so each test finds its own records by its vault ID, and every key is unique.
 
-#![cfg(target_os = "linux")]
-
 use crate::common;
 
 use std::ffi::OsString;

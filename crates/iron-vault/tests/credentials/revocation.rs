@@ -6,8 +6,6 @@
 //! failed command. A change that commits but does not settle in Ready sends nothing and tells the owner to revoke. The
 //! same account through the same client is never revoked.
 
-#![cfg(target_os = "linux")]
-
 use crate::common;
 
 use std::fs;

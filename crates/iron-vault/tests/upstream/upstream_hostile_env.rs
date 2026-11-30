@@ -10,10 +10,6 @@
 //! sends one checked request through `UpstreamClient` and prints the outcome on stdout; the parent owns the mock servers.
 //! Every case runs once with a credential marker in a header slot and once with another in a query slot, and the
 //! child's stdout and stderr must contain neither marker.
-//!
-//! Linux only: the mock upstream terminates TLS with `tokio-rustls`, which this crate depends on only on Linux.
-
-#![cfg(target_os = "linux")]
 
 use crate::common;
 

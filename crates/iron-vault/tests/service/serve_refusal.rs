@@ -6,7 +6,7 @@
 //! build's scratch directory, which is not below a shared sticky directory such as `/tmp`. Only a development build has
 //! that profile.
 
-#![cfg(all(target_os = "linux", feature = "dev-mode"))]
+#![cfg(feature = "dev-mode")]
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;

@@ -8,8 +8,6 @@
 //! socket in the source's directory and its route forwards to the source's test upstream. Each import runs scrypt at
 //! 256 MiB twice, so one test runs at a time.
 
-#![cfg(target_os = "linux")]
-
 use crate::common;
 
 use std::fs;

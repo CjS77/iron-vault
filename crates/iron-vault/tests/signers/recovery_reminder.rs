@@ -5,8 +5,6 @@
 //! The log buffer is shared by every test of this binary and a reminder names no vault, so each test starts its clock at
 //! a time of its own and finds its records by the times they report.
 
-#![cfg(target_os = "linux")]
-
 use crate::common;
 
 use std::fs;

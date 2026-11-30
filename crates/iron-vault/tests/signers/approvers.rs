@@ -4,8 +4,6 @@
 //! approver passphrase and key file comes from `init` or `approver add`. Each command's own tests cover its exchange and
 //! refusals.
 
-#![cfg(target_os = "linux")]
-
 use crate::common;
 
 use std::collections::BTreeMap;

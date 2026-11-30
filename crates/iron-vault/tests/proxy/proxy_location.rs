@@ -3,8 +3,6 @@
 //! request server and pipeline, an FX route with a query slot and a Brave route with a header slot, each in front of a
 //! recording TLS test upstream (specification §8, §11, §15).
 
-#![cfg(target_os = "linux")]
-
 use crate::common;
 
 use common::mock_upstream::{MockUpstream, Reply, TestCa};

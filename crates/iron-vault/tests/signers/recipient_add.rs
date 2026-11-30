@@ -3,8 +3,6 @@
 //! (`design/recipients.md`, "`recipient add <age1…>`"; `design/migration-authorization.md`, "Admin exchange"). The key is
 //! enrolled only after a fresh vault passphrase; every other ending leaves `identity.age` and the inventory as they were.
 
-#![cfg(target_os = "linux")]
-
 use crate::common;
 
 use std::fs;
