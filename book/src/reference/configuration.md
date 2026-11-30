@@ -397,8 +397,8 @@ dot segments. A trailing slash is dropped. The port defaults to 443.
 
 `credential` names a credential in the vault, which you stored with `iron-vault add`. The origins given to `add` are
 kept inside the encrypted credential record. Activation refuses a route whose upstream is not one of them, so a config
-change can never send an existing key to a new host. Only `iron-vault replace` changes the origins, or
-`iron-vault login` for an OAuth account record.
+change can never send an existing key to a new host. Only `iron-vault replace`, or `iron-vault login` for an OAuth
+account record, changes the origins.
 
 ```text
 route venice uses credential venice, which the vault does not hold

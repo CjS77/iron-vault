@@ -99,8 +99,8 @@ impl<F: StoreFs + Send + Sync + 'static> Replace<F> {
 
 /// Returns `true` if and only if the current record is an OAuth account record that loaded. Only `login` and `rm` hand
 /// back the grant they abandon, so a `replace` would drop this one's refresh token without revoking it. A damaged record
-/// has no summary and its grant cannot be read, so `replace` may repair it. The check is not part of the plan because
-/// `login` plans a replace of an account record too.
+/// did not load at the last config check, so it has no summary and `replace` may repair it. The check is not part of the
+/// plan because `login` plans a replace of an account record too.
 fn replaces_account(summary: &VaultChangeSummary) -> bool {
     let current = summary.current().summary.as_ref();
     current.is_some_and(|current| current.kind == CredentialKind::OAuthRefresh)

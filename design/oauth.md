@@ -211,8 +211,8 @@ enrollment](#client-enrollment)).
 The access token is never in a record. Only `login` creates or replaces an account record: `add` and `replace`
 refuse kind `oauth_refresh`. `replace` also refuses a name that holds an account record that loaded, whether it is
 healthy, needs login or is unusable: only `login` and `rm` hand back the grant they abandon, so a `replace` would drop
-the refresh token without revoking it. A damaged account record's grant can't be read, so `replace` may still repair it
-([credential-commands.md](credential-commands.md#vault-change-check)).
+the refresh token without revoking it. A damaged account record did not load at the last config check, so `replace` may
+still repair it ([credential-commands.md](credential-commands.md#vault-change-check)).
 
 **Updates in place.** A refresh stores a new refresh token or sets or clears the refresh marker by writing the account
 record again under its own record ID, with no owner present ([Rotating refresh](#rotating-refresh)). The vault allows
