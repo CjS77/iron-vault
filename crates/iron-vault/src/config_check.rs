@@ -161,7 +161,9 @@ pub enum CheckFailure {
     /// file's cause class, since the owner's fix is permissions or the disk and not the publish.
     #[error("{}", recovery_status(.0))]
     Recovery(ApprovalRecoveryError),
-    /// The approved config is not servable: it does not parse, validate or activate, or its parts cannot form a snapshot.
+    /// The approved config cannot be served: it does not parse, validate or activate, the built-in upstream client cannot be
+    /// built, its parts cannot form a snapshot, the host's account list cannot be read, or the log destination it chooses
+    /// cannot be opened or verified.
     #[error("policy invalid: config invalid")]
     Config(InvalidConfig),
     /// The check's task ended without a result: it panicked, or the runtime is shutting down. Nothing was checked, so
@@ -241,8 +243,9 @@ impl CheckFailure {
         UnavailableReason::from_failure(self.failure())
     }
 
-    /// The fixed status text: the `503` category and, after a colon, which part of the check failed. Never names a
-    /// config byte, a path or a secret.
+    /// The fixed status text: the `503` category and, after a colon, a broad category of failure. Several failures can
+    /// share one text, so it need not say which part of the check failed; [`detail`](Self::detail) is more specific. Never
+    /// names a config byte, a path or a secret.
     pub fn status(&self) -> String {
         self.to_string()
     }

@@ -167,10 +167,16 @@ the type has no other constructor. That is how a missing authorization fails.
 A source-owner method is a way to prove authority over the vault identity through a factor already enrolled for this
 vault. It is a trait, so `export` and `recipient add` do not depend on which factor the owner uses. Each method gives:
 
-- a stable label, recorded in the audit events' `method` field;
-- the prompt it needs: its label, and whether the input is secret;
+- `label`, a stable label recorded in the audit events' `method` field;
+- `approver`, the pinned approver whose key proves the challenge, recorded as `approver_id`, or none for a method that
+  uses no approver's key;
+- `attempt_limited`, whether the passphrase attempt limit bounds the method. Only the vault passphrase is bounded by it;
 - `prove`, which takes the challenge and the owner's input and either succeeds or refuses. It refuses with an owner
-  refusal (a wrong secret, or a factor that is not this vault's) or as unavailable (the factor cannot be checked).
+  refusal (a wrong secret or PIN, or a factor that is not this vault's), as unavailable (the factor cannot be checked),
+  or, for the TPM method, as locked out.
+
+A method does not supply its prompt. The admin exchange that `export` and `recipient add` share builds it, with the
+label for the method it is asking, and always makes it secret.
 
 | Method | Label | Phase | The service proves the challenge by |
 |---|---|---|---|

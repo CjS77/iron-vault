@@ -5,7 +5,8 @@
 //! proof to a [`MigrationAuthorization`].
 //!
 //! `export` and `recipient add` depend only on [`SourceOwnerMethod`], so a later factor, such as a YubiKey touch, arrives
-//! as one more method without a change to either command. v0 has two: the vault passphrase
+//! as one more method without a change to either command. The method also needs an [`AskableMethod`] variant, and a
+//! prompt label in the admin exchange, which builds every method's prompt. v0 has two: the vault passphrase
 //! (`VaultPassphraseMethod`) and a `tpm` approver's TPM approval PIN (`TpmApprovalPinMethod`). Step 6 of the admin
 //! exchange offers them as [`AskableMethod`]s, and `prove_challenge` runs the one the owner answered.
 
