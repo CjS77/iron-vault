@@ -3,8 +3,6 @@
 //! (`design/recipients.md`, "Audit events"). A dropped caller is what `abort_all` leaves at shutdown: the change still
 //! runs to its end, so its event must be recorded too, and exactly once.
 
-#![cfg(target_os = "linux")]
-
 use crate::common;
 
 use std::ffi::{OsStr, OsString};
