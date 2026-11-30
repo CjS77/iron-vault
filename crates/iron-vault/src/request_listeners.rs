@@ -225,9 +225,9 @@ impl RequestListeners {
     ///
     /// A kept listener is checked again against its verified configuration: the plain-HTTP-off-loopback rule, its socket
     /// as an adopted socket is, and its TLS files, read again through their trusted-path rules. Only then does it take
-    /// that configuration, so it holds no certificate or key the unverified or previous config chose. Each verified
-    /// listener not kept is adopted from `passed`, or else bound. One that fails is left out, its socket closed, and its
-    /// error returned.
+    /// that configuration, so it holds no certificate or key the unverified or previous config chose. One that fails a
+    /// check is closed. Each verified listener not kept is adopted from `passed`, or else bound. Every listener that
+    /// fails is left out and its error returned.
     ///
     /// The caller must close the connections of every listener not in [`Rebuilt::unchanged`] before it accepts again.
     pub fn rebuild(self, listeners: &BTreeMap<ListenerName, ListenerConfig>, paths: &ServicePaths, passed: &mut PassedSockets) -> Rebuilt {
