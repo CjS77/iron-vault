@@ -227,7 +227,8 @@ pub enum AdminRequest {
     /// Discards the vault and the config after a confirmation typed at a terminal; allowed in Locked, Ready and
     /// Unavailable. No arguments. Command ID 21.
     Reset,
-    /// Checks that a retired machine's recipient key is no longer enrolled; Ready only, and it changes nothing. Command
+    /// Checks that a retired machine's recipient key is no longer enrolled; Ready only. Its inventory check may finish or
+    /// discard a staged recipient change, even if the command then fails; it changes nothing else in the vault. Command
     /// ID 22.
     ForgetMachine {
         /// The retired machine's `age1...` key as the owner wrote it; the service parses it.
@@ -986,7 +987,8 @@ pub enum ErrorCode {
     /// whole seconds to wait; nothing was reserved, signed or changed.
     TpmLockedOut = 51,
     /// `forget-machine`: the key is still a recipient of the vault; the message names the key's role only, says to run
-    /// `recipient remove` with the same key, and never repeats the key or the label. Nothing was changed.
+    /// `recipient remove` with the same key, and never repeats the key or the label. The inventory check may first have
+    /// finished or discarded a staged recipient change; nothing else was changed.
     MachineNotForgotten = 52,
     /// `login`: this service does not carry the command out yet; nothing was changed.
     NotImplemented = 53,

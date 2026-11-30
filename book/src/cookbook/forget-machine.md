@@ -1,7 +1,7 @@
 # Retire a machine
 
 Remove a retired machine's recipient key from the vault that stays, then retire its sealed unlock credential and, if
-nothing else needs it, its TPM. `forget-machine` only checks and prints the steps; you run them yourself.
+nothing else needs it, its TPM. `forget-machine` checks and prints the steps; you run them yourself.
 
 Old copies of `identity.age` and backups still open with a removed key: **if the machine was lost, rotate the
 provider credentials it could reach** (step 4).

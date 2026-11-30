@@ -147,7 +147,7 @@ change itself did; the message says whether it may have committed.
 
 | Code | Name | Meaning | What to do |
 |---|---|---|---|
-| `52` | `machine-not-forgotten` | The key is still a recipient of the vault. The message gives its role and says to run `recipient remove` with the same key. Nothing was changed. | Run the command the message names, then `forget-machine` again. If `recipient remove` refuses because the key is this machine's own host unlock identity, run `forget-machine` on the vault that stays. |
+| `52` | `machine-not-forgotten` | The key is still a recipient of the vault. The message gives its role and says to run `recipient remove` with the same key. The inventory check may first have finished or discarded a staged recipient change; nothing else was changed. | Run the command the message names, then `forget-machine` again. If `recipient remove` refuses because the key is this machine's own host unlock identity, run `forget-machine` on the vault that stays. |
 
 `forget-machine` also answers `recipient-invalid` for a key that is not an `age1...` recipient key, `wrong-state`
 outside Ready, `busy` while another command holds the service-wide lock, `recipient-inventory-damaged` and `vault-write-failed` as the

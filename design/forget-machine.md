@@ -3,15 +3,17 @@
 How `iron-vault forget-machine <age1…>` checks that a retired machine's recipient key is gone from the vault and prints
 what the administrator does next to decommission the machine
 ([§16](iron-vault-specification.md#16-administration-recovery-and-migration), "Removing a recipient protects future
-envelopes, not old backups"). It checks and advises. It never removes a recipient, deletes a file or runs a TPM tool: the
+envelopes, not old backups"). Apart from the staged recipient change its inventory check may settle (below), it checks
+and advises. It carries out no decommissioning step. It never removes a recipient from the identity envelope, deletes
+the sealed credential or runs a TPM tool: the
 administrator runs every step it prints. Terms follow the [glossary](glossary.md); the recipient model is
 [recipients.md](recipients.md), and the TPM on Linux is [tpm-unlock.md](tpm-unlock.md).
 
 Three rules drive the design:
 
-- **Read-only.** The command changes nothing the owner can see. Its one write is the one every read of the recipient
-  inventory may make: the [inventory check](recipients.md#the-inventory-check) finishes or discards a recipient change
-  that a crash left staged, as `recipient list` does, because the answer is wrong until it has ([decision
+- **At most one change.** The command makes no change of its own. The one it may settle was started by another
+  command: the [inventory check](recipients.md#the-inventory-check) finishes or discards a recipient change that a
+  crash or a failed step left staged, as `recipient list` does, because the answer is wrong until it has ([decision
   6](#decisions)).
 - **It never runs a tool.** The service and the CLI spawn no process. The TPM belongs to the host, and the CLI never
   calls it (§4); clearing a TPM destroys keys that other software on the machine may hold, which only the administrator
@@ -48,7 +50,8 @@ taken):
 2. **The key is not a recipient.** The inventory check runs (`recipient-inventory-damaged` or `vault-write-failed` when
    it cannot); a key that is still enrolled ends the command with `machine-not-forgotten`. The message gives the key's
    role and says to run `iron-vault recipient remove` with the same key; it repeats neither the key nor the label,
-   because the admin protocol never echoes owner input. Nothing is changed. Every role counts,
+   because the admin protocol never echoes owner input. Nothing else is changed, but the inventory check may already
+   have finished or discarded a staged recipient change. Every role counts,
    `operational` and `recovery` included: the command never says a key in use is gone.
 3. **The independence rule holds** on the inventory as it is
    ([recipients.md](recipients.md#independence-rule), parts 2 to 4; part 1 needs the host unlock configuration, which
