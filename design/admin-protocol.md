@@ -1288,8 +1288,7 @@ token request, the account request and the write each start a fresh 60 seconds.
 which also keeps other processes of the same account from attaching with `ptrace` and reading what the owner typed. A
 failure is reported on stderr as a warning and the command goes on, because it would hold only what the owner is about
 to type. The CLI does not lock memory: it holds a value only until the value is sent, and `mlockall` with future
-mappings would make its allocations fail under a finite `RLIMIT_MEMLOCK`. The client is Linux-only for now, like the
-service.
+mappings would make its allocations fail under a finite `RLIMIT_MEMLOCK`.
 
 ### config approve
 

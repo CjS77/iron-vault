@@ -4,22 +4,16 @@
 //! This file only dispatches a parsed command; the library crate holds the service and its rules.
 
 mod cli;
-#[cfg(target_os = "linux")]
 mod serve;
 
 use std::process::ExitCode;
 
-#[cfg(target_os = "linux")]
 use anyhow::Context;
 use cli::{AddKindArg, ApproverCommand, Cli, Command, ConfigCommand, RecipientCommand, RecoveryCommand};
-#[cfg(target_os = "linux")]
 use iron_vault::audit::{AuditEvent, HardeningIncomplete, ServiceStarted};
-#[cfg(target_os = "linux")]
 use iron_vault::deployment::{Accounts, DeploymentProfile, ProfileEnv, require_service_account};
 use iron_vault::hardening;
-#[cfg(target_os = "linux")]
 use iron_vault::logging::{self, LogDestination, LogSwitch};
-#[cfg(target_os = "linux")]
 use iron_vault::trusted_path_report::ServicePaths;
 
 fn main() -> ExitCode {
@@ -116,7 +110,6 @@ fn run_client(command: impl FnOnce() -> ExitCode) -> ExitCode {
 
 /// `iron-vault serve`: process hardening, then the log destination and subscriber, then the deployment's paths, then the
 /// service. An error before the subscriber is installed goes to stderr, as the exit status of `main`.
-#[cfg(target_os = "linux")]
 fn run_service(log_to_stdout: bool) -> anyhow::Result<()> {
     // Hardening comes before anything that could hold a secret, so no secret is ever dumpable or swappable.
     let report = hardening::harden_process();
@@ -133,14 +126,8 @@ fn run_service(log_to_stdout: bool) -> anyhow::Result<()> {
     serve::run(&paths, report, log)
 }
 
-/// The admin socket needs a peer-credential adapter, which only Linux has so far.
-#[cfg(not(target_os = "linux"))]
-fn run_service(_log_to_stdout: bool) -> anyhow::Result<()> {
-    anyhow::bail!("`iron-vault serve` is not supported on this platform yet")
-}
-
 /// Refuses a development build run as root, and otherwise warns that it gives no isolation from the user's malware.
-#[cfg(all(feature = "dev-mode", target_os = "linux"))]
+#[cfg(feature = "dev-mode")]
 fn warn_development(env: &ProfileEnv, accounts: &Accounts) -> anyhow::Result<()> {
     let uid = env.invoking_uid;
     let user = accounts.name(uid).map_or_else(|| format!("uid {uid}"), str::to_string);
@@ -149,7 +136,6 @@ fn warn_development(env: &ProfileEnv, accounts: &Accounts) -> anyhow::Result<()>
 }
 
 /// Records the startup event, then the hardening that is missing, if any, as the record to alert on.
-#[cfg(target_os = "linux")]
 fn log_startup(destination: &LogDestination, report: &hardening::HardeningReport) {
     ServiceStarted {
         destination,
@@ -163,7 +149,6 @@ fn log_startup(destination: &LogDestination, report: &hardening::HardeningReport
 
 /// Opens the bootstrap log destination and installs the log subscriber on it, returning the switch that holds it. A
 /// destination that cannot be used stops the service here, before any socket is bound.
-#[cfg(target_os = "linux")]
 fn init_logging(env: &ProfileEnv, destination: &LogDestination) -> anyhow::Result<LogSwitch> {
     let journal_stream = std::env::var_os(logging::JOURNAL_STREAM);
     logging::install(destination, DeploymentProfile::current(), env, journal_stream.as_deref())

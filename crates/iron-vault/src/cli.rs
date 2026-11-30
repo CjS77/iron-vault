@@ -26,46 +26,32 @@
 //! needs a secret has the service prompt for it over the admin protocol, and the CLI reads it from the terminal or
 //! stdin. Diagnostics never echo a request's arguments either.
 
-// The client's terminal handling uses rustix and tokio, which this crate depends on only on Linux.
-#[cfg(target_os = "linux")]
 mod approver_list;
-#[cfg(target_os = "linux")]
 mod caller_token;
-#[cfg(target_os = "linux")]
 mod client;
 mod completions;
 pub use completions::completions;
-// Offline: it parses a config file and never contacts the service, so it is not Linux-only.
+// Offline: it parses a config file and never contacts the service.
 mod config_check;
 pub use config_check::config_check;
-#[cfg(target_os = "linux")]
 mod console;
-#[cfg(target_os = "linux")]
 mod export;
 mod forget_machine;
-#[cfg(target_os = "linux")]
 mod import;
-#[cfg(target_os = "linux")]
 mod init;
-#[cfg(target_os = "linux")]
 mod list;
 // Generates the Linux package's man pages; test-only, so the release binary carries none of it.
 #[cfg(test)]
 mod man_page;
-// Parsed on every platform, since clap builds `add`'s arguments everywhere.
 mod provider;
 pub use provider::ProviderArg;
 use provider::ProviderParser;
-#[cfg(target_os = "linux")]
 mod recipient_add_recovery;
-#[cfg(target_os = "linux")]
 mod recipient_list;
 // Generates the book's command reference; test-only, so the release binary carries none of it.
 #[cfg(test)]
 mod reference;
-#[cfg(target_os = "linux")]
 mod reset;
-#[cfg(target_os = "linux")]
 mod status;
 
 use std::ffi::OsStr;
@@ -592,147 +578,84 @@ fn too_many_origins(command: &str) -> clap::Error {
 }
 
 /// `iron-vault ping`: sends `ping` to the admin socket at `socket`, or this installation's, and shows the answer.
-#[cfg(target_os = "linux")]
 pub fn ping(socket: Option<&Path>) -> ExitCode {
     client::ping(socket).into()
 }
 
 /// `iron-vault status`: sends `status` and prints the report; exits 0 only when the service is Ready.
-#[cfg(target_os = "linux")]
 pub fn status(socket: Option<&Path>) -> ExitCode {
     client::status(socket).into()
 }
 
 /// `iron-vault list`: sends `list` and prints one line per credential; exits 4 while no vault is open.
-#[cfg(target_os = "linux")]
 pub fn list(socket: Option<&Path>) -> ExitCode {
     client::list(socket).into()
 }
 
 /// `iron-vault unlock`: sends `unlock` to the admin socket at `socket`, or this installation's, answers the passphrase
 /// prompt, and shows the state the service settled in.
-#[cfg(target_os = "linux")]
 pub fn unlock(socket: Option<&Path>) -> ExitCode {
     client::unlock(socket).into()
 }
 
-/// The client is Linux-only for now, like the service.
-#[cfg(not(target_os = "linux"))]
-pub fn unlock(_socket: Option<&Path>) -> ExitCode {
-    unsupported_platform()
-}
-
 /// `iron-vault unlock --recovery`: sends `unlock --recovery`, answers the key and new passphrase prompts from the owner
 /// console, and shows the state the service settled in.
-#[cfg(target_os = "linux")]
 pub fn recovery_unlock(socket: Option<&Path>) -> ExitCode {
     client::recovery_unlock(socket).into()
 }
 
-/// The client is Linux-only for now, like the service.
-#[cfg(not(target_os = "linux"))]
-pub fn recovery_unlock(_socket: Option<&Path>) -> ExitCode {
-    unsupported_platform()
-}
-
 /// `iron-vault lock`: sends `lock` to the admin socket at `socket`, or this installation's, and shows the new state.
-#[cfg(target_os = "linux")]
 pub fn lock(socket: Option<&Path>) -> ExitCode {
     client::lock(socket).into()
 }
 
 /// `iron-vault reset`: checks that the confirmation can be typed at a terminal, sends `reset`, and prints the result.
-#[cfg(target_os = "linux")]
 pub fn reset(socket: Option<&Path>) -> ExitCode {
     reset::run_reset(socket).into()
 }
 
-/// The client is Linux-only for now, like the service.
-#[cfg(not(target_os = "linux"))]
-pub fn reset(_socket: Option<&Path>) -> ExitCode {
-    unsupported_platform()
-}
-
 /// `iron-vault export`: sends `export`, answers the service's prompts, and keeps the bundle it sends at `bundle`.
-#[cfg(target_os = "linux")]
 pub fn export(socket: Option<&Path>, bundle: &Path) -> ExitCode {
     export::run_export(socket, bundle).into()
 }
 
-/// The client is Linux-only for now, like the service.
-#[cfg(not(target_os = "linux"))]
-pub fn export(_socket: Option<&Path>, _bundle: &Path) -> ExitCode {
-    unsupported_platform()
-}
-
 /// `iron-vault import`: checks for a controlling terminal and a usable bundle file, sends `import` and the bundle, answers
 /// the service's prompts, shows the recovery key on the terminal only, and prints the result and the next steps.
-#[cfg(target_os = "linux")]
 pub fn import(socket: Option<&Path>, bundle: &Path, host_unlock: bool) -> ExitCode {
     import::run_import(socket, bundle, host_unlock).into()
 }
 
-/// The client is Linux-only for now, like the service.
-#[cfg(not(target_os = "linux"))]
-pub fn import(_socket: Option<&Path>, _bundle: &Path, _host_unlock: bool) -> ExitCode {
-    unsupported_platform()
-}
-
 /// `iron-vault init`: checks for a controlling terminal, sends `init`, answers the service's prompts, shows the
 /// recovery key on the terminal only, and prints the new vault's ID.
-#[cfg(target_os = "linux")]
 pub fn init(socket: Option<&Path>, host_unlock: bool) -> ExitCode {
     init::run(socket, host_unlock).into()
 }
 
-/// The client is Linux-only for now, like the service.
-#[cfg(not(target_os = "linux"))]
-pub fn init(_socket: Option<&Path>, _host_unlock: bool) -> ExitCode {
-    unsupported_platform()
-}
-
 /// `iron-vault caller-token`: sends `caller-token`, writes the token alone to stdout and its `token_hash` line to stderr.
-#[cfg(target_os = "linux")]
 pub fn caller_token(socket: Option<&Path>) -> ExitCode {
     caller_token::run(socket).into()
 }
 
-/// The client is Linux-only for now, like the service.
-#[cfg(not(target_os = "linux"))]
-pub fn caller_token(_socket: Option<&Path>) -> ExitCode {
-    unsupported_platform()
-}
-
 /// `iron-vault add`: sends `add` with the name, kind and origins, answers the service's secret prompts from the owner
 /// console, and prints the new record's ID.
-#[cfg(target_os = "linux")]
 pub fn add(socket: Option<&Path>, name: String, kind: CredentialKind, origins: &[(Host, Port)]) -> ExitCode {
     client::add(socket, name, kind, origins).into()
 }
 
 /// `iron-vault add --kind oauth-client`: finds the provider definition, sends it with the name, answers the client ID
 /// and client secret prompts from the owner console, and prints the new record's ID.
-#[cfg(target_os = "linux")]
 pub fn add_oauth_client(socket: Option<&Path>, name: String, provider: &ProviderArg) -> ExitCode {
     client::add_oauth_client(socket, name, provider).into()
 }
 
-/// The client is Linux-only for now, like the service.
-#[cfg(not(target_os = "linux"))]
-pub fn add_oauth_client(_socket: Option<&Path>, _name: String, _provider: &ProviderArg) -> ExitCode {
-    unsupported_platform()
-}
-
 /// `iron-vault replace`: sends `replace` with the name, kind and origins, answers the service's prompts from the owner
 /// console, and prints the new record's ID.
-#[cfg(target_os = "linux")]
 pub fn replace(socket: Option<&Path>, name: String, kind: CredentialKind, origins: &[(Host, Port)]) -> ExitCode {
     client::replace(socket, name, kind, origins).into()
 }
 
 /// `iron-vault rm`: sends `rm` with the name, answers the approval passphrase prompt from the owner console, and prints
 /// `removed NAME`.
-#[cfg(target_os = "linux")]
 pub fn rm(socket: Option<&Path>, name: String) -> ExitCode {
     client::rm(socket, name).into()
 }
@@ -754,192 +677,66 @@ pub struct LoginArguments {
 
 /// `iron-vault login`: sends `login` with its arguments, shows the consent URL and the progress notices, answers the
 /// prompts from the owner console, and prints the verified account and the outcome.
-#[cfg(target_os = "linux")]
 pub fn login(socket: Option<&Path>, arguments: LoginArguments) -> ExitCode {
     client::login(socket, arguments).into()
 }
 
-/// The client is Linux-only for now, like the service.
-#[cfg(not(target_os = "linux"))]
-pub fn login(_socket: Option<&Path>, _arguments: LoginArguments) -> ExitCode {
-    unsupported_platform()
-}
-
 /// `iron-vault config approve FILE`: sends FILE's bytes for approval, answers the service's prompts, and shows the
 /// committed version.
-#[cfg(target_os = "linux")]
 pub fn config_approve(socket: Option<&Path>, file: &Path) -> ExitCode {
     client::config_approve(socket, file).into()
 }
 
-/// The client is Linux-only for now, like the service.
-#[cfg(not(target_os = "linux"))]
-pub fn add(_socket: Option<&Path>, _name: String, _kind: CredentialKind, _origins: &[(Host, Port)]) -> ExitCode {
-    unsupported_platform()
-}
-
-/// The client is Linux-only for now, like the service.
-#[cfg(not(target_os = "linux"))]
-pub fn replace(_socket: Option<&Path>, _name: String, _kind: CredentialKind, _origins: &[(Host, Port)]) -> ExitCode {
-    unsupported_platform()
-}
-
 /// `iron-vault recovery check`: sends `recovery check`, answers the key prompt from the owner console, and prints the
 /// vault the key opened and the check time.
-#[cfg(target_os = "linux")]
 pub fn recovery_check(socket: Option<&Path>) -> ExitCode {
     client::recovery_check(socket).into()
 }
 
-/// The client is Linux-only for now, like the service.
-#[cfg(not(target_os = "linux"))]
-pub fn recovery_check(_socket: Option<&Path>) -> ExitCode {
-    unsupported_platform()
-}
-
 /// `iron-vault recipient remove`: sends `recipient remove`, answers the approval passphrase prompt from the owner console, and
 /// shows the service's notices, which end with what removal does not reach.
-#[cfg(target_os = "linux")]
 pub fn recipient_remove(socket: Option<&Path>, recipient: String) -> ExitCode {
     client::recipient_remove(socket, recipient).into()
 }
 
-/// The client is Linux-only for now, like the service.
-#[cfg(not(target_os = "linux"))]
-pub fn recipient_remove(_socket: Option<&Path>, _recipient: String) -> ExitCode {
-    unsupported_platform()
-}
-
 /// `iron-vault forget-machine`: sends the key, prints the checks and the decommission guidance, and exits 1 while the key is
 /// still enrolled.
-#[cfg(target_os = "linux")]
 pub fn forget_machine(socket: Option<&Path>, recipient: String) -> ExitCode {
     forget_machine::run_forget_machine(socket, recipient).into()
 }
 
-/// The client is Linux-only for now, like the service.
-#[cfg(not(target_os = "linux"))]
-pub fn forget_machine(_socket: Option<&Path>, _recipient: String) -> ExitCode {
-    unsupported_platform()
-}
-
 /// `iron-vault approver list`: sends `approver list` and prints one line per approver.
-#[cfg(target_os = "linux")]
 pub fn approver_list(socket: Option<&Path>) -> ExitCode {
     client::approver_list(socket).into()
 }
 
-/// The client is Linux-only for now, like the service.
-#[cfg(not(target_os = "linux"))]
-pub fn approver_list(_socket: Option<&Path>) -> ExitCode {
-    unsupported_platform()
-}
-
 /// `iron-vault approver add`: sends `approver add`, answers its prompts from the owner console, and prints the new
 /// approver's ID.
-#[cfg(target_os = "linux")]
 pub fn approver_add(socket: Option<&Path>, kind: RequestedSignerKind, label: String) -> ExitCode {
     client::approver_add(socket, kind, label).into()
 }
 
-/// The client is Linux-only for now, like the service.
-#[cfg(not(target_os = "linux"))]
-pub fn approver_add(_socket: Option<&Path>, _kind: RequestedSignerKind, _label: String) -> ExitCode {
-    unsupported_platform()
-}
-
 /// `iron-vault approver remove`: sends `approver remove`, answers the approval passphrase prompt from the owner console, and
 /// shows the service's notices.
-#[cfg(target_os = "linux")]
 pub fn approver_remove(socket: Option<&Path>, approver: [u8; 16]) -> ExitCode {
     client::approver_remove(socket, approver).into()
 }
 
-/// The client is Linux-only for now, like the service.
-#[cfg(not(target_os = "linux"))]
-pub fn approver_remove(_socket: Option<&Path>, _approver: [u8; 16]) -> ExitCode {
-    unsupported_platform()
-}
-
 /// `iron-vault recipient list`: sends `recipient list` and prints one line per enrolled recipient.
-#[cfg(target_os = "linux")]
 pub fn recipient_list(socket: Option<&Path>) -> ExitCode {
     client::recipient_list(socket).into()
 }
 
 /// `iron-vault recipient add`: sends `recipient add`, answers the vault passphrase prompt from the owner console, and
 /// leaves the completion notice to stderr.
-#[cfg(target_os = "linux")]
 pub fn recipient_add(socket: Option<&Path>, recipient: String, label: String, host_unlock: bool) -> ExitCode {
     client::recipient_add(socket, recipient, label, host_unlock).into()
 }
 
 /// `iron-vault recipient add --recovery`: sends `recipient add` for a new recovery key, shows it on the terminal, and answers
 /// the vault passphrase prompt from the owner console.
-#[cfg(target_os = "linux")]
 pub fn recipient_add_recovery(socket: Option<&Path>, label: String) -> ExitCode {
     recipient_add_recovery::run(socket, label).into()
-}
-
-/// The client is Linux-only for now, like the service.
-#[cfg(not(target_os = "linux"))]
-pub fn recipient_add_recovery(_socket: Option<&Path>, _label: String) -> ExitCode {
-    unsupported_platform()
-}
-
-/// The client is Linux-only for now, like the service.
-#[cfg(not(target_os = "linux"))]
-pub fn recipient_add(_socket: Option<&Path>, _recipient: String, _label: String, _host_unlock: bool) -> ExitCode {
-    unsupported_platform()
-}
-
-/// The client is Linux-only for now, like the service.
-#[cfg(not(target_os = "linux"))]
-pub fn recipient_list(_socket: Option<&Path>) -> ExitCode {
-    unsupported_platform()
-}
-
-/// The client is Linux-only for now, like the service.
-#[cfg(not(target_os = "linux"))]
-pub fn rm(_socket: Option<&Path>, _name: String) -> ExitCode {
-    unsupported_platform()
-}
-
-/// The client is Linux-only for now, like the service.
-#[cfg(not(target_os = "linux"))]
-pub fn config_approve(_socket: Option<&Path>, _file: &Path) -> ExitCode {
-    unsupported_platform()
-}
-
-/// The client is Linux-only for now, like the service.
-#[cfg(not(target_os = "linux"))]
-pub fn ping(_socket: Option<&Path>) -> ExitCode {
-    unsupported_platform()
-}
-
-/// The client is Linux-only for now, like the service.
-#[cfg(not(target_os = "linux"))]
-pub fn lock(_socket: Option<&Path>) -> ExitCode {
-    unsupported_platform()
-}
-
-/// Says on stderr that client commands do not run on this platform, and exits 3.
-#[cfg(not(target_os = "linux"))]
-fn unsupported_platform() -> ExitCode {
-    eprintln!("iron-vault: client commands are not supported on this platform yet");
-    Exit::Unreachable.into()
-}
-
-/// The client is Linux-only for now, like the service.
-#[cfg(not(target_os = "linux"))]
-pub fn list(_socket: Option<&Path>) -> ExitCode {
-    unsupported_platform()
-}
-
-/// The client is Linux-only for now, like the service.
-#[cfg(not(target_os = "linux"))]
-pub fn status(_socket: Option<&Path>) -> ExitCode {
-    unsupported_platform()
 }
 
 #[cfg(test)]
