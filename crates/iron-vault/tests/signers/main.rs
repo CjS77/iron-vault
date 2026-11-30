@@ -16,6 +16,7 @@ mod approver_remove;
 mod approvers;
 mod forget_machine;
 mod recipient_add;
+mod recipient_change_abort;
 mod recipient_list;
 mod recipient_remove;
 mod recipients;

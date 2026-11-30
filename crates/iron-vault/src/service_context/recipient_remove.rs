@@ -10,17 +10,18 @@
 //! is still in the state and at the check generation it recorded.
 //!
 //! A removal changes no credential and no serving snapshot, so it runs no config check. A blocking task owns the lock
-//! guard while it writes, so a dropped caller never leaves a half-finished change running without the lock.
+//! guard while it writes and until it has recorded the change's events, so a dropped caller neither leaves a
+//! half-finished change running without the lock nor loses those events.
 
 use std::sync::Arc;
 
 use iron_vault_store::{
-    ChangeCommitted, PinnedApprover, RecipientChange, RecipientChangeError, RecipientChangeRefusal, RecipientChangeWriteError,
-    RecipientEntry, RecipientInventory, RecipientKey, StoreFs, rewrap_identity,
+    ChangeCommitted, PinnedApprover, RecipientChange, RecipientChangeError, RecipientChangeRefusal, RecipientEntry, RecipientInventory,
+    RecipientKey, StoreFs, rewrap_identity,
 };
 use tokio::sync::OwnedMutexGuard;
 
-use super::recipients::{ReadyVault, log_failure, ready_vault, step_failure, unwritten};
+use super::recipients::{ReadyVault, log_failure, ready_vault, write_change};
 use super::{ApproverSecret, OwnerPresence, PresenceRefusal, RecipientRefusal, ServiceContext};
 use crate::audit::AuditEvent;
 use crate::audit::recipient::{ChangeFailure, Removed};
@@ -170,8 +171,11 @@ impl<F: StoreFs + Send + Sync + 'static> RecipientRemoval<'_, F> {
     }
 
     /// Runs step 7: rewraps the vault identity for the set without the recipient, if the service is still in the
-    /// state and at the check generation of step 2. It logs `recipient.removed` at the commit point, and
-    /// `recipient.change-failed` when a step fails. Taking the proof by value makes one proof authorize one change.
+    /// state and at the check generation of step 2. Taking the proof by value makes one proof authorize one change.
+    ///
+    /// The blocking task records `recipient.removed` once the envelope is replaced, and `recipient.change-failed` when a
+    /// step fails. It keeps the service-wide lock until then, even if this future is dropped. A task that panics before
+    /// it records either is recorded here, as `recipient.change-failed` with `task_ended`.
     pub async fn remove(self, _proof: OwnerPresence) -> Result<RemovedRecipient, RemovalRefusal> {
         let Self {
             service,
@@ -193,65 +197,39 @@ impl<F: StoreFs + Send + Sync + 'static> RecipientRemoval<'_, F> {
                 .ok_or(RecipientRefusal::WrongState(inner.state))?
         };
         let (locks, setup, key) = (Arc::clone(&service.locks), Arc::clone(&service.setup), removed.key().clone());
-        let written = tokio::task::spawn_blocking(move || {
-            let _held = service_wide;
-            rewrap_identity(&locks.state, &setup.fs, &identity, &inventory, &RecipientChange::Remove(key), None)
-        })
-        .await;
-        match written {
-            Ok(Ok(rewrapped)) => {
-                let recipients = after.entries().len();
-                Removed {
-                    entry: &removed,
-                    recipients,
-                }
-                .emit();
-                let unfinished = rewrapped
-                    .unfinished
-                    .inspect(|error| log_write_failure(removed.key(), error))
-                    .is_some();
-                Ok(RemovedRecipient {
-                    removed,
-                    recipients,
-                    unfinished,
-                })
-            }
-            Ok(Err(error)) => Err(refused_write(removed.key(), &error)),
-            Err(_) => Err(RemovalRefusal::Failed {
+        let change = RecipientChange::Remove(key.clone());
+        let rewrap = move || rewrap_identity(&locks.state, &setup.fs, &identity, &inventory, &change, None);
+        let (entry, recipients) = (removed.clone(), after.entries().len());
+        let log_removed = move |_: &RecipientInventory| {
+            Removed { entry: &entry, recipients }.emit();
+        };
+        let rewrapped = write_change(CHANGE, key, service_wide, rewrap, log_removed)
+            .await
+            .ok_or_else(|| RemovalRefusal::Failed {
                 committed: ChangeCommitted::Unknown,
                 cause: "the recipient change's task did not finish".to_owned(),
-            }),
-        }
+            })?
+            .map_err(|error| refused_write(&error))?;
+        Ok(RemovedRecipient {
+            removed,
+            recipients,
+            unfinished: rewrapped.unfinished.is_some(),
+        })
     }
 }
 
-/// Logs a step that failed, naming its kind and whether the change committed.
-fn log_write_failure(key: &RecipientKey, error: &RecipientChangeWriteError) {
-    log_failure(CHANGE, key, step_failure(error));
-}
-
-/// Returns the refusal for a change that failed before the commit point or at it, logged as `recipient.change-failed`.
-fn refused_write(key: &RecipientKey, error: &RecipientChangeError) -> RemovalRefusal {
+/// Returns the refusal for a change that failed before the commit point or at it.
+fn refused_write(error: &RecipientChangeError) -> RemovalRefusal {
     match error {
-        RecipientChangeError::Write(write) => {
-            log_write_failure(key, write);
-            RemovalRefusal::Failed {
-                committed: write.committed(),
-                cause: write.to_string(),
-            }
-        }
-        RecipientChangeError::Refused(rule) => {
-            let refusal = RemovalRefusal::SetInvalid(*rule);
-            log_refused(key, &refusal);
-            refusal
-        }
+        RecipientChangeError::Write(write) => RemovalRefusal::Failed {
+            committed: write.committed(),
+            cause: write.to_string(),
+        },
+        RecipientChangeError::Refused(rule) => RemovalRefusal::SetInvalid(*rule),
         // Wrapping, proving and sealing happen before the first write.
-        other => {
-            log_failure(CHANGE, key, unwritten());
-            RemovalRefusal::Failed {
-                committed: ChangeCommitted::No,
-                cause: other.to_string(),
-            }
-        }
+        other => RemovalRefusal::Failed {
+            committed: ChangeCommitted::No,
+            cause: other.to_string(),
+        },
     }
 }

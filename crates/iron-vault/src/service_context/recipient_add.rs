@@ -10,21 +10,22 @@
 //!
 //! Steps 3 and 10 run inside the [`MigrationSession`] that holds the service-wide lock, and both hand a clone of that
 //! lock to the blocking task that touches the state directory, so a connection that drops mid-write cannot let
-//! another command start on a half-finished change. Step 10 consumes the authorization against the key in the plan,
-//! so a rewrap cannot start without an authorization for exactly the change the owner was shown.
+//! another command start on a half-finished change. Step 10's task also records the change's events before it
+//! releases that clone, so they are not lost with the connection. Step 10 consumes the authorization against the key
+//! in the plan, so a rewrap cannot start without an authorization for exactly the change the owner was shown.
 
 use std::sync::Arc;
 
 use iron_vault_store::{
-    ChangeCommitted, ErrorKindLabel, RecipientChange, RecipientChangeError, RecipientChangeRefusal, RecipientEntry, RecipientIdentity,
-    RecipientInventory, RecipientKey, RecipientLabel, RecipientRole, StoreFs, rewrap_identity,
+    RecipientChange, RecipientChangeError, RecipientChangeRefusal, RecipientEntry, RecipientIdentity, RecipientInventory, RecipientKey,
+    RecipientLabel, RecipientRole, StoreFs, rewrap_identity,
 };
 
 use super::ServiceContext;
 use super::migration::MigrationSession;
-use super::recipients::{ReadyVault, RecipientRefusal, log_failure, ready_vault, step_failure, unwritten};
+use super::recipients::{ReadyVault, RecipientRefusal, log_failure, ready_vault, rule_failure, write_change};
 use crate::audit::AuditEvent;
-use crate::audit::recipient::{Added, ChangeFailure};
+use crate::audit::recipient::Added;
 use crate::migration_authorization::{MigrationAuthorization, MigrationOperation, MigrationRefusal};
 use crate::service_state::ServiceState;
 
@@ -157,9 +158,13 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
     }
 
     /// Runs steps 9 and 10: consumes `authorization` for adding the plan's key, then rewraps the vault identity for
-    /// it and writes the inventory that describes it, on the blocking pool with the session's lock. Records
-    /// `recipient.added` once the envelope is replaced, and `recipient.change-failed` for a failure, with whether the
-    /// change committed. An authorization for another key or operation is refused before anything is written.
+    /// it and writes the inventory that describes it, on the blocking pool with the session's lock. An authorization
+    /// for another key or operation is refused before anything is written.
+    ///
+    /// The blocking task records `recipient.added` once the envelope is replaced, and `recipient.change-failed` for a
+    /// failure, with whether the change committed. It keeps the session's lock until then, even if this future is
+    /// dropped. A task that panics before it records either is recorded here, as `recipient.change-failed` with
+    /// `task_ended`.
     pub async fn add_recipient(
         &self,
         session: &MigrationSession<'_, F>,
@@ -175,56 +180,22 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
         let identity = inner.identity.clone().ok_or(AddRefusal::WrongState(inner.state))?;
         drop(inner);
         let (locks, setup, held) = (Arc::clone(&self.locks), Arc::clone(&self.setup), session.hold());
-        let change = RecipientChange::Add(entry.clone());
-        let rewrapped = tokio::task::spawn_blocking(move || {
-            let _held = held;
-            rewrap_identity(&locks.state, &setup.fs, &identity, &current, &change, prover.as_ref())
+        let (key, change) = (entry.key().clone(), RecipientChange::Add(entry.clone()));
+        let rewrap = move || rewrap_identity(&locks.state, &setup.fs, &identity, &current, &change, prover.as_ref());
+        let log_added = move |inventory: &RecipientInventory| {
+            Added {
+                entry: &entry,
+                recipients: inventory.entries().len(),
+            }
+            .emit();
+        };
+        let done = write_change(CHANGE, key, held, rewrap, log_added)
+            .await
+            .ok_or(AddRefusal::Interrupted)?
+            .map_err(AddRefusal::Failed)?;
+        Ok(Enrolled {
+            unfinished: done.unfinished.is_some(),
+            inventory: done.inventory,
         })
-        .await;
-        match rewrapped {
-            Err(_) => {
-                let ended = ChangeFailure::WriteFailed {
-                    step: None,
-                    error_kind: ErrorKindLabel::fixed("task_ended"),
-                    committed: ChangeCommitted::Unknown,
-                };
-                log_failure(CHANGE, entry.key(), ended);
-                Err(AddRefusal::Interrupted)
-            }
-            Ok(Err(error)) => {
-                log_failure(CHANGE, entry.key(), failure_of(&error));
-                Err(AddRefusal::Failed(error))
-            }
-            Ok(Ok(done)) => {
-                Added {
-                    entry: &entry,
-                    recipients: done.inventory.entries().len(),
-                }
-                .emit();
-                done.unfinished
-                    .iter()
-                    .for_each(|error| log_failure(CHANGE, entry.key(), step_failure(error)));
-                Ok(Enrolled {
-                    unfinished: done.unfinished.is_some(),
-                    inventory: done.inventory,
-                })
-            }
-        }
-    }
-}
-
-fn rule_failure(rule: RecipientChangeRefusal) -> ChangeFailure {
-    match rule {
-        RecipientChangeRefusal::AlreadyEnrolled => ChangeFailure::AlreadyEnrolled,
-        _ => ChangeFailure::SetInvalid,
-    }
-}
-
-/// Describes a rewrap that did not commit, or may not have, for `recipient.change-failed`.
-fn failure_of(error: &RecipientChangeError) -> ChangeFailure {
-    match error {
-        RecipientChangeError::Refused(rule) => rule_failure(*rule),
-        RecipientChangeError::Write(write) => step_failure(write),
-        _ => unwritten(),
     }
 }

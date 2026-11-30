@@ -171,7 +171,8 @@ pub enum ChangeFailure {
     UnknownRecipient,
     /// The set after the change would break the independence rule.
     SetInvalid,
-    /// A step of the change failed. `step` is `None` when it failed before the first one.
+    /// A step of the change failed. `step` is `None` when it failed before the first one, or when the task that wrote
+    /// it ended without a result.
     WriteFailed {
         /// The step that failed.
         step: Option<RecipientChangeStep>,

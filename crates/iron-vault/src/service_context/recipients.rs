@@ -21,12 +21,18 @@
 //! check even if the future that started it is dropped. The vault identity that keys the inventory is cloned out of
 //! the context's mutex, which is released before the task starts, as `lock` waits for the service-wide lock before it
 //! clears the identity.
+//!
+//! [`write_change`] gives a recipient change's write the same owned guard, and its blocking task also records the
+//! change's events. At shutdown `abort_all` can drop the caller while it waits, but the runtime waits for a blocking
+//! task that has started, so the events of a change that was being written are still recorded.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use iron_vault_store::{
-    ChangeCommitted, ErrorKindLabel, InventoryCheckError, InventoryDamage, PinnedApprover, RecipientChangeFault, RecipientChangeWriteError,
-    RecipientEntry, RecipientInventory, RecipientKey, StoreFs, VaultId, VaultIdentity, check_recipient_inventory,
+    ChangeCommitted, ErrorKindLabel, InventoryCheckError, InventoryDamage, PinnedApprover, RecipientChangeError, RecipientChangeFault,
+    RecipientChangeRefusal, RecipientChangeWriteError, RecipientEntry, RecipientInventory, RecipientKey, RewrappedIdentity, StoreFs,
+    VaultId, VaultIdentity, check_recipient_inventory,
 };
 
 use super::{Inner, ServiceContext};
@@ -129,6 +135,48 @@ pub(super) fn ready_vault(inner: &Inner) -> Result<ReadyVault, RecipientRefusal>
     }
 }
 
+/// Runs `rewrap` for a `change` (`add` or `remove`) of `key` on a blocking task, and records how it ended:
+/// `log_committed` writes the event of a committed change, followed by `recipient.change-failed` for an unfinished step,
+/// and any other failure is one `recipient.change-failed`. Returns `None` if the task ended without a result.
+///
+/// The task owns `held`, the caller's guard of the service-wide lock, until the events are written, even if this future
+/// is dropped. It never takes the context's mutex or waits for an async task, so neither a `lock` nor the runtime's
+/// shutdown can deadlock with it. `rewrap` is gone before `held` is released, so its vault identity does not outlive the
+/// service-wide lock.
+///
+/// A task that panics is recorded here as `task_ended`, unless it had already recorded how the change ended. The task
+/// says so only after its event is written, so a panic while writing that event is still recorded. If this future is
+/// dropped too, nothing records the panic.
+pub(super) async fn write_change<H: Send + 'static>(
+    change: &'static str,
+    key: RecipientKey,
+    held: H,
+    rewrap: impl FnOnce() -> Result<RewrappedIdentity, RecipientChangeError> + Send + 'static,
+    log_committed: impl FnOnce(&RecipientInventory) + Send + 'static,
+) -> Option<Result<RewrappedIdentity, RecipientChangeError>> {
+    let recorded = Arc::new(AtomicBool::new(false));
+    let (task_recorded, task_key) = (Arc::clone(&recorded), key.clone());
+    let written = tokio::task::spawn_blocking(move || {
+        let _held = held;
+        let written = rewrap();
+        match &written {
+            Ok(done) => log_committed(&done.inventory),
+            Err(error) => log_failure(change, &task_key, failure_of(error)),
+        }
+        task_recorded.store(true, Ordering::Release);
+        let unfinished = written.as_ref().ok().and_then(|done| done.unfinished.as_ref());
+        unfinished
+            .into_iter()
+            .for_each(|error| log_failure(change, &task_key, step_failure(error)));
+        written
+    })
+    .await;
+    if written.is_err() && !recorded.load(Ordering::Acquire) {
+        log_failure(change, &key, task_ended());
+    }
+    written.ok()
+}
+
 /// Logs `recipient.change-failed` for a `change` (`add` or `remove`) of `key`.
 pub(super) fn log_failure(change: &'static str, key: &RecipientKey, failure: ChangeFailure) {
     ChangeFailed {
@@ -139,18 +187,39 @@ pub(super) fn log_failure(change: &'static str, key: &RecipientKey, failure: Cha
     .emit();
 }
 
-/// Describes a change that ended before its first write: wrapping, proving and sealing failed, so nothing reached the
-/// disk.
-pub(super) fn unwritten() -> ChangeFailure {
+/// Describes a change the recipient change rule refused.
+pub(super) fn rule_failure(rule: RecipientChangeRefusal) -> ChangeFailure {
+    match rule {
+        RecipientChangeRefusal::AlreadyEnrolled => ChangeFailure::AlreadyEnrolled,
+        _ => ChangeFailure::SetInvalid,
+    }
+}
+
+/// Describes a rewrap that did not commit, or may not have.
+fn failure_of(error: &RecipientChangeError) -> ChangeFailure {
+    match error {
+        RecipientChangeError::Refused(rule) => rule_failure(*rule),
+        RecipientChangeError::Write(write) => step_failure(write),
+        // Wrapping, proving and sealing happen before the first write, so nothing reached the disk.
+        _ => ChangeFailure::WriteFailed {
+            step: None,
+            error_kind: ErrorKindLabel::fixed("not_written"),
+            committed: ChangeCommitted::No,
+        },
+    }
+}
+
+/// Describes a change whose task ended without a result, so what reached the disk is unknown.
+fn task_ended() -> ChangeFailure {
     ChangeFailure::WriteFailed {
         step: None,
-        error_kind: ErrorKindLabel::fixed("not_written"),
-        committed: ChangeCommitted::No,
+        error_kind: ErrorKindLabel::fixed("task_ended"),
+        committed: ChangeCommitted::Unknown,
     }
 }
 
 /// Describes a step that failed, naming its kind and whether the change committed.
-pub(super) fn step_failure(error: &RecipientChangeWriteError) -> ChangeFailure {
+fn step_failure(error: &RecipientChangeWriteError) -> ChangeFailure {
     ChangeFailure::WriteFailed {
         step: Some(error.step()),
         error_kind: step_failure_kind(error),
@@ -164,5 +233,77 @@ pub(super) fn step_failure_kind(error: &RecipientChangeWriteError) -> ErrorKindL
         RecipientChangeFault::Write(write) => write.error_kind_label(),
         RecipientChangeFault::Read(_) => ErrorKindLabel::fixed("read_failed"),
         RecipientChangeFault::EnvelopeMismatch => ErrorKindLabel::fixed("envelope_mismatch"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use iron_vault_store::{RecipientLabel, RecipientRole, RecoveryKey, UtcSecond};
+
+    use super::*;
+    use crate::logging::tests::{capture_here, parse};
+
+    /// A guard whose release panics: a panic after the change's outcome is recorded.
+    struct PanicsOnRelease;
+
+    impl Drop for PanicsOnRelease {
+        fn drop(&mut self) {
+            panic!("the guard's release");
+        }
+    }
+
+    fn key() -> RecipientKey {
+        RecoveryKey::generate().1
+    }
+
+    fn committed() -> Result<RewrappedIdentity, RecipientChangeError> {
+        let roles = [RecipientRole::Operational, RecipientRole::Recovery];
+        let entries = roles.map(|role| {
+            let label = RecipientLabel::new(role.name()).unwrap();
+            RecipientEntry::new(key(), role, label, UtcSecond::from_unix_seconds(1_794_000_000).unwrap())
+        });
+        let inventory = RecipientInventory::new(VaultId::new_random(), [7; 32], entries).unwrap();
+        Ok(RewrappedIdentity {
+            inventory,
+            unfinished: None,
+        })
+    }
+
+    /// Checks that `logged`, what the caller's thread recorded, is one `task_ended`. The blocking task's own events go to
+    /// its own thread, so they are never in `logged`.
+    fn assert_one_task_ended(logged: &str) {
+        let records: Vec<_> = logged.lines().map(parse).collect();
+        let [record] = records.as_slice() else {
+            panic!("expected one record: {records:?}");
+        };
+        let labels = ["event", "failure", "error_kind", "committed"].map(|field| record[field].as_str().unwrap());
+        assert_eq!(labels, ["recipient.change-failed", "write_failed", "task_ended", "unknown"]);
+        assert!(record.get("step").is_none(), "{record}");
+    }
+
+    #[tokio::test]
+    async fn a_panic_while_the_outcome_is_recorded_is_recorded_as_task_ended() {
+        let (_guard, read) = capture_here();
+
+        let written = write_change("remove", key(), (), committed, |_| panic!("the event")).await;
+
+        assert!(written.is_none());
+        assert_one_task_ended(&read());
+    }
+
+    #[tokio::test]
+    async fn a_panic_after_the_outcome_is_recorded_adds_no_task_ended() {
+        let (_guard, read) = capture_here();
+        let logged = Arc::new(AtomicBool::new(false));
+        let log_committed = {
+            let logged = Arc::clone(&logged);
+            move |_: &RecipientInventory| logged.store(true, Ordering::SeqCst)
+        };
+
+        let written = write_change("remove", key(), PanicsOnRelease, committed, log_committed).await;
+
+        assert!(written.is_none());
+        assert!(logged.load(Ordering::SeqCst));
+        assert_eq!(read(), "");
     }
 }
