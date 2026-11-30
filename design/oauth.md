@@ -219,11 +219,9 @@ passphrase, and a client record is sealed at enrollment, as above. Refusing by a
 kind, keeps a kind added later from being written unattended until its own rule says it may be.
 
 **Payload version 2.** Both kinds need fields version 1 doesn't have, so the record payload moves to version 2 for
-every kind. A vault written by 0.6.0-alpha holds version 1 `static` and `basic` records, so the reader keeps version 1
-for those two kinds only, and the service rewrites each such record as version 2 when it opens the vault, with no
-owner present: a [record upgrade](glossary.md) ([storage-formats.md § Versions](storage-formats.md#versions)). The
-version 1 reader goes in a later release, which will name the last release that upgrades. The
-byte layout is in [storage-formats.md § Record payload v2](storage-formats.md#record-payload-v2), under the same
+every kind, and the reader refuses version 1. No release upgrades a vault written by 0.6.0-alpha automatically: its
+owner runs `replace` for each credential ([storage-formats.md § Versions](storage-formats.md#versions)). The byte
+layout is in [storage-formats.md § Record payload v2](storage-formats.md#record-payload-v2), under the same
 rules as version 1: one encoding per record, decoding refuses anything that isn't that encoding, and errors never
 name a secret byte.
 

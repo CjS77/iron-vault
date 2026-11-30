@@ -5,6 +5,13 @@ Linux package carries the same version with `~` before the pre-release tag (`0.7
 
 ## [0.7.0-alpha] - 2026-11-25
 
+### Breaking changes
+
+- **Credential records written by 0.6.0-alpha load as `damaged` (`missing`) and are not upgraded.** Run `replace` for
+  each credential, which means entering it again.
+- **A bundle exported by 0.6.0-alpha can't be imported.** To move the vault, export a new bundle after replacing its
+  credentials.
+
 ### Added
 
 - **OAuth login and refresh.** `add --kind oauth-client --provider <google|github-app|FILE>` enrols an OAuth client
@@ -27,9 +34,6 @@ Linux package carries the same version with `~` before the pre-release tag (`0.7
 
 ### Changed
 
-- A credential record written by 0.6.0-alpha is rewritten in the new format the first time the vault opens, with no
-  owner action. The log records each as `vault.record-upgraded`; a failed rewrite is `vault.record-upgrade-failed`,
-  and the credential keeps serving until the next unlock or reload tries again.
 - `rm` and `replace` refuse an OAuth client record that an account record names.
 
 ### Dependency updates

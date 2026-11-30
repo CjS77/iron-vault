@@ -148,8 +148,6 @@ A reserved version is never a completed approval: look for `config.approval-comp
 | `vault.unindexed-removed` | WARN | A vault write first removed a record file the manifest does not list | `file` |
 | `vault.superseded-left` | WARN | A write committed but could not remove the file it replaced; the next write removes it | `file`, `error_kind` |
 | `vault.commit-uncertain` | ERROR | A state file was replaced but the directory fsync failed, so the change may not survive power loss | `file`, `error_kind` |
-| `vault.record-upgraded` | INFO | Opening the vault rewrote a credential record written by 0.6.0-alpha in the current format, with no owner action | `credential`, `record_id`, `from_version` (1), `to_version` (2) |
-| `vault.record-upgrade-failed` | WARN | That rewrite failed. The credential keeps serving, and the next unlock or reload tries again | `credential`, `record_id`, `error_kind` |
 
 `kind` is `static` or `basic`. `origins` lists `https://host:port` values.
 
