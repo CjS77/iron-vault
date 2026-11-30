@@ -160,8 +160,9 @@ then waits for the last holder of the old snapshot, a request or a streaming res
 drain*, at most 10 seconds). The vault, which the snapshot owns, is dropped when that last holder releases it, so during
 the drain the vault may still be in memory. Unavailable has no snapshot to withdraw: there the service drops the vault
 identity it kept for a repair, which clears it at once unless a request still holds a vault from before the failed check.
-Before any of this, `lock` cancels a `config approve` waiting at a prompt, which then answers `approval-unavailable`,
-and waits for the service-wide lock ([config-approval.md](config-approval.md#the-service-wide-lock)).
+Before any of this, `lock` cancels the command that holds the service-wide lock if it is waiting at a prompt, then waits
+for that lock ([config-approval.md](config-approval.md#the-service-wide-lock)). The cancelled command answers with an
+error; a `config approve`, for example, answers `approval-unavailable`.
 
 Once the state check allows the lock, and under the service-wide lock, the service writes the
 [owner-lock file](tpm-unlock.md#lock-across-restarts) `locked-by-owner` with `durable_replace`, before it withdraws
@@ -1123,7 +1124,7 @@ the message itself, and neither the code nor the message ever contains owner inp
 | `26` | `list-too-large` | `list`: the credential list does not fit one frame; the message names the count |
 | `27` | `memory-unprotected` | `unlock`, `recovery unlock`, `recovery check`, `init`, `import`: a protected install's memory is not locked, so the vault identity is not unwrapped, or for `init` and `import` not generated; the message names the memory-lock limit or the locking error, and the service state is unchanged |
 | `28` | `migration-denied` | `export`, `recipient add`: migration authorization was refused: the vault passphrase or TPM approval PIN was wrong, the envelopes it opened are not this vault's, or the authorization expired, was already used or is for another operation; nothing was exported or rewrapped |
-| `29` | `migration-unavailable` | `export`, `recipient add`: migration authorization could not be checked: an envelope could not be read or opened for a reason other than the passphrase, the TPM signing helper refused for a reason other than the PIN or a lockout, the random source failed, no source-owner method could be asked, or a `lock` cancelled the command at its authorization prompt (for `export`, also at either export passphrase prompt); nothing was exported or rewrapped |
+| `29` | `migration-unavailable` | `export`, `recipient add`: migration authorization could not be checked: an envelope could not be read or opened for a reason other than the passphrase, the TPM signing helper refused for a reason other than the PIN or a lockout, the random source failed, no source-owner method could be asked, or a `lock` cancelled the command at its authorization prompt (for `export`, also at either export passphrase prompt; for `recipient add --recovery`, also at the recovery key confirmation); nothing was exported or rewrapped |
 | `30` | `recovery-key-invalid` | `recovery check`, `recovery unlock`: the text is not an `AGE-SECRET-KEY-1…` recovery key; the message holds nothing typed |
 | `31` | `recovery-check-failed` | `recovery check`: the key does not open this vault; the message is fixed |
 | `32` | `recovery-check-unavailable` | `recovery check`: the vault is not Initialized, or a file the check reads could not be read or is malformed, so the key was not judged; the message names the initialization state, or the file and error kind |

@@ -406,7 +406,7 @@ The same exchange, with the recovery key shown between the summary and the chall
 | 2 | `begin_migration` | `busy` |
 | 3 | The inventory check; the independence rule allows a set with one more recipient; then generate the recovery key | `recipient-inventory-damaged`, `vault-write-failed`, `recipient-set-invalid` |
 | 4 | The summary, which names the new key's recipient key | |
-| 4a | The recovery key notices, one reveal of its `AGE-SECRET-KEY-1…` text, and the prompt `Type yes once you have saved the recovery key`, as `init` presents them ([vault-initialization.md](vault-initialization.md#recovery-key-presentation)) | `declined` |
+| 4a | The recovery key notices, one reveal of its `AGE-SECRET-KEY-1…` text, and the prompt `Type yes once you have saved the recovery key`, as `init` presents them ([vault-initialization.md](vault-initialization.md#recovery-key-presentation)). Unlike `init`, the command holds the service-wide lock here, so a `lock` cancels this prompt | `declined`; `migration-unavailable` when a `lock` cancels the prompt, and no migration challenge is issued |
 | 5–7 | Migration authorization for `AddRecipient(<new key's recipient key>)` | as above |
 | 9 | as above | as above |
 | 10 | The recipient change, which proves the new envelope with the recovery identity before writing; then the completion notice | `vault-write-failed` |
@@ -420,7 +420,7 @@ The CLI checks for a controlling terminal before it sends the request, as for `i
 that will refuse to show it. Every ending after the reveal says what to do with the key, as `init`'s do
 ([Failing after the reveal](vault-initialization.md#failing-after-the-reveal)):
 
-- **The key is dead:** `declined`, any migration refusal, `wrong-state` at step 9, `vault-write-failed` with
+- **The key is dead:** `declined`, a `lock` at the confirmation (4a), any migration refusal, `wrong-state` at step 9, `vault-write-failed` with
   `committed` `no`, or a cancel before the CLI sent the vault passphrase. The message says *the recovery key shown
   opens nothing: discard it*.
 - **The outcome is unknown:** `vault-write-failed` with `committed` `unknown`, or the command cancelled or lost after

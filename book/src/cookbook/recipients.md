@@ -141,6 +141,8 @@ If a machine was lost, rotate the provider credentials it could reach.
 ## What can go wrong
 
 - **`declined`.** You didn't type `yes` after the new recovery key was shown. Nothing changed; discard the key shown.
+- **`migration-unavailable`** after a new recovery key was shown. If the message says a `lock` ran, nothing was enrolled:
+  discard the key shown, run `iron-vault unlock`, then run the command again.
 - **`recipient-set-invalid`.** The change would leave the vault without its vault passphrase recipient or without a
   recovery key, or with more than 64 recipients. Add the new recovery key before you remove the old one.
 - **`unknown-recipient`** or **`recipient-invalid`.** The key doesn't match an enrolled recipient, or isn't an `age1…`
