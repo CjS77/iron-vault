@@ -119,11 +119,18 @@ fn create_dir(dir: &Path, mode: u32, purpose: &str) -> anyhow::Result<()> {
     }
 }
 
-/// Creates a development install's config directory at `0700` when it is missing. A packaged install's directory
-/// belongs to the package, which creates it with that mode for the service account, so the service never does.
+/// Creates a development install's config directory, and any missing parents, at `0700`, because `$XDG_CONFIG_HOME` may
+/// not exist yet. An existing directory is left as it is, and so is a file or broken symlink in its place, so the
+/// trusted-path check refuses each by path. A packaged install's directory belongs to the package, which creates it with
+/// that mode for the service account, so the service never does.
 fn create_config_dir(paths: &ServicePaths) -> anyhow::Result<()> {
-    match (paths.profile, paths.config.parent()) {
-        (DeploymentProfile::Development, Some(dir)) => create_dir(dir, 0o700, "config"),
+    let (DeploymentProfile::Development, Some(dir)) = (paths.profile, paths.config.parent()) else {
+        return Ok(());
+    };
+    match DirBuilder::new().recursive(true).mode(0o700).create(dir) {
+        Err(e) if e.kind() != io::ErrorKind::AlreadyExists => {
+            Err(e).with_context(|| format!("cannot create the config directory {}", dir.display()))
+        }
         _ => Ok(()),
     }
 }
@@ -188,7 +195,7 @@ async fn reload_on_sighup(mut hangup: tokio::signal::unix::Signal, service: Arc<
 #[cfg(test)]
 mod tests {
     use std::fs;
-    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::fs::{PermissionsExt, symlink};
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -234,12 +241,27 @@ mod tests {
         }
     }
 
+    /// The paths of an installation whose config directory is `config_dir`.
+    fn config_paths(profile: DeploymentProfile, config_dir: &Path) -> ServicePaths {
+        ServicePaths {
+            config: config_dir.join("config.toml"),
+            ..paths(profile, config_dir)
+        }
+    }
+
+    /// What the config directory rule says of `config_dir`, with the directories above `root` as [`chain_beside_tmp`] shows
+    /// them.
+    fn check_config_dir(root: &Path, config_dir: &Path) -> Result<(), UnsafePath> {
+        let chain = chain_beside_tmp(root, config_dir);
+        trusted_path::check(TrustedPathRule::ConfigDir, DeploymentProfile::Development, owner(), &chain)
+    }
+
     fn mode(path: &Path) -> u32 {
         fs::metadata(path).expect("stat").permissions().mode() & 0o777
     }
 
-    /// The chain to `path` with the root-owned sticky directories above `root` shown as private `0755`, so only the
-    /// state directory's own mode can fail the check.
+    /// The chain to `path` with the root-owned sticky directories above `root` shown as private `0755`, so only
+    /// what is in `root` can fail the check.
     fn chain_beside_tmp(root: &Path, path: &Path) -> Vec<PathComponent> {
         path_metadata::collect(path)
             .expect("collect")
@@ -308,5 +330,97 @@ mod tests {
             expected: Mode::new(0o700),
         };
         assert_eq!(refused, Err(UnsafePath { path: state, problem }));
+    }
+
+    #[test]
+    fn development_creates_the_config_directory_and_its_parents_at_0700() {
+        let root = Scratch::new();
+        let config = root.0.join("home/config-home/iron-vault");
+        create_config_dir(&config_paths(DeploymentProfile::Development, &config)).expect("create");
+        let created = config.ancestors().take_while(|dir| *dir != root.0);
+        assert_eq!(created.map(mode).collect::<Vec<_>>(), [0o700; 3]);
+        assert_eq!(check_config_dir(&root.0, &config), Ok(()));
+    }
+
+    #[test]
+    fn only_development_creates_the_config_directory() {
+        let root = Scratch::new();
+        let home = root.0.join("config-home");
+        [DeploymentProfile::Protected, DeploymentProfile::Container]
+            .into_iter()
+            .for_each(|profile| {
+                create_config_dir(&config_paths(profile, &home.join("iron-vault"))).expect("no-op");
+                assert!(!home.exists(), "{profile:?}");
+            });
+    }
+
+    #[test]
+    fn an_existing_config_directory_keeps_its_mode_and_is_refused_for_it() {
+        let root = Scratch::new();
+        let config = root.0.join("iron-vault");
+        fs::create_dir(&config).expect("mkdir");
+        fs::set_permissions(&config, fs::Permissions::from_mode(0o755)).expect("chmod");
+        create_config_dir(&config_paths(DeploymentProfile::Development, &config)).expect("create");
+        assert_eq!(mode(&config), 0o755);
+        let problem = Problem::WrongMode {
+            found: Mode::new(0o755),
+            expected: Mode::new(0o700),
+        };
+        assert_eq!(check_config_dir(&root.0, &config), Err(UnsafePath { path: config, problem }));
+    }
+
+    #[test]
+    fn a_file_or_broken_symlink_at_the_config_directory_is_left_for_the_trusted_path_check() {
+        let root = Scratch::new();
+        let (file, link, missing) = (root.0.join("file"), root.0.join("link"), root.0.join("missing"));
+        fs::write(&file, "").expect("write");
+        symlink(&missing, &link).expect("symlink");
+
+        create_config_dir(&config_paths(DeploymentProfile::Development, &file)).expect("left");
+        let problem = Problem::NotADirectory;
+        assert_eq!(
+            check_config_dir(&root.0, &file),
+            Err(UnsafePath {
+                path: file.clone(),
+                problem
+            })
+        );
+        assert!(file.is_file());
+
+        create_config_dir(&config_paths(DeploymentProfile::Development, &link)).expect("left");
+        let kind = io::ErrorKind::NotFound;
+        assert_eq!(path_metadata::collect(&link), Err(CollectError::Io { path: missing, kind }));
+    }
+
+    #[test]
+    fn a_broken_symlink_above_the_config_directory_is_left_for_the_trusted_path_check() {
+        let root = Scratch::new();
+        let (link, missing) = (root.0.join("link"), root.0.join("missing"));
+        symlink(&missing, &link).expect("symlink");
+        let config = link.join("iron-vault");
+        create_config_dir(&config_paths(DeploymentProfile::Development, &config)).expect("left");
+        assert!(!missing.exists());
+        let kind = io::ErrorKind::NotFound;
+        assert_eq!(path_metadata::collect(&config), Err(CollectError::Io { path: missing, kind }));
+    }
+
+    #[test]
+    fn a_config_directory_created_below_an_unsafe_parent_is_refused_for_the_parent() {
+        let root = Scratch::new();
+        let (shared, link) = (root.0.join("shared"), root.0.join("link"));
+        fs::create_dir(&shared).expect("mkdir");
+        fs::set_permissions(&shared, fs::Permissions::from_mode(0o757)).expect("chmod");
+        fs::create_dir(root.0.join("target")).expect("mkdir");
+        symlink("target", &link).expect("symlink");
+        [(shared, Problem::WritableByOthers), (link, Problem::UntrustedSymlink)]
+            .into_iter()
+            .for_each(|(parent, problem)| {
+                let before = mode(&parent);
+                let config = parent.join("config-home/iron-vault");
+                create_config_dir(&config_paths(DeploymentProfile::Development, &config)).expect("create");
+                assert_eq!(mode(&parent), before, "{parent:?}");
+                let refused = check_config_dir(&root.0, &config);
+                assert_eq!(refused, Err(UnsafePath { path: parent, problem }));
+            });
     }
 }
