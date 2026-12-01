@@ -12,8 +12,12 @@ use iron_vault_tpm_protocol::{ProtocolError, Response, read_frame};
 use rustix::net::sockopt::socket_peercred;
 use zeroize::Zeroizing;
 
-/// How long the helper waits for a whole request, and for its response to be taken. A stalled peer cannot hold the
-/// single helper instance, and so the TPM, for longer.
+/// How long the helper waits for a whole request, counted from when it takes the connection, and how long each write of
+/// the response may wait.
+///
+/// [`DeadlineReader`] gives every read only the time left, so a slow peer cannot stretch the request. Each write has the
+/// full time of its own, so this does not limit the whole response, and it does not cover the TPM work between the two.
+/// Where systemd starts the helper from its packaged unit, `RuntimeMaxSec=30` ends a slow instance.
 const REQUEST_DEADLINE: Duration = Duration::from_secs(5);
 
 /// The connection systemd handed over as standard input, once its peer has passed the uid check.
@@ -46,7 +50,8 @@ impl Connection {
         })
     }
 
-    /// Sends the response, giving the peer [`REQUEST_DEADLINE`] to take it.
+    /// Sends the response, letting each write wait up to [`REQUEST_DEADLINE`] for the peer. Nothing here limits the whole
+    /// response.
     pub fn write_response(&mut self, response: &Response) -> anyhow::Result<()> {
         self.stream.set_write_timeout(Some(REQUEST_DEADLINE))?;
         self.stream.write_all(&response.encode()?)?;

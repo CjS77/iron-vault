@@ -9,7 +9,7 @@ use zeroize::Zeroizing;
 
 use crate::ProtocolError;
 
-/// The longest frame body either side sends or reads. A sign request, the largest message, needs about 1 KiB.
+/// The longest frame body either side sends or reads.
 pub const MAX_FRAME_LEN: usize = 8192;
 
 /// Reads one frame's body from `reader`, refusing a length over [`MAX_FRAME_LEN`] before reading any of it.

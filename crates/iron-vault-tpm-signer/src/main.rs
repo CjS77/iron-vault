@@ -11,7 +11,9 @@
 //! systemd accepts a connection ──▶ start one instance, connection on stdin
 //!   mark the process non-dumpable
 //!   check the peer's uid ─────────── not the service account ──▶ exit, nothing read
-//!   read one frame within 5 s ────── bad frame or request ─────▶ answer Malformed
+//!   read one frame within 5 s ─┬──── late, cut short or failed ▶ exit, no answer
+//!                              └──── length over the limit ────▶ answer Malformed, exit
+//!   decode the request ───────────── malformed ────────────────▶ answer Malformed, exit
 //!   answer the request on the TPM
 //!   write one response and exit
 //! ```

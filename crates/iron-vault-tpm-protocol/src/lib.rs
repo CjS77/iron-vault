@@ -60,7 +60,11 @@ pub struct TpmKeyParts {
 /// Says why bytes are not a well-formed helper frame, request, response or key blob.
 #[derive(Debug, thiserror::Error)]
 pub enum ProtocolError {
-    /// The frame or blob is longer than its limit; nothing past the length was read.
+    /// The frame body or key blob is longer than its limit.
+    ///
+    /// [`read_frame`] refuses the length before it reads the body. [`TpmKeyBlob::decode`] refuses bytes already in memory
+    /// before it parses them, so its caller must limit how much it reads. A message or key blob being encoded is
+    /// refused once it has been built in memory.
     #[error("{len} bytes is over the {limit}-byte limit")]
     TooLarge {
         /// The length found.
