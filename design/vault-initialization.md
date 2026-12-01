@@ -459,7 +459,7 @@ field names and types, and the record shape they share. The binary emits them fr
 | `vault.init-discarded` | WARN | an unfinished initialization was discarded | the file names removed |
 | `config.version-reserved` | INFO | step 8's reservation of version 1 is durable | version, config digest |
 | `config.approval-completed` | INFO | step 8's commit of version 1 is durable | version, config digest; the summary field reads `initial config` |
-| `vault.initialized` | INFO | step 9 is durable | the vault ID and the recipient roles enrolled (`operational,recovery`, plus `host-unlock` with `--host-unlock`) |
+| `vault.initialized` | INFO | step 9 is durable | the vault ID and the recipient roles enrolled (`recipient_roles`: `operational,recovery`, plus `host_unlock` with `--host-unlock`) |
 | `vault.init-failed` | WARN | a step failed | the step and the error's fixed kind label, never a path or file contents |
 | `vault.foreign-file` | WARN | `unlock` read an Initialized state directory holding a file not on the [lists](#initialization-state) | the file's name |
 

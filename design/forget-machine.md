@@ -166,7 +166,7 @@ and which part failed, and the recovery check state as `status` carries it (tags
 |---|---|
 | `recipient` | the key checked |
 | `forget_outcome` | `forgotten` or `still_enrolled` |
-| `recipient_role` | the enrolled role's name, `still_enrolled` only |
+| `recipient_role` | the enrolled role's label, `still_enrolled` only |
 | `independence` | `holds`, or `broken`; `forgotten` only |
 | `recovery` | `verified` (a check ran and no reminder is due) or `unverified`; `forgotten` only |
 

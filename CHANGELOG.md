@@ -35,6 +35,9 @@ Linux package carries the same version with `~` before the pre-release tag (`0.7
 ### Changed
 
 - `rm` and `replace` refuse an OAuth client record that an account record names.
+- The log schema version is 2; the config's `schema_version` is still 1. In `vault.initialized` and
+  `migration.imported`, the role list is `recipient_roles` instead of `recipients`, which is now always a number. Audit
+  events write the host unlock role as `host_unlock` instead of `host-unlock`.
 
 ### Dependency updates
 

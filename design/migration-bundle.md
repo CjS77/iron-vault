@@ -543,7 +543,7 @@ passphrase, a key or a byte of a record.
 | `migration.export-failed` | WARN | an export failed at its snapshot checks, or after its authorization was consumed | `step` (`check`, `snapshot`, `seal` or `transfer`), `error_kind` (`locked` for a `lock`, `deadline` for a missed deadline); `file` when a file failed |
 | `migration.import-refused` | WARN | an import was refused at steps 2 to 4 | `refusal` (`bundle_invalid` or `wrong_passphrase`); `detail`, the fixed name of the failed rule or check, for `bundle_invalid` |
 | `migration.import-discarded` | WARN | an unfinished import was discarded, by `import` or `init` | `files` |
-| `migration.imported` | INFO | the import's step 10 is durable | `vault_id`, `records`, `approvers`, `committed_version`, `highest_reserved`, `recipients`: the enrolled roles' names |
+| `migration.imported` | INFO | the import's step 10 is durable | `vault_id`, `records`, `approvers`, `committed_version`, `highest_reserved`, `recipient_roles` |
 | `migration.import-failed` | WARN | an import write step failed | `step`, `error_kind` |
 
 An unfinished initialization that `import` discards is recorded as `vault.init-discarded`, as when `init` discards it:

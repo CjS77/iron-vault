@@ -780,7 +780,8 @@ The success result:
 | 4 | granted scopes | byte value: the scopes the provider reported granting, encoded and bounded as the request's; a count of 0 when it reported none |
 | 5 | outcome | `u8`: `1` added, `2` same-account, `3` account-changed, `4` widened |
 
-The outcome names the change, as the `credential.login` audit event records it ([oauth.md](oauth.md#audit-events)):
+The outcome names the change. The `credential.login` audit event's `login_outcome` writes the same outcomes as
+snake_case labels, such as `same_account` ([oauth.md](oauth.md#audit-events)):
 
 - **added:** the name held no record.
 - **same-account:** the record held the same verified account with the same client, and gained nothing; no owner

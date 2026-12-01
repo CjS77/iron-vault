@@ -535,8 +535,8 @@ emit them:
 | Event | When | Fields beyond the usual |
 |---|---|---|
 | `credential.oauth-client-added` | A client record is enrolled | `credential`, token endpoint host |
-| `credential.login` | A login wrote a record | `credential`, client, verified display name, outcome: `added`, `same-account`, `account-changed`, `widened` |
-| `credential.login-refused` | A login ended without writing | `credential`, client, reason |
+| `credential.login` | A login wrote a record | `credential`, client, verified display name (escaped), `login_outcome`: `added`, `same_account`, `account_changed`, `widened` |
+| `credential.login-refused` | A login ended without writing | `credential`, client, `refusal`: the error code's name in snake_case, or `cancelled` |
 | `credential.refreshed` | A refresh succeeded | `credential`, client, rotated |
 | `credential.refresh-failed` | A refresh failed without needs-login | `credential`, client, failure category, provider HTTP status |
 | `credential.refresh-write-failed` | A rotating refresh succeeded at the provider but its completion write failed, so the access token is held back; level `ERROR` | `credential`, client, `error_kind` |

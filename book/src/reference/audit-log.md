@@ -25,7 +25,7 @@ Every record has these fields:
 | `target` | string | `iron-vault.request` for the request event, `iron-vault.audit` for audit events, a module path for a diagnostic record |
 | `service` | string | always `iron-vault` |
 | `service_version` | string | the release version |
-| `schema_version` | number | `1`. It rises when a field or event is renamed or removed, or a label changes meaning; additions do not change it |
+| `schema_version` | number | `2`. It rises when a field or event is renamed or removed, or a label changes meaning; additions do not change it |
 | `deployment_profile` | string | `protected`, `development` or `container` |
 | `message` | string | a short fixed phrase; values are in fields, never in the message |
 | `event` | string | the event name; request and audit events only |
@@ -52,7 +52,7 @@ These mean the same, with the same type, in every event that has them:
 | `config_digest` | string | `blake2b:` and 64 hex digits |
 | `file` | string | A state or config file name, never a path |
 | `step` | string | A fixed step label |
-| `refusal` | string | Why something was refused: a fixed label |
+| `refusal` | string | Why something was refused, or ended without doing what it was asked (`cancelled`): a fixed label |
 | `unavailable_reason` | string | `locked`, `policy_invalid`, `checking` or `recovery_needed` |
 | `detail` | string | A check failure's detail: fixed phrases with versions and configured names only |
 | `error_kind` | string | A library error's fixed kind label, never its text |
@@ -134,8 +134,8 @@ A reserved version is never a completed approval: look for `config.approval-comp
 |---|---|---|---|
 | `credential.added` | INFO | An `add` committed, of any kind but an OAuth client | `credential`, `record_id`, `kind`, `origins` |
 | `credential.oauth-client-added` | INFO | An `add --kind oauth-client` committed | `credential`, `token_host` |
-| `credential.login` | INFO | A `login` wrote its account record; a config check that then fails is reported separately | `credential`, `client`, `display_name` (the verified account), `outcome` (`added`) |
-| `credential.login-refused` | WARN | A `login` ended without writing | `credential` and `client` when they are valid names, `reason`: the error code's name, or `cancelled` when the connection closed or the paste prompt timed out |
+| `credential.login` | INFO | A `login` wrote its account record; a config check that then fails is reported separately | `credential`, `client`, `display_name` (the verified account, escaped), `login_outcome` (`added`, `same_account`, `account_changed` or `widened`) |
+| `credential.login-refused` | WARN | A `login` ended without writing | `credential` and `client` when they are valid names, `refusal`: the error code's name in snake_case, such as `wrong_state`, or `cancelled` when the connection closed or the paste prompt timed out |
 | `credential.replaced` | INFO | A `replace` committed | `credential`, `old_record_id`, `record_id`, `kind`, `origins`; `old_kind` and `old_origins` when the old record was healthy |
 | `credential.removed` | INFO | An `rm` committed | `credential`, `record_id` |
 | `credential.short-secret` | WARN | A record just written has a short secret, which the scrubber may also match in innocent text | `credential`, `secret_field`, `len` |
@@ -177,7 +177,7 @@ Each of these also has `remediation`.
 | Event | Level | When | Fields |
 |---|---|---|---|
 | `vault.init-discarded` | WARN | An unfinished initialization was discarded | `files` |
-| `vault.initialized` | INFO | `init`'s last step is durable | `vault_id`, `recipients` (the enrolled roles' names, such as `operational,recovery`) |
+| `vault.initialized` | INFO | `init`'s last step is durable | `vault_id`, `recipient_roles` (the enrolled roles, such as `operational,recovery,host_unlock`) |
 | `vault.init-failed` | WARN | An `init` step failed | `step`, `error_kind` |
 
 A `reset` writes three more, all at `WARN`:
@@ -217,7 +217,7 @@ recipient key; the first two also carry the label, escaped. `forget-machine` wri
 
 | Event | Level | When | Fields |
 |---|---|---|---|
-| `recipient.added` | INFO | A `recipient add` committed | `recipient`, `recipient_role` (`added`, `recovery` for `recipient add --recovery`, or `host-unlock` for `recipient add --host-unlock`), `recipient_label` (escaped), `recipients` (the count after the change) |
+| `recipient.added` | INFO | A `recipient add` committed | `recipient`, `recipient_role` (`added`, `recovery` for `recipient add --recovery`, or `host_unlock` for `recipient add --host-unlock`), `recipient_label` (escaped), `recipients` (the count after the change) |
 | `recipient.inventory-damaged` | WARN | The inventory check found the recipient inventory missing or damaged, and wrote nothing | `inventory_damage`: `envelope_unreadable`, `missing`, `unreadable`, `mac`, `malformed`, `unknown_role`, `other_vault`, `envelope_mismatch` or `count_mismatch` |
 | `recipient.change-recovered` | WARN | The inventory check finished a committed recipient change or removed a staged inventory | `recovery`: `completed` or `discarded` |
 | `recipient.removed` | INFO | A removal committed | `recipient`, `recipient_role`, `recipient_label`, `recipients` (the count after the removal) |
@@ -258,7 +258,7 @@ of a credential record.
 | `migration.export-failed` | WARN | The snapshot check before the prompts failed, or the export failed after its authorization was used | `step` (`check`, `snapshot`, `seal` or `transfer`), `error_kind` (`locked` for a `lock`, `deadline` for a missed deadline); `file` when a file failed |
 | `migration.import-refused` | WARN | An import was refused after the bundle arrived and before anything was written | `refusal` (`bundle_invalid` or `wrong_passphrase`); `detail`, the fixed name of the failed rule or check, for `bundle_invalid` |
 | `migration.import-discarded` | WARN | An unfinished import was discarded by `import` or `init` | `files`: the names removed, `config.toml` among them when the import wrote one |
-| `migration.imported` | INFO | The import's last write is durable | `vault_id`, `records`, `approvers`, `committed_version`, `highest_reserved`, `recipients` (the enrolled roles' names) |
+| `migration.imported` | INFO | The import's last write is durable | `vault_id`, `records`, `approvers`, `committed_version`, `highest_reserved`, `recipient_roles` (the enrolled roles) |
 | `migration.import-failed` | WARN | A write of the import failed | `step` (the import's step number), `error_kind` |
 
 ## `jq` recipes

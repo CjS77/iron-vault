@@ -589,7 +589,7 @@ recovery key's secret text is never logged.
 | Field | Type | Form |
 |---|---|---|
 | `recipient` | string | A recipient key's `age1…` text; for `--recovery`, the new key's |
-| `recipient_role` | string | A role name: `operational`, `recovery`, `added` or `host-unlock` |
+| `recipient_role` | string | A role's label: `operational`, `recovery`, `added` or `host_unlock` |
 | `recipient_label` | string | A recipient label, escaped |
 | `recipients` | number | The recipient count after the change |
 | `change` | string | `add` or `remove` |

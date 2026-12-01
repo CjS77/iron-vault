@@ -117,7 +117,7 @@ Every record is one flat JSON object. These fields are in every record, whatever
 | `target` | string | The `tracing` target: `iron-vault.audit`, `iron-vault.request`, or a module path for a diagnostic record |
 | `service` | string | Always `"iron-vault"` |
 | `service_version` | string | The release version, from `CARGO_PKG_VERSION` |
-| `schema_version` | number | The [schema version](#schema-version), `1` for this design |
+| `schema_version` | number | The [schema version](#schema-version), `2` for this design |
 | `deployment_profile` | string | `protected`, `development` or `container` |
 | `message` | string | A short fixed phrase; values go in fields, never in the message |
 
@@ -221,7 +221,7 @@ These are the fields more than one event uses:
 | `config_digest` | string | A config digest, as `blake2b:` and 64 lowercase hex digits |
 | `file` | string | A state or config file name, or a migration bundle entry's name; never a path |
 | `step` | string | A fixed step label, such as an approval step, an init step, a reset step (`begin`, `remove`, `finish`), an approver change step (`read_back`, `tpm_helper`, `key_file`, `key_check`, `approval_state`), an export step (`check`, `snapshot`, `seal`, `transfer`), or a recovery unlock step (`open`, `enroll`, `passphrase`, `retire`) |
-| `refusal` | string | Why an admin connection, request, command, migration authorization or host unlock was refused: a fixed label |
+| `refusal` | string | Why an admin connection, request, command, migration authorization or host unlock was refused, or ended without doing what it was asked (`cancelled`): a fixed label |
 | `unavailable_reason` | string | An unavailable reason: `locked`, `policy_invalid`, `checking` or `recovery_needed` |
 | `detail` | string | A check failure's detail: fixed phrases with versions and configured names only |
 | `error_kind` | string | A [library error's](#library-errors) fixed kind label |
@@ -243,6 +243,9 @@ person reading the file or a tool that renders it, so:
 - a caller-controlled value that must be logged goes through the policy crate's escaping (`display::escaped`), which
   also escapes non-ASCII, so a format character such as U+202E cannot reorder what a reader sees. That function is
   `pub(crate)` today; the first ticket that logs a caller-controlled value from the binary exports it.
+
+Provider text that an audit event logs, such as `credential.login`'s `display_name`, goes through the same escaping, so
+a provider can't change what a reader sees either.
 
 The request event logs one caller-controlled value, `http_method`; its other fields are configured names, numbers,
 fixed labels and the request ID. hyper's parser admits only RFC 9110 token characters in a method, so it holds no
@@ -687,8 +690,8 @@ display name, issuer and subject of each verified account a route reaches, quote
 |---|---|---|---|
 | `credential.added` | INFO | an `add` committed, of any kind but `oauth_client` | `credential`, `record_id`, `kind`, `origins` |
 | `credential.oauth-client-added` | INFO | an `add --kind oauth-client` committed | `credential`, `token_host` |
-| `credential.login` | INFO | a `login` committed its account record, logged at the commit, before the config check | `credential`, `client`, `display_name`, `outcome` |
-| `credential.login-refused` | WARN | a `login` ended without writing | `credential`, `client` (each when it parses), `reason`: the error code's name, or `cancelled` when the exchange closed |
+| `credential.login` | INFO | a `login` committed its account record, logged at the commit, before the config check | `credential`, `client`, `display_name`, `login_outcome` |
+| `credential.login-refused` | WARN | a `login` ended without writing | `credential`, `client` (each when it parses), `refusal`: the error code's name in snake_case, such as `wrong_state`, or `cancelled` when the exchange closed |
 | `credential.replaced` | INFO | a `replace` committed | `credential`, `old_record_id`, `record_id`, `kind`, `origins`; `old_kind`, `old_origins` for a healthy old record |
 | `credential.removed` | INFO | an `rm` committed | `credential`, `record_id` |
 | `credential.short-secret` | WARN | a record just written has a short secret | `credential`, `secret_field`, `len` |
@@ -719,7 +722,7 @@ Each corruption event also carries `remediation`, a fixed phrase the service hol
 | Event | Level | When | Fields |
 |---|---|---|---|
 | `vault.init-discarded` | WARN | an unfinished initialization was discarded | `files` |
-| `vault.initialized` | INFO | init's last step is durable | `vault_id`, `recipients`: the enrolled roles' names, comma-separated (kinds, never keys) |
+| `vault.initialized` | INFO | init's last step is durable | `vault_id`, `recipient_roles` (kinds, never keys) |
 | `vault.init-failed` | WARN | an init step failed | `step`, `error_kind` |
 
 Init's version 1 also records `config.version-reserved` and `config.approval-completed`, so it is audited like any
@@ -796,7 +799,7 @@ The `recipient.forget-checked` event ([forget-machine.md](forget-machine.md#audi
 | `migration.export-failed` | WARN | an export failed at its snapshot checks, or after its authorization was consumed | `step` (`check`, `snapshot`, `seal` or `transfer`), `error_kind` (`locked` for a `lock`, `deadline` for a missed deadline); `file` when a file failed |
 | `migration.import-refused` | WARN | an import was refused at steps 2 to 4 | `refusal` (`bundle_invalid` or `wrong_passphrase`); `detail`, the fixed name of the failed rule or check, for `bundle_invalid` |
 | `migration.import-discarded` | WARN | an unfinished import was discarded, by `import` or `init` | `files` |
-| `migration.imported` | INFO | the import's step 10 is durable | `vault_id`, `records`, `approvers`, `committed_version`, `highest_reserved`, `recipients`: the enrolled roles' names |
+| `migration.imported` | INFO | the import's step 10 is durable | `vault_id`, `records`, `approvers`, `committed_version`, `highest_reserved`, `recipient_roles` |
 | `migration.import-failed` | WARN | an import write step failed | `step`, `error_kind` |
 
 ### Event fields
@@ -816,6 +819,8 @@ The fields that only one event uses, or that only audit events use:
 | `summary` | string | The approval summary's text, or `initial config` for version 1 |
 | `failure` | string | A config check failure's fixed label, one per check failure variant, never its `Display` text; for `recipient.change-failed`, `already_enrolled`, `unknown_recipient`, `set_invalid` or `write_failed`; for `approver.change-failed`, `set_invalid`, `passphrase_rejected` or `write_failed`; for `credential.refresh-failed`, `request_check` (the provider request check refused it, so nothing was sent), `marker_write` (a rotating refresh could not write its refresh marker, so nothing was sent), `not_delivered`, `maybe_delivered`, `server_error`, `unparseable` or `provider_error` (an `error` code other than a refused refresh token); for `credential.revoke-failed`, `not_serving` (the service was not serving, so nothing was sent or the answer was not waited for; this includes a change that committed but did not settle in Ready), `client_unreadable`, `request_check`, `not_delivered`, `maybe_delivered`, `server_error`, `unparseable` or `refused` (an `error` field, or a status other than 2xx) |
 | `client` | string | The credential name of the OAuth client record an account record names |
+| `display_name` | string | The verified account's display name (Google's `email`, GitHub's `login`), escaped |
+| `login_outcome` | string | How a login changed the account record: `added`, `same_account`, `account_changed` or `widened` |
 | `rotated` | boolean | Whether the provider's token response carried a refresh token |
 | `provider_status` | number | The provider's HTTP status; left out when no answer arrived, or its body could not be read whole |
 | `cause` | string | A needs-login cause: `refused` or `uncertain` |
@@ -846,7 +851,8 @@ The fields that only one event uses, or that only audit events use:
 | `inventory_damage` | string | What the recipient inventory check found: `envelope_unreadable`, `missing`, `unreadable`, `mac`, `malformed`, `unknown_role`, `other_vault`, `envelope_mismatch` or `count_mismatch` |
 | `recovery` | string | How the inventory check settled a staged recipient change: `completed` or `discarded` |
 | `recipient` | string | A recipient key's `age1…` text, which is public; for `vault.recovery-unlock`, the new operational recipient's |
-| `recipient_role` | string | A recipient role's name: `operational`, `recovery`, `added` or `host-unlock` |
+| `recipient_role` | string | A recipient role's label: `operational`, `recovery`, `added` or `host_unlock` |
+| `recipient_roles` | string | The enrolled recipients' roles, as `recipient_role` labels in a [list](#field-rules) |
 | `recipient_label` | string | A recipient label, escaped |
 | `approver_id` | string | The approver asked for, or that signed, or whose PIN a migration authorization asked, or that an approver command enrolls or finds orphaned: its approver ID, a hyphenated UUID |
 | `approver_label` | string | That approver's label, escaped |
