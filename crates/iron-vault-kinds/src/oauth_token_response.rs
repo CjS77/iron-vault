@@ -6,8 +6,11 @@
 //! buffer. Each token is read as a slice borrowed from that buffer and copied once, into a `SecretString`. A token the
 //! JSON escapes would have to be unescaped into serde_json's scratch buffer, which is never wiped, so it is never
 //! accepted: the response is a refusal if its `error` makes it one, as [`TokenResponse::parse`] says, and malformed
-//! otherwise. Google and GitHub write tokens in characters JSON doesn't escape. No error carries text from the body:
-//! serde_json's own messages can quote a value, so they are dropped.
+//! otherwise. Google and GitHub write tokens in characters JSON doesn't escape. serde_json's own messages can quote a
+//! value, so they are dropped. Only two values in an error are copied from the body: an
+//! [`ExpiresIn`](TokenResponseError::ExpiresIn) number and a [`ProviderError::Other`] code. `Display` and `Debug` show
+//! both. Every other error, including one for a known code, shows only fixed text and limits. Nothing checks that an
+//! `Other` code isn't a token.
 
 use std::borrow::Cow;
 use std::collections::BTreeSet;
@@ -59,14 +62,16 @@ pub enum ProviderError {
     Unreadable,
 }
 
-/// Why a token response was refused. No message carries text from the response.
+/// Why a token response was refused. Only an [`ExpiresIn`](Self::ExpiresIn) number and a [`ProviderError::Other`] code
+/// are copied from the response. `Display` and `Debug` show both.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum TokenResponseError {
     /// The response is longer than [`MAX_RESPONSE_LEN`].
     #[error("the token response is longer than {MAX_RESPONSE_LEN} bytes")]
     TooLong,
-    /// The response is not one JSON object, or it gives a field it reads the wrong type, repeats one or escapes a token,
-    /// and its `error` doesn't make it [`Refused`](Self::Refused), as [`TokenResponse::parse`] says.
+    /// The response is not one JSON object, or it gives a field the service reads the wrong type, repeats one, escapes a
+    /// token, or has a top-level name, or a string in a field the service reads, that can't be decoded. Its `error`
+    /// doesn't make it [`Refused`](Self::Refused), as [`TokenResponse::parse`] says.
     #[error("the token response is not the JSON object a token endpoint sends")]
     Malformed,
     /// A required field is absent.
@@ -182,8 +187,8 @@ impl RawTokenResponse<'_> {
     }
 }
 
-/// Sorts a JSON object that doesn't read as a [`RawTokenResponse`]. serde_json doesn't check the UTF-8 of a string it
-/// skips, so the whole body is checked first.
+/// Sorts a body that starts with `{`, after any whitespace, but doesn't read as a [`RawTokenResponse`]. serde_json
+/// doesn't check the UTF-8 of a string it skips, so the whole body is checked first.
 fn refused_or_malformed(body: &[u8]) -> TokenResponseError {
     str::from_utf8(body)
         .ok()
