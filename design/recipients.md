@@ -557,18 +557,20 @@ Five codes are new, the next free numbers after 34:
 
 | Code | Name | Meaning |
 |---|---|---|
-| `35` | `recipient-invalid` | `recipient add`, `recipient remove`: the key is not an `age1…` X25519 recipient key, or the label breaks its rule; the message names the rule |
+| `35` | `recipient-invalid` | `recipient add`, `recipient remove`, `forget-machine`: the key is not an `age1…` X25519 recipient key, or the label of `recipient add` breaks its rule; the message names the rule |
 | `36` | `recipient-enrolled` | `recipient add`: the key is already enrolled; nothing was changed |
 | `37` | `unknown-recipient` | `recipient remove`: no enrolled recipient has this key; nothing was changed |
-| `38` | `recipient-set-invalid` | `recipient add`, `recipient remove`: the set after the change would break the independence rule or hold more than 64 recipients; the message names which part; nothing was changed |
-| `39` | `recipient-inventory-damaged` | `recipient list`, `recipient add`, `recipient remove`: the inventory check found the inventory missing or damaged; the message names the damage, and for `missing` says a vault initialized before recipient commands has none; nothing was changed |
+| `38` | `recipient-set-invalid` | `recipient add`, `recipient remove`, `recovery unlock`: the set after the change would break the independence rule or hold more than 64 recipients; the message names which part; nothing was changed |
+| `39` | `recipient-inventory-damaged` | `recipient list`, `recipient add`, `recipient remove`, `forget-machine`, `recovery unlock`: the inventory check found the inventory missing or damaged; the message names the damage, and for `missing`, except from `recovery unlock`, says a vault initialized before recipient commands has none; nothing was changed |
 
 `recipient-invalid` is a fifth code beside the four the ticket names, because an argument that breaks its rule is
 neither of the other four, and `credential-invalid` names credentials.
 
 Existing codes widen to cover the recipient commands: `declined` (8) for `--recovery`'s confirmation;
 `approval-denied` (9) and `approval-unavailable` (10) for `recipient remove`'s owner presence; `vault-write-failed`
-(22) for a recipient change or an inventory check write that failed, whose message says whether it may have committed.
+(22) for a recipient change that failed, a check before it that could not be made, or, for `forget-machine` too, an
+inventory check that could not settle a staged recipient change or did not finish. When a change may have committed,
+the message says so.
 `busy`, `wrong-state` and the migration codes 28, 29 and 33 already cover them.
 
 ## Audit events

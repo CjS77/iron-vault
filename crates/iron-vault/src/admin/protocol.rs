@@ -855,11 +855,13 @@ pub enum ErrorCode {
     /// The connecting account is not an admin principal; nothing it sent was read.
     NotAdminPrincipal = 5,
     /// The service is already serving as many admin connections as it allows, or another operation holds the lock a
-    /// command needs; `import` and `export` also raise it while another import holds the import slot.
+    /// command needs, or, for `import`, another import holds the import slot.
     Busy = 6,
     /// `config approve`: the proposed config fails parsing, validation or activation.
     ConfigInvalid = 7,
-    /// The owner declined at a confirmation prompt: `init`'s recovery key confirmation, `import`'s, and `reset`'s.
+    /// `config approve`, `init`, `import`, `recipient add --recovery`: the owner declined at the confirmation prompt,
+    /// which for the last three is the recovery key confirmation. `reset`: the typed confirmation does not match, or
+    /// the initialization state or the vault ID changed after the summary.
     Declined = 8,
     /// `config approve`, `replace`, `rm`, `recipient remove`, `approver add`, `approver remove`, `login`: owner presence
     /// failed.
@@ -878,44 +880,57 @@ pub enum ErrorCode {
     /// The command is not allowed in the service's current state; the message names the state. `export` needs Ready and
     /// `import` needs Locked.
     WrongState = 13,
-    /// `unlock`: the vault passphrase was wrong.
+    /// `unlock`: the vault passphrase was wrong. `recovery unlock`: the recovery key does not open this vault, or is
+    /// not one of its recovery keys.
     UnlockDenied = 14,
-    /// `unlock`: the vault did not open, for a reason other than the passphrase; the service stays Locked.
+    /// `unlock`, `recovery unlock`: the vault did not open, for a reason other than the passphrase or key, or a
+    /// recovery unlock's write step failed and the message says which vault passphrase opens the vault now; the service
+    /// stays Locked.
     UnlockFailed = 15,
-    /// `unlock`: the vault unlocked, but the config check left the service Unavailable; the message names the redacted
-    /// reason.
+    /// `unlock`, `recovery unlock`: the vault unlocked, but the config check left the service Unavailable; the message
+    /// names the redacted reason.
     UnlockedUnavailable = 16,
-    /// `init`, `import`: the directories hold an initialized vault, or files init did not write; nothing was changed.
+    /// `init`, `import`: the directories hold an initialized vault, an unfinished reset (the message says to run
+    /// `reset` again) or files the command did not write; nothing was changed. Raised after the reveal, the message
+    /// says to discard the recovery key shown.
     AlreadyInitialized = 17,
-    /// `init`, `approver add`, `export`, `import`: a chosen passphrase broke a rule; the message names the rule, never the
-    /// input.
+    /// `init`, `approver add`, `export`, `import`, `recovery unlock`: a chosen passphrase, or the new TPM approval PIN
+    /// of `approver add`, broke a rule; the message names the rule, never the input.
     PassphraseRejected = 18,
-    /// `init`: a write failed; the message names the step and what to do with the recovery key shown.
+    /// `init`: nothing was written, because the initialization state or the service clock could not be read, the keys
+    /// could not be generated, or the host unlock flag was set and the service has no host unlock identity to enrol; or
+    /// a write failed, or the write's task ended without a result. The message names the cause or the step and, after a
+    /// failed write or an ended task, says what to do with the recovery key shown.
     InitFailed = 19,
-    /// `add`: the name is already in the manifest, healthy or damaged; `add` never overwrites. `login`: the name holds a
-    /// record that is not an OAuth account record.
+    /// `add`: the name is already in the manifest, healthy or damaged; `add` never overwrites. `login`: the name holds
+    /// a record that is damaged or is not an OAuth account record, or was taken after its code was redeemed.
     NameTaken = 20,
-    /// `add`: the name, an origin or the material breaks its rule; the message names the rule, never a typed byte.
+    /// `add`, `replace`: the name, an origin or the material breaks its rule. `add`: an OAuth client's provider
+    /// definition breaks a rule. `rm`: the name breaks its rule. The message names the rule, never a typed byte.
     /// `replace`: the record is an OAuth account record that loaded. `login`: the name, a scope or an origin breaks its
     /// rule or the client's provider definition.
     CredentialInvalid = 21,
-    /// `add`, `replace`, `rm`, `recipient remove`, `login`: writing the vault failed. `approver add`, `approver remove`: the
-    /// approval state did not read back before any prompt, or the approver change failed. Either way the message says
-    /// whether the change may have committed.
+    /// `add`, `replace`, `rm`, `recipient add`, `recipient remove`, `login`: the vault write failed, or a check before
+    /// it could not be made, as when the host's account list cannot be read. `login`: the account record under the name
+    /// changed during the login, or one appeared before its code was redeemed. `recipient list`, `recipient add`,
+    /// `recipient remove`, `forget-machine`: the inventory check could not settle a staged recipient change, or did not
+    /// finish. `approver add`, `approver remove`: the approval state did not read back before any prompt, or the
+    /// approver change failed. When a change may have committed, the message says so.
     VaultWriteFailed = 22,
     /// `replace`, `rm`: the manifest holds no credential of that name.
     UnknownCredential = 23,
-    /// `replace`, `rm`: a route of the active config uses the name and would not activate after the change; the message
-    /// names each route and why.
+    /// `replace`, `rm`: a route of the active config uses the name and would not activate after the change, or the
+    /// record is an OAuth account record's client record. The message names each route and, for `replace`, why, or the
+    /// account record. `login`: a route that uses the account record would not activate with the requested origins.
     CredentialInUse = 24,
     /// `caller-token`: the operating system's random source failed, so no token was made. `login`: it failed while making
     /// the verifier or the state, before any notice.
     RandomSourceFailed = 25,
     /// `list`: the credential list does not fit one frame; the message names the count.
     ListTooLarge = 26,
-    /// `unlock`, `recovery check`, `init`, `import`: a protected install's memory is not locked, so the vault identity
-    /// is not unwrapped, or for `init` and `import` not generated; the message names the memory-lock limit or the
-    /// locking error.
+    /// `unlock`, `recovery unlock`, `recovery check`, `init`, `import`: a protected install's memory is not locked, so
+    /// the vault identity is not unwrapped, or for `init` and `import` not generated; the message names the memory-lock
+    /// limit or the locking error.
     MemoryUnprotected = 27,
     /// `export`, `recipient add`: migration authorization was refused. The vault passphrase or TPM approval PIN was
     /// wrong, the envelopes it opened are not this vault's, or the authorization expired, was already used or is for
@@ -927,43 +942,48 @@ pub enum ErrorCode {
     /// its authorization prompt (for `export`, also at either export passphrase prompt; for `recipient add --recovery`,
     /// also at the recovery key confirmation); nothing was exported or rewrapped.
     MigrationUnavailable = 29,
-    /// `recovery check`: the text is not an `AGE-SECRET-KEY-1...` recovery key; the message holds nothing typed.
+    /// `recovery check`, `recovery unlock`: the text is not an `AGE-SECRET-KEY-1...` recovery key; the message holds
+    /// nothing typed.
     RecoveryKeyInvalid = 30,
     /// `recovery check`: the key does not open this vault; the message is fixed.
     RecoveryCheckFailed = 31,
-    /// `recovery check`: the vault is not Initialized, or a file the check reads could not be read or is malformed, so the
-    /// key was not judged.
+    /// `recovery check`: the vault is not Initialized, the system clock is outside the years 1970 to 9999, a file the
+    /// check reads could not be read or is malformed, or the check did not finish, so the key was not judged.
     RecoveryCheckUnavailable = 32,
     /// `export`, `recipient add`: too many wrong vault passphrases in a row; the attempt limit refused the attempt
     /// before any prompt, and the message gives the whole seconds to wait; nothing was exported or rewrapped.
     MigrationRateLimited = 33,
-    /// `unlock`: too many wrong vault passphrases, here or in migration authorization; no prompt was sent. The message
-    /// gives the whole seconds to wait, and the service stays Locked.
+    /// `unlock`: too many wrong vault passphrases, here or in migration authorization, so no prompt was sent.
+    /// `recovery unlock`: too many wrong recovery keys, which have an attempt limit of their own. The message gives the
+    /// whole seconds to wait, and the service stays Locked.
     UnlockRateLimited = 34,
-    /// `recipient add`, `recipient remove`: the key is not an `age1...` X25519 recipient key, or the label breaks its
-    /// rule; the message names the rule.
+    /// `recipient add`, `recipient remove`, `forget-machine`: the key is not an `age1...` X25519 recipient key, or the
+    /// label of `recipient add` breaks its rule; the message names the rule.
     RecipientInvalid = 35,
     /// `recipient add`: the key is already enrolled; nothing was changed.
     RecipientEnrolled = 36,
     /// `recipient remove`: no enrolled recipient has this key; nothing was changed.
     UnknownRecipient = 37,
-    /// `recipient add`, `recipient remove`: the set after the change would break the independence rule or hold more
-    /// than 64 recipients; the message names which part; nothing was changed.
+    /// `recipient add`, `recipient remove`, `recovery unlock`: the set after the change would break the independence
+    /// rule or hold more than 64 recipients; the message names which part; nothing was changed.
     RecipientSetInvalid = 38,
-    /// `recipient list`, `recipient add`, `recipient remove`: the inventory check found the recipient inventory missing or
-    /// damaged; the message names the damage; nothing was changed.
+    /// `recipient list`, `recipient add`, `recipient remove`, `forget-machine`, `recovery unlock`: the inventory check
+    /// found the recipient inventory missing or damaged; the message names the damage; nothing was changed.
     RecipientInventoryDamaged = 39,
     /// `approver add`: the label breaks its rule; `approver remove`: the ID is not a version 4 UUID. The message names
     /// the rule.
     ApproverInvalid = 40,
     /// `approver remove`: no pinned approver has this ID; nothing was changed.
     UnknownApprover = 41,
-    /// `approver add`: 16 approvers are already pinned; `approver remove`: it is the last approver. Nothing was changed.
+    /// `approver add`: 16 approvers are already pinned; `approver remove`: it is the last approver; `export`: no
+    /// software approver is pinned. Nothing was changed.
     ApproverSetInvalid = 42,
     /// `approver remove`: this approver signed the active approval; the message says to approve the config with another
     /// approver first. Nothing was changed.
     ApproverInUse = 43,
-    /// `approver add`: this install does not offer that signer kind yet; nothing was changed.
+    /// `approver add`: this install does not offer that signer kind, or cannot make that kind of signer now because the
+    /// TPM signing helper refused or could not be reached; the message names the helper's status; nothing was changed.
+    /// A lockout is [`TpmLockedOut`](Self::TpmLockedOut).
     ApproverKindUnavailable = 44,
     /// `export`: the snapshot checks found damage before any prompt; or the snapshot or the transfer failed after the
     /// authorization was consumed, a transfer deadline passed, or a `lock` cancelled it between frames; the message
@@ -974,13 +994,18 @@ pub enum ErrorCode {
     BundleInvalid = 46,
     /// `import`: the export passphrase does not open the exported identity envelope; nothing was written.
     ImportDenied = 47,
-    /// `import`: the host unlock flag was set and the service has no host unlock identity to enrol, raised before any
-    /// prompt; or a write failed, and the message names the step and says to run `import` again.
+    /// `import`: nothing was written, because the initialization state or the service clock could not be read, the
+    /// check of the bundle did not finish, or the host unlock flag was set and the service has no host unlock identity
+    /// to enrol (raised before any prompt); or a write failed, or the write's task ended without a result. The message
+    /// names the cause or the step and, after a failed write or an ended task, says to run `import` again and what to
+    /// do with the recovery key shown.
     ImportFailed = 48,
     /// `reset`: the directories hold no vault file, so there is nothing to discard; the message says what to run next.
     NothingToReset = 49,
-    /// `reset`: writing `reset.unfinished`, a removal or the state read failed; the message names the step and the
-    /// file, and says whether the vault is intact or the next `reset` resumes.
+    /// `reset`: the directories or the vault ID could not be read, or the state directory's path is not UTF-8, so
+    /// nothing was removed; or writing `reset.unfinished` or a removal failed, and the message names the step and the
+    /// file and says whether the vault is intact or the next `reset` resumes; or the task ended without a result, and
+    /// the message says that the next `reset` resumes.
     ResetFailed = 50,
     /// `config approve`, `replace`, `rm`, `recipient remove`, `recipient add`, `approver add`, `approver remove`,
     /// `export` and `login`: the TPM is in dictionary-attack lockout, or the lockout reserve withheld the try. The message gives the
@@ -990,10 +1015,11 @@ pub enum ErrorCode {
     /// `recipient remove` with the same key, and never repeats the key or the label. The inventory check may first have
     /// finished or discarded a staged recipient change; nothing else was changed.
     MachineNotForgotten = 52,
-    /// `login`: this service does not carry the command out yet; nothing was changed.
+    /// The service decodes the command but this build does not carry it out; nothing was changed. No command answers
+    /// it.
     NotImplemented = 53,
-    /// `login`: the client names no healthy OAuth client record: no record of that name, a damaged record, or a record
-    /// of another kind; the message says which. Raised before any prompt.
+    /// `login`: the client name breaks its rule; or the client record does not exist, is damaged, is not an OAuth
+    /// client record, could not be read, or changed before the code was redeemed. The message says which.
     ClientInvalid = 54,
     /// `login`: the pasted text is not an address at the client's redirect with exactly one `state` and one `code`, or
     /// one `error`; the message names the rule, never the text. There is no second try.
@@ -1003,11 +1029,12 @@ pub enum ErrorCode {
     /// `login`: the pasted address carries an `error`, so the provider granted nothing; the message is fixed and never
     /// repeats the pasted value.
     ConsentRefused = 57,
-    /// `login`: the token request or the account request failed, was refused, or its response did not parse; the
-    /// message names the request (token or account) and the HTTP status or error kind, never a response byte.
+    /// `login`: the token request or the account request was not sent, failed or was refused, its response did not
+    /// parse, or the token answer has no refresh token or breaks an account record's rule. The message names the
+    /// request (token or account) and the HTTP status, error kind or rule, never a response byte.
     ProviderRequestFailed = 58,
-    /// `login`: the provider's response does not verify an account by the definition's mechanism; the message names the
-    /// check that failed.
+    /// `login`: the provider's response does not verify an account by the definition's mechanism, or the wall clock
+    /// could not be read to check an `id_token`'s expiry; the message names the check that failed.
     AccountUnverified = 59,
     /// `login`: the verified display name is not the requested account, ignoring ASCII case; the message names the
     /// verified display name.
