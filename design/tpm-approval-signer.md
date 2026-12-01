@@ -544,6 +544,10 @@ would. They cover create and sign, a wrong PIN, lockout and the reserve (setting
 the emulator only), `not this TPM` after `tpm2_clear` on the emulator, a swapped blob, DA turned off, and each
 refused message. CI installs `libtss2-dev`, `pkg-config` and `swtpm` and runs them.
 
+`tests/sign_lockout.rs` covers a lockout that begins between the helper's first read of the reserve and its sign. It
+starts its own `swtpm`, reads no environment variable, and puts a proxy between the helper and the emulator that
+causes the lockout when the sign arrives. It is `#[ignore]` too, since it needs `/usr/bin/swtpm`.
+
 **Building without `libtss2-dev`.** `tss-esapi` is an optional dependency of `iron-vault-tpm-signer` behind its `tpm`
 feature, and the binary has `required-features = ["tpm"]`. A plain `cargo build --workspace` or `cargo test
 --workspace` therefore builds and tests everything else, including the protocol crate, on a machine without the TPM

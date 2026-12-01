@@ -16,6 +16,11 @@ name = "swtpm"
 path = "tests/swtpm.rs"
 required-features = ["tpm"]
 
+[[test]]
+name = "sign_lockout"
+path = "tests/sign_lockout.rs"
+required-features = ["tpm"]
+
 [features]
 # The helper binary and its swtpm tests. Off by default, so a plain workspace build needs no libtss2-dev; the library's
 # pure parts build and test without it.
