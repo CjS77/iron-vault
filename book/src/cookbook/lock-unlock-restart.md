@@ -169,31 +169,57 @@ usually opens the vault instead.
 - **`lock` warns on stderr about the owner-lock file.** The service is Locked now, but if host unlock is set up, **a
   restart, crash or reboot may open the vault unattended**. Don't restart the service, and don't run `lock` again yet: a
   Locked service refuses it and writes nothing. Development mode has no host unlock, so you can skip these steps there.
+
+  If the service stops or restarts during these steps, other than when you restart it in step 1, **the vault may be
+  open**. Run `lock` as soon as the service is running, then go to step 4. Whenever the service can't start, fix the
+  startup error, but be ready to run `lock`: a start that works may open the vault.
+
   To retry the write:
 
-  1. Find `owner-lock file write failed` in the log and fix the cause. Its `error_kind` is a clue: the state directory
-     may not be writable, or the disk may be full. `already_exists` usually means that a leftover
-     `.locked-by-owner.tmp` blocks the write. A restart normally removes that file, but **it may also open the vault**.
-     If you restart anyway, run `lock` as soon as the service is running, then go to step 4. If the service is Locked
-     after the restart, go to step 2.
-  2. **The next step opens the vault.** If the service becomes Ready, it serves requests until you lock it. If you
-     can't allow that, stop here and leave the service running. It stays Locked, but a crash or reboot may still open
-     the vault.
+  1. Find `owner-lock file write failed` in the log and fix the cause. **Use only a record logged since the service last
+     started (`service.started`) and since the vault was last opened.** Older records are out of date. If there's no
+     newer one, go to step 2. The record's `error_kind` is a clue: the state directory may not be writable, or the disk
+     may be full.
+
+     `already_exists` usually means that a leftover `.locked-by-owner.tmp` blocks the write. **While that file is
+     there, the steps below can't write the owner-lock file.** A restart normally removes it, but **it may also open
+     the vault, and the service may serve requests before you can run `lock`**. If you can't allow that, stop here and
+     leave the service running. It stays Locked, but anything that restarts it, such as a crash, a package upgrade or a
+     reboot, may still open the vault.
+
+     Before you restart, do the log check in step 2. If you do restart, run `lock` as soon as the service is running:
+
+     - If `lock` prints `locked`, go to step 4.
+     - If `lock` fails, run `status`. If it shows `service: locked`, go to step 2. Otherwise, run `lock` again.
+  2. Check the log since the last `service.started` for `stale temp sweep of the state directory failed`. If it's
+     there, a leftover `.locked-by-owner.tmp` may be too. Fix that error before you go on or restart. The fix doesn't
+     remove the file, so the write may still fail with `already_exists`.
+
+     **The next step opens the vault.** If the service becomes Ready, it serves requests until you lock it. If you
+     can't allow that, stop here and leave the service running. It stays Locked, but anything that restarts it, such as
+     a crash, a package upgrade or a reboot, may still open the vault.
   3. Run `unlock`, then run `lock` straight away. Run `lock` even if `unlock` reports an error, because the vault is
      open after `unlocked-unavailable`. Don't stop after `unlock`: it never writes the owner-lock file, and it tries to
      remove one that's there.
   4. Check that `lock` prints `locked` with no warning about the owner-lock file. If it warns again, go back to step 1,
      because a restart may still open the vault. If `lock` fails, run `status`. Unless it shows `service: locked`, the
-     vault may be open, so run `lock` again. If it does show that, go back to step 1.
+     vault may be open, so run `lock` again and repeat this step. If it does show that, look in the log for an
+     `owner-lock file write failed` that's newer than both the last `service.started` and the last time you ran
+     `unlock`. If there is one, go back to step 1. Otherwise, fix any error from `unlock` and go back to step 2.
 - **`unlock` warns on stderr about the owner-lock file, or error `16` (`unlocked-unavailable`) mentions it.** The vault
   is open. If the file is still there, a protected or container service skips host unlock when it next starts, and goes
   to Locked. Development mode ignores the file, so there you can skip these steps. To retry the removal:
 
   1. Find `owner-lock file removal failed` in the log and fix the cause.
-  2. Run `lock`, then `unlock`. Requests are refused until the service is Ready again. If you used
-     `unlock --recovery`, this `unlock` needs the new vault passphrase.
-  3. Check for warnings again. If `lock` warned and you want the service to stay Locked, follow the steps for `lock`
-     above. If `unlock` or error `16` still mentions the file, go back to step 1.
+  2. Run `lock`. Requests are refused until the service is Ready again. If `lock` fails, run `status`. Unless it shows
+     `service: locked`, run `lock` again. Don't go on until `lock` prints `locked` or `status` shows
+     `service: locked`. Then:
+
+     - **If you want the service to stay Locked, don't go to step 3: it opens the vault.** If you saw `lock` print
+       `locked` with no warning about the owner-lock file, stop here. Otherwise, follow the steps for `lock` above.
+     - If you want the vault open, go to step 3, even if `lock` warned.
+  3. Run `unlock`. If you used `unlock --recovery`, this `unlock` needs the new vault passphrase. If `unlock` or error
+     `16` still mentions the file, go back to step 1.
 - **`unlock` is refused with `memory-unprotected`** (protected or container install). The service could not lock its
   memory. The error says how to fix the limit, and [errors](../reference/errors.md#unlock) has more.
 
