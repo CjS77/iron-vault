@@ -30,7 +30,8 @@
 //! check of which approvers can be asked, run there without the mutex while their command holds the service-wide lock,
 //! so `status` is answered too. Requests never take that mutex.
 //!
-//! Outside Ready the request listeners come from the unverified `config.toml` and answer only `503` with the holder's
+//! At start the request listeners come from the unverified `config.toml`. Only entry to Ready rebuilds them: `lock`,
+//! Checking and a failed check leave them as they are. Outside Ready they answer only `503` with the holder's
 //! reason, before any caller is identified ([glossary: *Listener provenance*](../../../design/glossary.md#terms)).
 //! None is open after a rebuild that ended without a result, until the next rebuild or a restart.
 //! Entering Ready rebuilds them from the verified config before the snapshot is served, so a socket the verified
@@ -484,10 +485,10 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
     /// Unlocks with `identity` and runs the config check: Locked to Checking, then Ready or Unavailable.
     ///
     /// When the check passes, the listener set is rebuilt from the verified config, and only then is the snapshot
-    /// served and the set approved. When it fails, the provisional listeners keep answering `503` with the failure's
-    /// reason, the check has logged the detail at WARN, and the vault is dropped; the context keeps `identity` either
-    /// way. Both state changes are logged as lock transitions. The caller has already opened `identity`, so it must
-    /// have passed `require_locked_memory`, the memory guard every unlock path takes, before it did.
+    /// served. When it fails, any listener still open answers `503` with the failure's reason, the check has logged the
+    /// detail at WARN, and the vault is dropped; the context keeps `identity` either way. Both state changes are
+    /// logged as lock transitions. The caller has already opened `identity`, so it must have passed
+    /// `require_locked_memory`, the memory guard every unlock path takes, before it did.
     ///
     /// It waits for the service-wide lock, as [`recheck`](Self::recheck) does, so it never runs during an approval.
     ///

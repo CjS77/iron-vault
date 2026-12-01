@@ -52,9 +52,11 @@ from Ready; it is not one of the five states.
 | Ready | yes | served | Nothing. |
 | Unavailable | yes, but no policy or records | `503` `policy invalid` or `503` `recovery needed` | Read `status` and the log's `config.check-failed`. For `policy invalid`, approve a good config. |
 
-While the service is not Ready, the request listeners come from the published `config.toml` without its approval
-verified. They answer only `503` with the reason: they never identify a caller, select a route or touch a credential.
-That way a caller sees why it is refused, instead of a refused connection.
+When the service starts, it opens the request listeners that the published `config.toml` names, without verifying its
+approval. Each time it becomes Ready, it first rebuilds them from the verified config. `lock`, a check and a failed
+check leave them as they are. While the service is not Ready, they answer only `503` with the reason: they never
+identify a caller, select a route or touch a credential. That way a caller sees why it is refused, instead of a refused
+connection.
 
 A listener that cannot be opened, whether provisional or approved, is left out and the others keep serving, so the
 state does not change. `iron-vault status` lists it under `Listeners not open:` with a reason: `tls-key-mismatch`,

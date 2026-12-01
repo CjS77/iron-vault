@@ -29,19 +29,20 @@
 //! reason such as `locked` or `checking`. [`ServiceState::admin_allows`] decides which admin commands each state
 //! accepts.
 //!
-//! # Listeners before Ready
+//! # Listeners outside Ready
 //!
-//! While Locked the service cannot verify its configuration, because `approval.age` is sealed to the vault identity.
+//! At start the service cannot verify its configuration, because `approval.age` is sealed to the vault identity.
 //! It still binds the request listeners named in the **unverified** `config.toml`, so callers receive an explicit `503`
 //! and not a refused connection. That is safe because a request listener unlocks nothing: unlock happens only over the
 //! admin socket, after the admin-principal check. In every state other than Ready a request listener answers only `503`
 //! with the redacted reason; it never authenticates a caller, selects a route or resolves a credential. On entering
 //! Ready the service rebuilds the listener set from the verified configuration, so an unapproved listener never serves
-//! credentials.
+//! credentials. Only that rebuild changes the set before the service stops: `lock`, Checking and a failed check leave it
+//! as it is.
 //!
-//! This leaves a risk the design accepts: until Ready, a swapped `config.toml` can open an extra port, expose the HTTP
-//! and TLS code on it, take a port another service needs, or tell a remote host that the vault is locked.
-//! [`ServiceState::listener_provenance`] records which listener set a state has.
+//! This leaves a risk the design accepts: until the first Ready since the service started, a `config.toml` swapped
+//! before that start can open an extra port, expose the HTTP and TLS code on it, take a port another service needs, or
+//! tell a remote host that the vault is locked.
 
 #[cfg(test)]
 mod tests;
@@ -193,13 +194,13 @@ pub enum RequestInterface {
     Closed,
 }
 
-/// Which configuration the request listener set comes from: the unverified `config.toml` or the verified config
-/// (glossary: *Listener provenance*).
+/// Which configuration a request listener set came from (glossary: *Listener provenance*).
+/// [`ServiceState::listener_provenance`] works it out from the state alone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ListenerProvenance {
-    /// Named in the unverified `config.toml`; the listeners answer only `503`.
+    /// Named in the unverified `config.toml` when the service started; the listeners answer only `503`.
     Provisional,
-    /// Named in the verified configuration.
+    /// Named in the verified configuration on entry to Ready; outside Ready the listeners answer only `503`.
     Approved,
 }
 
@@ -285,8 +286,11 @@ impl ServiceState {
         }
     }
 
-    /// Returns where the request listener set comes from: `Approved` in Ready, `Provisional` in every other running
-    /// state, and `None` once Stopped has closed the listeners.
+    /// Returns `Approved` in Ready, `Provisional` in every other running state, and `None` once Stopped has closed the
+    /// listeners.
+    ///
+    /// It knows only the state, not the set that is open: a service that was Ready and is then locked gives
+    /// `Provisional`, although a `lock` leaves the approved set open.
     pub const fn listener_provenance(self) -> Option<ListenerProvenance> {
         match self {
             Self::Ready => Some(ListenerProvenance::Approved),
