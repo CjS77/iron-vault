@@ -90,7 +90,7 @@ From oauth.md § Release checks: a definition with an unknown field, an `http` e
 | An endpoint that is not plain `https` | `crates/iron-vault-policy/src/provider_definition/tests.rs::an_endpoint_that_is_not_plain_https_is_refused` | `cargo test` |
 | A redirect other than the loopback literal | `crates/iron-vault-policy/src/provider_definition/tests.rs::a_redirect_other_than_the_loopback_literal_is_refused` | `cargo test` |
 | A service-set `authorize_params` key, in any case | `crates/iron-vault-policy/src/provider_definition/tests.rs::an_authorize_param_the_service_sets_is_refused_ignoring_case` | `cargo test` |
-| A public-suffix resource host (`*.com`, `*.github.io`) | `crates/iron-vault-policy/src/provider_definition/tests.rs::a_public_suffix_resource_host_is_refused_at_enrollment`, `crates/iron-vault-policy/src/provider_definition/host_pattern.rs::a_public_suffix_bare_or_after_a_wildcard_is_detected` | `cargo test` |
+| A public-suffix resource host (`*.com`, `*.github.io`, `*.compute.amazonaws.com`) | `crates/iron-vault-policy/src/provider_definition/tests.rs::a_public_suffix_resource_host_is_refused_at_enrollment`, `crates/iron-vault-policy/src/provider_definition/host_pattern.rs::a_public_suffix_bare_or_after_a_wildcard_is_detected`, `crates/iron-vault-policy/src/provider_definition/host_pattern.rs::a_wildcard_whose_matches_are_public_suffixes_is_detected` | `cargo test` |
 | A refresh margin outside 30 to 1800 seconds | `crates/iron-vault-policy/src/provider_definition/tests.rs::a_refresh_margin_outside_30_to_1800_is_refused` | `cargo test` |
 
 ## 4. Concurrent refresh, expiry margin and `401`

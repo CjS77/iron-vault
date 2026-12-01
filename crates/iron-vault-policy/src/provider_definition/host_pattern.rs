@@ -12,6 +12,10 @@ use thiserror::Error;
 
 use crate::host::Host;
 
+/// The sample name's first label. No rule on the list may name it, or the sample would get that rule's answer. A short
+/// label is unsafe: the list names `x.mythic-beasts.com`, but `*.mythic-beasts.com` also matches names it doesn't.
+const SAMPLE_LABEL: &str = "iron-vault-sample";
+
 /// One resource host pattern: a lowercase DNS name, or `*.` followed by one.
 ///
 /// The `*` is the whole leftmost label and matches exactly one label, as in a TLS certificate: `*.example.com` matches
@@ -43,20 +47,30 @@ impl HostPattern {
         }
     }
 
-    /// Returns `true` if the name, bare or after `*.`, is a public suffix, whose subdomains belong to many owners.
+    /// Returns `true` if the name, bare or after `*.`, is a public suffix, whose subdomains belong to many owners, or if
+    /// the pattern is a wildcard over names that a wildcard rule on the list makes public suffixes. For example, the rule
+    /// `*.compute.amazonaws.com` makes `x.compute.amazonaws.com` a public suffix, but not `compute.amazonaws.com`.
+    ///
+    /// A wildcard's matches are checked through one sample name, so a rule, or an exception rule, for one particular name
+    /// below its parent makes no difference:
+    /// `*.amazonaws.com` gives `false` although it matches the public suffix `us-east-1.amazonaws.com`, and
+    /// `*.kawasaki.jp` gives `true` although an exception rule keeps `city.kawasaki.jp` from being a public suffix.
     ///
     /// The list is the copy built in, ICANN and private sections both. A name the list does not know falls under its
     /// implicit `*` rule, so a bare top-level name such as `internal` counts as a public suffix too.
     pub fn names_public_suffix(&self) -> bool {
-        let name = self.name().as_str().as_bytes();
-        psl::List.suffix(name).is_none_or(|suffix| suffix.as_bytes() == name)
-    }
-
-    fn name(&self) -> &Host {
         match self {
-            HostPattern::Exact(name) | HostPattern::AnyLabelOf(name) => name,
+            HostPattern::Exact(name) => is_public_suffix(name.as_str()),
+            HostPattern::AnyLabelOf(parent) => is_public_suffix(parent.as_str()) || is_public_suffix(&format!("{SAMPLE_LABEL}.{parent}")),
         }
     }
+}
+
+/// Compares whole names. The lookup has no length limit, so a sample name longer than a [`Host`] may be is checked too.
+fn is_public_suffix(name: &str) -> bool {
+    psl::List
+        .suffix(name.as_bytes())
+        .is_none_or(|suffix| suffix.as_bytes() == name.as_bytes())
 }
 
 impl FromStr for HostPattern {
@@ -198,6 +212,56 @@ mod tests {
         ]
         .into_iter()
         .for_each(|raw| assert!(!pattern(raw).names_public_suffix(), "{raw}"));
+    }
+
+    #[test]
+    fn a_wildcard_whose_matches_are_public_suffixes_is_detected() {
+        [
+            "*.compute.amazonaws.com",
+            "*.elb.amazonaws.com",
+            "*.compute.amazonaws.com.cn",
+            "*.sch.uk",
+            // Refused although the list's exception rule means `city.kawasaki.jp` is not a public suffix.
+            "*.kawasaki.jp",
+        ]
+        .into_iter()
+        .for_each(|raw| assert!(pattern(raw).names_public_suffix(), "{raw}"));
+    }
+
+    #[test]
+    fn a_wildcard_whose_other_matches_are_not_public_suffixes_is_not_detected() {
+        [
+            "*.github.com",
+            "*.a.b.example.com",
+            "*.user.github.io",
+            "*.host.x.compute.amazonaws.com",
+            "*.city.kawasaki.jp",
+            "*.corp.internal",
+            // Not detected although they match `us-east-1.amazonaws.com` and `x.mythic-beasts.com`, which the list names.
+            "*.amazonaws.com",
+            "*.mythic-beasts.com",
+        ]
+        .into_iter()
+        .for_each(|raw| assert!(!pattern(raw).names_public_suffix(), "{raw}"));
+        ["us-east-1.amazonaws.com", "x.mythic-beasts.com"]
+            .into_iter()
+            .for_each(|raw| assert!(pattern(raw).names_public_suffix(), "{raw}"));
+    }
+
+    #[test]
+    fn an_exact_host_is_checked_only_as_itself() {
+        ["compute.amazonaws.com", "kawasaki.jp", "city.kawasaki.jp"]
+            .into_iter()
+            .for_each(|raw| assert!(!pattern(raw).names_public_suffix(), "{raw}"));
+        assert!(pattern("x.compute.amazonaws.com").names_public_suffix());
+    }
+
+    #[test]
+    fn a_sample_name_over_the_host_length_limit_is_still_checked() {
+        let parent = format!("{0}.{0}.{0}.{1}.example.com", "a".repeat(60), "b".repeat(58));
+        assert_eq!(parent.len(), 253);
+        assert!(!pattern(&format!("*.{parent}")).names_public_suffix());
+        assert!(is_public_suffix(&format!("{}.compute.amazonaws.com", "a".repeat(253))));
     }
 
     #[test]

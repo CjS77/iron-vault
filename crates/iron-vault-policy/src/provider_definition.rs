@@ -112,7 +112,8 @@ pub enum ProviderDefinitionError {
         /// The key as written, quoted and escaped.
         key: String,
     },
-    /// A resource host pattern names a public suffix, whose subdomains belong to many owners.
+    /// A resource host pattern is refused by [`HostPattern::names_public_suffix`]: its name is a public suffix, or it is
+    /// a wildcard whose matches a wildcard rule on the list makes public suffixes.
     #[error("resource host {pattern} names a public suffix, whose subdomains belong to many owners")]
     PublicSuffix {
         /// The pattern.

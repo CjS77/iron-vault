@@ -133,14 +133,18 @@ fn the_canonical_form_of_each_shipped_definition_is_pinned() {
 #[test]
 fn a_sealed_definition_skips_the_public_suffix_check() {
     let enrolled = shipped("github-app").to_canonical().unwrap();
-    let sealed = enrolled.replace("\"api.github.com\"", "\"github.io\"");
-    assert_ne!(sealed, enrolled);
-    let definition = ProviderDefinition::from_canonical(&sealed).unwrap();
-    assert!(definition.allows_resource_origin(&origin("github.io", 443)));
-    assert!(matches!(
-        ProviderDefinition::from_toml(&sealed),
-        Err(ProviderDefinitionError::PublicSuffix { .. })
-    ));
+    [("github.io", "github.io"), ("*.compute.amazonaws.com", "x.compute.amazonaws.com")]
+        .into_iter()
+        .for_each(|(pattern, host)| {
+            let sealed = enrolled.replace("\"api.github.com\"", &format!("\"{pattern}\""));
+            let definition = ProviderDefinition::from_canonical(&sealed).unwrap();
+            assert!(definition.allows_resource_origin(&origin(host, 443)), "{pattern}");
+            let pattern = pattern.to_owned();
+            assert_eq!(
+                ProviderDefinition::from_toml(&sealed),
+                Err(ProviderDefinitionError::PublicSuffix { pattern })
+            );
+        });
 }
 
 #[test]
@@ -236,18 +240,25 @@ fn a_bad_host_pattern_is_refused() {
 
 #[test]
 fn a_public_suffix_resource_host_is_refused_at_enrollment() {
-    ["googleapis.com", "*.googleapis.com", "github.io", "*.co.uk", "com"]
+    [
+        "googleapis.com",
+        "*.googleapis.com",
+        "github.io",
+        "*.github.io",
+        "*.co.uk",
+        "com",
+        "*.compute.amazonaws.com",
+        "*.elb.amazonaws.com",
+    ]
+    .into_iter()
+    .for_each(|pattern| {
+        let refused = github_with("\"api.github.com\"", &format!("\"{pattern}\""));
+        let pattern = pattern.to_owned();
+        assert_eq!(refused, Err(ProviderDefinitionError::PublicSuffix { pattern }));
+    });
+    ["*.github.com", "*.example.com"]
         .into_iter()
-        .for_each(|pattern| {
-            let err = github_with("\"api.github.com\"", &format!("\"{pattern}\"")).unwrap_err();
-            assert_eq!(
-                err,
-                ProviderDefinitionError::PublicSuffix {
-                    pattern: pattern.to_owned()
-                }
-            );
-        });
-    assert!(github_with("\"api.github.com\"", "\"*.github.com\"").is_ok());
+        .for_each(|pattern| assert!(github_with("\"api.github.com\"", &format!("\"{pattern}\"")).is_ok(), "{pattern}"));
 }
 
 #[test]
