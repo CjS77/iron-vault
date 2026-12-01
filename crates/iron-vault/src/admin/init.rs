@@ -26,8 +26,8 @@ use std::future;
 use std::sync::Arc;
 
 use iron_vault_store::{
-    ApprovalPassphrase, InitError, InitFailure, InitPassphrases, InitStateError, InitializationState, NewVaultKeys, Passphrase,
-    RecipientIdentity, RecoveryKeySecret, SealingKeys, StoreFs, UnfinishedKind, WhichPassphrase,
+    ApprovalPassphrase, InitError, InitPassphrases, InitStep, InitializationState, NewVaultKeys, Passphrase, RecipientIdentity,
+    RecoveryKeySecret, SealingKeys, StoreFs, UnfinishedKind, WhichPassphrase,
 };
 use secrecy::{ExposeSecret, SecretString};
 use subtle::ConstantTimeEq;
@@ -271,7 +271,7 @@ impl Creating {
 }
 
 /// Returns the response for `refusal`. After the reveal, it also says what to do with the recovery key shown: to keep
-/// it after [`InitStateError::FinishUncertain`] or if the write's task ended without a result, and otherwise to discard it.
+/// it if the last step failed or the write's task ended without a result, and otherwise to discard it.
 fn refused(refusal: InitRefusal, revealed: bool) -> AdminResponse {
     refused_by(Creating::Init, refusal, revealed)
 }
@@ -355,17 +355,26 @@ const fn unconfirmed(creating: Creating) -> &'static str {
     }
 }
 
-/// Returns `init-failed`, naming the step. It says to keep the recovery key only after
-/// [`InitStateError::FinishUncertain`], and otherwise to discard it. If the last step's unlink fails and the marker is
-/// not there, it says to discard the key although the outcome is unknown. Only an Unfinished vault is discarded by the
-/// next run.
+/// Returns `init-failed`, naming the step. After a failure at the last step, it says to keep the recovery key: that step
+/// only removes the marker, and no error from it proves the marker is still there. A marker read back would not prove it
+/// either, so nothing is read. Before the last step the marker keeps the vault from standing, so the key is dead.
 fn failed(failure: &InitError) -> AdminResponse {
-    let advice = match failure.cause() {
-        InitFailure::State(InitStateError::FinishUncertain { .. }) => UNCONFIRMED_RECOVERY_KEY.to_owned(),
-        _ => format!("run `iron-vault init` again, which discards the unfinished vault; {DEAD_RECOVERY_KEY}"),
+    let advice = match failure.step() {
+        InitStep::Finish => UNCONFIRMED_RECOVERY_KEY.to_owned(),
+        _ => dead_after_failure(Creating::Init),
     };
     let (_, at) = step_names(failure.step());
     error(ErrorCode::InitFailed, format!("init failed at {at}: {}; {advice}", failure.cause()))
+}
+
+/// Returns what the owner does after `creating` failed before its last step. The failure may have left nothing to
+/// discard, or files that the next run refuses, so the advice covers both.
+pub(super) fn dead_after_failure(creating: Creating) -> String {
+    format!(
+        "run `iron-vault {}` again, which first discards an unfinished vault if there is one; if it answers \
+         `already-initialized`, that run changed nothing; {DEAD_RECOVERY_KEY}",
+        creating.name()
+    )
 }
 
 pub(super) fn error(code: ErrorCode, message: String) -> AdminResponse {

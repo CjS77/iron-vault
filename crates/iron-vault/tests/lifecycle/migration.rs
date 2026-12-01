@@ -31,6 +31,7 @@ use common::shared_fs::SharedFs;
 use common::tpm_helper::with_test_tpm_socket;
 use flate2::Compression;
 use iron_vault::admin::protocol::{self, AdminRequest, AdminResponse, ApprovalResult, ErrorCode, Frame, ImportResult, VaultStatus};
+use iron_vault::admin::{DEAD_RECOVERY_KEY, UNCONFIRMED_IMPORT_KEY};
 use iron_vault::config_check::UpstreamSettings;
 use iron_vault::deployment::{DeploymentProfile, PasswdSource};
 use iron_vault::hardening::{CoreDumps, HardeningReport, MemoryProtection};
@@ -50,22 +51,22 @@ const DEST_PASSPHRASE: &str = "DEST-vault-passphrase-6e0d";
 /// The source's one credential's secret.
 const FX_SECRET: &str = "fx-secret";
 /// The answers of an owner who knows the export passphrase, chooses a vault passphrase and confirms the recovery key.
-const COMPLETE: [&str; 4] = [EXPORT_PASSPHRASE, DEST_PASSPHRASE, DEST_PASSPHRASE, "yes"];
+pub(super) const COMPLETE: [&str; 4] = [EXPORT_PASSPHRASE, DEST_PASSPHRASE, DEST_PASSPHRASE, "yes"];
 
 /// The destination: empty state and config directories in a temporary directory that is also the runtime directory.
-struct Dest {
+pub(super) struct Dest {
     dir: TempDir,
 }
 
 impl Dest {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let dir = TempDir::new();
         mkdir(&dir.path().join("state"));
         mkdir(&dir.path().join("etc"));
         Self { dir }
     }
 
-    fn path(&self, name: &str) -> PathBuf {
+    pub(super) fn path(&self, name: &str) -> PathBuf {
         self.dir.path().join(name)
     }
 
@@ -74,7 +75,7 @@ impl Dest {
     }
 
     /// The development service on this destination's directories through `fs`.
-    fn start_on<F: StoreFs + Send + Sync + 'static>(&self, source: &Source, fs: F) -> Arc<ServiceContext<F>> {
+    pub(super) fn start_on<F: StoreFs + Send + Sync + 'static>(&self, source: &Source, fs: F) -> Arc<ServiceContext<F>> {
         Arc::new(self.context_as(source, DeploymentProfile::Development, common::unprotected_memory(), fs))
     }
 
@@ -147,7 +148,7 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
 }
 
 /// Sends `import` with `bundle` and answers the prompts with `answers`; returns the exchange and the secrets revealed.
-async fn import<F: StoreFs + Send + Sync + 'static>(
+pub(super) async fn import<F: StoreFs + Send + Sync + 'static>(
     service: &Arc<ServiceContext<F>>,
     bundle: &[u8],
     answers: &[&str],
@@ -177,7 +178,7 @@ async fn import_with<F: StoreFs + Send + Sync + 'static>(
 }
 
 /// Sends `request` and answers the prompts with `answers`.
-async fn request<F: StoreFs + Send + Sync + 'static>(
+pub(super) async fn request<F: StoreFs + Send + Sync + 'static>(
     service: &Arc<ServiceContext<F>>,
     request: AdminRequest,
     answers: &[&str],
@@ -507,7 +508,7 @@ async fn host_unlock_dest(dest: &Dest, source: &Source, profile: DeploymentProfi
 }
 
 /// The vault identity in `dest`'s `identity.age`, opened with the age secret key `secret`.
-fn open_identity_with(dest: &Dest, secret: &str) -> VaultIdentity {
+pub(super) fn open_identity_with(dest: &Dest, secret: &str) -> VaultIdentity {
     let key = RecoveryKeySecret::parse(SecretString::from(secret.to_owned())).unwrap();
     unwrap_identity(&fs::read(dest.path("state/identity.age")).unwrap(), &key).unwrap()
 }
@@ -805,6 +806,10 @@ async fn import_crash_is_discarded() {
             AdminResponse::Error { code, message } => {
                 assert_eq!(*code, ErrorCode::ImportFailed, "step {step}: {message}");
                 assert!(message.contains(&format!("step {step},")), "step {step}: {message}");
+                let advice = if step == 10 { UNCONFIRMED_IMPORT_KEY } else { DEAD_RECOVERY_KEY };
+                assert!(message.ends_with(advice), "step {step}: {message}");
+                let reruns = message.contains("again, which first discards an unfinished vault if there is one; if it answers");
+                assert_eq!(reruns, step != 10, "step {step}: {message}");
             }
             other => panic!("step {step}: expected import-failed, got {other:?}"),
         }

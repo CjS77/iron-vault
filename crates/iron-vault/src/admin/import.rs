@@ -26,20 +26,21 @@ use std::time::{Duration, Instant};
 
 use iron_vault_store::migration_bundle::{BundleDecoder, DecodedBundle};
 use iron_vault_store::{
-    ExportPassphrase, ImportError, ImportFailure, ImportKeys, ImportProgress, ImportStep, ImportedVault, InitStateError,
-    InitializationState, OpenBundleError, Passphrase, RecipientIdentity, SignerKind, StoreFs, UnfinishedKind, VerifiedBundle,
-    WhichPassphrase,
+    ExportPassphrase, ImportError, ImportKeys, ImportProgress, ImportStep, ImportedVault, InitializationState, OpenBundleError, Passphrase,
+    RecipientIdentity, SignerKind, StoreFs, UnfinishedKind, VerifiedBundle, WhichPassphrase,
 };
 use secrecy::SecretString;
 use tokio::sync::mpsc;
 
+use super::UNCONFIRMED_IMPORT_KEY;
 use super::dispatch::{AdminHandler, HandlerFuture};
 use super::export::secret_prompt;
-use super::init::{Creating, KeyConfirmation, VAULT_PROMPTS, chosen, error, not_confirmed, refused_by, reveal_recovery_key};
+use super::init::{
+    Creating, KeyConfirmation, VAULT_PROMPTS, chosen, dead_after_failure, error, not_confirmed, refused_by, reveal_recovery_key,
+};
 use super::principal::AdminPrincipal;
 use super::protocol::{AdminRequest, AdminResponse, ErrorCode, ImportResult, OwnerInput};
 use super::server::{Exchange, ExchangeError};
-use super::{DEAD_RECOVERY_KEY, UNCONFIRMED_IMPORT_KEY};
 use crate::audit::AuditEvent;
 use crate::audit::migration::ImportRefused;
 use crate::service_context::{BundleRefusal, ImportSlot, InitRefusal, ServiceContext};
@@ -273,14 +274,12 @@ fn denied() -> AdminResponse {
     )
 }
 
-/// Returns `import-failed`, naming the step. It says to keep the recovery key only after
-/// [`InitStateError::ImportFinishUncertain`], and otherwise to discard it. If the last step's unlink fails and the
-/// marker is not there, it says to discard the key although the outcome is unknown. Only an Unfinished vault is
-/// discarded by the next run.
+/// Returns `import-failed`, naming the step. After a failure at the last step, whatever the cause, it says to keep the
+/// recovery key, for `init`'s reasons, and otherwise to discard it.
 pub(super) fn failed(failure: &ImportError) -> AdminResponse {
-    let advice = match failure.cause() {
-        ImportFailure::State(InitStateError::ImportFinishUncertain { .. }) => UNCONFIRMED_IMPORT_KEY.to_owned(),
-        _ => format!("run `iron-vault import` again, which discards the unfinished import; {DEAD_RECOVERY_KEY}"),
+    let advice = match failure.step() {
+        ImportStep::Finish => UNCONFIRMED_IMPORT_KEY.to_owned(),
+        _ => dead_after_failure(Creating::Import),
     };
     error(ErrorCode::ImportFailed, format!("{failure}; {advice}"))
 }

@@ -5,7 +5,7 @@
 use std::io;
 use std::time::Duration;
 
-use iron_vault_store::{InitStep, StateFileName, WriteError, WriteStep};
+use iron_vault_store::{InitFailure, InitStateError, StateFileName, WriteError, WriteStep};
 use tokio::io::AsyncWriteExt;
 use tokio::net::UnixStream;
 use tokio::time::timeout;
@@ -62,11 +62,64 @@ fn a_failed_write_step_is_named_by_number_and_the_key_is_dead() {
         text.starts_with("init failed at step 2: the identity envelope as read back"),
         "{text}"
     );
-    assert!(
-        text.contains("run `iron-vault init` again, which discards the unfinished vault"),
-        "{text}"
-    );
-    assert!(text.ends_with(DEAD_RECOVERY_KEY), "{text}");
+    let advice = "; run `iron-vault init` again, which first discards an unfinished vault if there is one; if it answers \
+                  `already-initialized`, that run changed nothing; the recovery key shown opens nothing: discard it";
+    assert!(text.ends_with(advice), "{text}");
+}
+
+/// `init`'s failures at every step before the last say the key is dead; a failure at the last step never does,
+/// whatever its cause.
+#[test]
+fn only_a_failure_before_the_last_step_says_the_key_is_dead() {
+    let before = [
+        InitStep::Discard,
+        InitStep::Begin,
+        InitStep::IdentityEnvelope,
+        InitStep::PassphraseEnvelope,
+        InitStep::ApproverKey,
+        InitStep::Manifest,
+        InitStep::ApprovalState,
+        InitStep::OpenSigner,
+        InitStep::FirstApproval,
+    ];
+    before.into_iter().for_each(|step| {
+        let response = failure(step, InitFailure::IdentityMismatch);
+        assert!(message(&response).1.ends_with(DEAD_RECOVERY_KEY), "{response:?}");
+    });
+    let file = StateFileName::new("init.unfinished").unwrap();
+    let unlink_failed = |kind| WriteError::Io {
+        step: WriteStep::Remove,
+        file: file.clone(),
+        kind,
+    };
+    let causes = [
+        InitStateError::State(WriteError::NotFound { file: file.clone() }),
+        InitStateError::State(unlink_failed(io::ErrorKind::PermissionDenied)),
+        InitStateError::State(unlink_failed(io::ErrorKind::Other)),
+        InitStateError::FinishUncertain {
+            kind: io::ErrorKind::Other,
+        },
+    ];
+    causes.into_iter().for_each(|cause| {
+        let response = failure(InitStep::Finish, InitFailure::State(cause));
+        let text = message(&response).1;
+        assert!(text.ends_with(UNCONFIRMED_RECOVERY_KEY), "{text}");
+        assert!(!text.contains(DEAD_RECOVERY_KEY) && !text.contains("discards"), "{text}");
+    });
+}
+
+/// A task that ended without a result may have written the vault, so both commands say to keep the key.
+#[test]
+fn a_task_that_ended_without_a_result_says_to_keep_the_key() {
+    let commands = [
+        (Creating::Init, UNCONFIRMED_RECOVERY_KEY),
+        (Creating::Import, UNCONFIRMED_IMPORT_KEY),
+    ];
+    commands.into_iter().for_each(|(creating, advice)| {
+        let response = refused_by(creating, InitRefusal::Interrupted, true);
+        let text = message(&response).1;
+        assert!(text.ends_with(advice) && !text.contains(DEAD_RECOVERY_KEY), "{text}");
+    });
 }
 
 #[test]
