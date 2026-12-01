@@ -376,7 +376,7 @@ pub(super) fn paste_prompt() -> Prompt {
 }
 
 /// Every decryptable record file in the vault.
-fn records(fixture: &Fixture) -> Vec<CredentialRecord> {
+pub(super) fn records(fixture: &Fixture) -> Vec<CredentialRecord> {
     fs::read_dir(fixture.path("state"))
         .unwrap()
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())

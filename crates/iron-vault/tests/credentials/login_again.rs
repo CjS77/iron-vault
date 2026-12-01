@@ -20,7 +20,7 @@ use iron_vault::service_context::ServiceContext;
 use iron_vault::service_state::ServiceState;
 use iron_vault::serving_snapshot::Admission;
 use iron_vault::standing::Standing;
-use iron_vault_kinds::{CredentialMaterial, OAuthAccount, OAuthClient, RefreshMarker, VerifiedAccount};
+use iron_vault_kinds::{CredentialMaterial, OAuthAccount, OAuthClient, RefreshMarker, Scope, VerifiedAccount};
 use iron_vault_policy::{CredentialKind, Port, ProviderDefinition};
 use iron_vault_store::{CredentialRecord, OsFs, PermittedOrigins, RecordId, Vault};
 use secrecy::{ExposeSecret, SecretString};
@@ -29,7 +29,7 @@ use tokio::net::UnixStream;
 use super::login::{
     CLIENT_ID, CLIENT_SECRET, GMAIL, GOOGLE_GRANTED, LoggedIn, OTHER_CLIENT_ID, OTHER_CLIENT_SECRET, Provider, REFRESH_TOKEN,
     assert_account_record, assert_no_login_secret, consented, enroll, enroll_as, events_for, google_claims, jwt, logged_refusal, login,
-    name, paste_prompt, record_named, refusal_label, run, run_held, run_present, token_answer,
+    name, paste_prompt, record_named, records, refusal_label, run, run_held, run_present, token_answer,
 };
 use super::revocation::{assert_revoked_token, rm};
 
@@ -218,14 +218,9 @@ async fn a_removed_scope_needs_no_owner_presence() {
     assert_account_record(&fixture, CREDENTIAL, client, &GOOGLE_GRANTED);
 }
 
-#[tokio::test]
-async fn an_added_origin_needs_owner_presence() {
-    const CREDENTIAL: &str = "gmail_origin_added";
-    let logs = captured_logs();
-    let fixture = Fixture::new().await;
-    let (service, _) = signed_in(&fixture, CREDENTIAL, &[]).await;
-    let provider = Provider::start(fixture.ca(), naomi(&[]), String::new()).await;
-    let mut again = login(CREDENTIAL, "google_client", &[GMAIL], "gmail.googleapis.com", NAOMI);
+/// A login to `credential` again as Naomi that adds the origin `www.googleapis.com`.
+fn login_adding_origin(credential: &str) -> AdminRequest {
+    let mut again = login(credential, "google_client", &[GMAIL], "gmail.googleapis.com", NAOMI);
     let AdminRequest::Login { origins, .. } = &mut again else {
         unreachable!()
     };
@@ -233,6 +228,17 @@ async fn an_added_origin_needs_owner_presence() {
         host: "www.googleapis.com".to_owned(),
         port: Port::HTTPS,
     });
+    again
+}
+
+#[tokio::test]
+async fn an_added_origin_needs_owner_presence() {
+    const CREDENTIAL: &str = "gmail_origin_added";
+    let logs = captured_logs();
+    let fixture = Fixture::new().await;
+    let (service, _) = signed_in(&fixture, CREDENTIAL, &[]).await;
+    let provider = Provider::start(fixture.ca(), naomi(&[]), String::new()).await;
+    let again = login_adding_origin(CREDENTIAL);
 
     let logged_in = run_present(&service, &provider, again, APPROVAL_PASSPHRASE).await;
 
@@ -273,6 +279,83 @@ async fn another_client_needs_owner_presence() {
     assert_account_record(&fixture, CREDENTIAL, other, &GOOGLE_GRANTED);
     assert_eq!(logged_outcome(&logs, CREDENTIAL), "account_changed");
     assert_no_login_secret(&logged_in, &logs, &provider);
+}
+
+/// The record ID, client, scopes and permitted origins of the one record file on disk named `credential`.
+fn guarded(fixture: &Fixture, credential: &str) -> (RecordId, RecordId, BTreeSet<Scope>, PermittedOrigins) {
+    let mut records = records(fixture);
+    records.retain(|record| record.name().as_str() == credential);
+    let [record] = records.as_slice() else {
+        panic!("expected one record named {credential}: {records:?}");
+    };
+    let CredentialMaterial::OAuthAccount(account) = record.material() else {
+        panic!("not an account record: {:?}", record.kind());
+    };
+    (record.id(), account.client(), account.scopes().clone(), record.origins().clone())
+}
+
+/// Runs `again` over `credential`, signed in through `google_client`, with the provider answering `answer`. Checks that
+/// the owner was shown the `client`, `scopes` and `origins` it changes and refused at owner presence, and that the record
+/// is as it was. Returns the provider.
+async fn refused_at_presence(credential: &str, again: AdminRequest, answer: String, [client, scopes, origins]: [&str; 3]) -> Provider {
+    let logs = captured_logs();
+    let fixture = Fixture::new().await;
+    let (service, _) = signed_in(&fixture, credential, &[]).await;
+    enroll_other(&service).await;
+    let before = guarded(&fixture, credential);
+    let provider = Provider::start(fixture.ca(), answer, String::new()).await;
+
+    let logged_in = run_present(&service, &provider, again, WRONG_PASSPHRASE).await;
+
+    assert_eq!(guarded(&fixture, credential), before, "the refused login changed the record");
+    assert_eq!(logged_in.error(), ErrorCode::ApprovalDenied, "{logged_in:?}");
+    let [paste, presence] = logged_in.prompts.as_slice() else {
+        panic!("expected the paste prompt and the presence prompt: {logged_in:?}");
+    };
+    assert_eq!(*paste, paste_prompt());
+    assert!(
+        presence.secret && presence.label.starts_with("Approval passphrase for "),
+        "{presence:?}"
+    );
+    let shown = format!("  client: google_client -> {client}\n  added scopes: {scopes}\n  added origins: {origins}\n");
+    assert!(logged_in.notices.contains(&shown), "{}", logged_in.notices);
+    assert_eq!(logged_refusal(&logs, credential), "approval_denied");
+    assert_eq!(service.state().await, ServiceState::Ready);
+    logs.assert_no_passphrase();
+    assert_no_login_secret(&logged_in, &logs, &provider);
+    provider
+}
+
+#[tokio::test]
+async fn an_added_scope_without_owner_presence_leaves_the_record_as_it_was() {
+    const CREDENTIAL: &str = "gmail_scope_refused";
+    let again = login(CREDENTIAL, "google_client", &[GMAIL, DRIVE], "gmail.googleapis.com", NAOMI);
+
+    let provider = refused_at_presence(CREDENTIAL, again, naomi(&[DRIVE]), ["google_client", DRIVE, "none"]).await;
+
+    // The new tokens may belong to the grant the record still uses.
+    assert!(provider.revocations().is_empty(), "{:?}", provider.revocations());
+}
+
+#[tokio::test]
+async fn an_added_origin_without_owner_presence_leaves_the_record_as_it_was() {
+    const CREDENTIAL: &str = "gmail_origin_refused";
+    let again = login_adding_origin(CREDENTIAL);
+    let shown = ["google_client", "none", "www.googleapis.com:443"];
+
+    let provider = refused_at_presence(CREDENTIAL, again, naomi(&[]), shown).await;
+
+    // The new tokens may belong to the grant the record still uses.
+    assert!(provider.revocations().is_empty(), "{:?}", provider.revocations());
+}
+
+#[tokio::test]
+async fn another_client_without_owner_presence_leaves_the_record_as_it_was() {
+    const CREDENTIAL: &str = "gmail_client_refused";
+    let again = login(CREDENTIAL, "google_other", &[GMAIL], "gmail.googleapis.com", NAOMI);
+
+    // No record holds the account with `google_other`, so the new grant may be revoked.
+    refused_at_presence(CREDENTIAL, again, naomi_to(OTHER_CLIENT_ID, &[]), ["google_other", "none", "none"]).await;
 }
 
 #[tokio::test]
