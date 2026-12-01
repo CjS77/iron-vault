@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Runs the durable steps of a config approval: the six steps of
 //! [spec §12](../../../../design/iron-vault-specification.md#12-configuration-approval-and-reload), each durable before
-//! the next starts ([config approval, "The transaction"](../../../../design/config-approval.md#the-transaction)). The
-//! service's `config approve` handler drives it.
+//! the next starts ([config approval, "The transaction"](../../../../design/config-approval.md#the-transaction)). Two
+//! production callers run the steps in the diagram below: the service for `config approve`, and the store's
+//! initialization for `init`, which approves the initial config as version 1. Neither activates the config here,
+//! although spec §12 includes that in step 6. For `config approve`, the config check that follows the commit does it,
+//! if it passes. `init` runs no config check: the first one runs when the vault is first unlocked.
 //!
 //! Each step returns a type that only the next step accepts, so the steps cannot run out of order or be skipped:
 //!
@@ -22,18 +25,23 @@
 //!  CommittedApproval
 //! ```
 //!
-//! - [`PendingConfig::write`] is step 1. It keeps the one owned buffer that the service validates, summarizes,
-//!   digests and signs. Nothing reads the pending file back.
+//! - [`PendingConfig::write`] is step 1. It keeps the proposed config in one owned buffer, which is digested for
+//!   signing and which `config approve` also validates and summarizes. Nothing reads the pending file back.
 //! - [`PendingConfig::reserve`] is step 2 and [`ReservedApproval::sign`] steps 3 and 4: sign, then stage.
-//!   [`PendingConfig::prepare`] runs steps 2 to 4 in one call. The service has already shown the approval summary, had
-//!   it confirmed and opened the signer, so the store prompts for nothing.
+//!   [`PendingConfig::prepare`] runs steps 2 to 4 in one call, for `init`. Each caller opens its signer before step
+//!   2, so the store prompts for nothing. Between steps 1 and 2, `config approve` shows the approval summary, has it
+//!   confirmed and opens the signer. `init` opens its software signer before step 1 and shows no approval summary.
 //! - [`PreparedApproval::commit`] is steps 5 and 6: commit, then publish and verify the published pair as read back.
-//!   It takes proof that admission is paused, so the service cannot commit while it still admits requests under the
-//!   old policy.
+//!   The caller must pass a value of a type that implements [`AdmissionPaused`]. Whether admission really is paused
+//!   depends on that implementation.
 //!
 //! Each failure names the step that failed and how far the transaction got ([`ApprovalProgress`]), so audit can tell a
-//! reserved version from a completed approval. A failure before the commit removes the uncommitted files, best effort;
-//! the next config check discards any file left behind.
+//! reserved version from a completed approval.
+//!
+//! A failure before the commit removes the uncommitted files, best effort. After `config approve`, a later config check
+//! discards any left behind, once the published pair verifies. After `init`, the next `init` or `import` discards them
+//! if the vault is still Unfinished. If `init` leaves a staged approval with no config file beside it, the state
+//! is Unrecognized instead, and both commands refuse it.
 
 #[cfg(test)]
 pub(super) mod tests;
@@ -50,13 +58,16 @@ use crate::{
     StoreFs, VaultIdentity, WriteStep, publish, read_config_file, remove_pending_and_staged, verify_approval, write_pending, write_staged,
 };
 
-/// Proof that the service admits no request: the service's admission pause guard implements this.
+/// Marks a type whose values stand for an admission pause.
 ///
-/// [`PreparedApproval::commit`] takes it by reference, so a commit cannot run unless the caller holds the pause
+/// [`PreparedApproval::commit`] takes it by reference, so its caller must pass a value of a type that implements this
+/// trait. Any type can implement it, so the compiler does not check that admission is paused before the commit
 /// ([spec §12](../../../../design/iron-vault-specification.md#12-configuration-approval-and-reload): "pause new admissions before
-/// committing"). The one production implementation is the service's `AdmissionPause` guard, returned by
-/// `SnapshotHolder::pause`; while it exists, the snapshot holder refuses every new request. Any other implementation
-/// could commit while requests are still admitted, so adding one needs review.
+/// committing"): that depends on each implementation. The store's tests use stand-ins that pause nothing.
+///
+/// The one production implementation is the service's `AdmissionPause` guard, returned by `SnapshotHolder::pause`;
+/// while it exists, the snapshot holder refuses every new request. Any other implementation could commit while requests
+/// are still admitted, so adding one needs review.
 pub trait AdmissionPaused {}
 
 /// What the transaction's durable steps act on: the two locked directories, the vault identity that seals the approval
@@ -111,10 +122,12 @@ pub enum ApprovalProgress {
     /// The version is consumed and nothing was committed. The committed approval and the published pair are unchanged.
     Reserved(ApprovalVersion),
     /// Step 5's rename landed, but its directory fsync failed and so did the write that settles it: the commit is
-    /// visible but may not survive power loss. The service goes Unavailable with `RecoveryNeeded`. The pending config
-    /// and staged approval stay in place.
+    /// visible but may not survive power loss. After `config approve`, the service goes Unavailable with
+    /// `RecoveryNeeded`. After `init`, the vault is Unfinished. The pending config and staged approval stay in place.
     CommitUncertain(ApprovalVersion),
-    /// The commit is durable, but step 6 failed. The approval recovery of the next config check finishes the publish.
+    /// The commit is durable, but step 6 failed. After `config approve`, the approval recovery of the config check
+    /// that follows tries to finish the publish, and refuses if it cannot. After `init`, the next `init` or `import`
+    /// discards the files if the vault is still Unfinished.
     Committed(ApprovalVersion),
 }
 
@@ -313,7 +326,8 @@ impl<H: DerefMut<Target = ApprovalState>> PreparedApproval<H> {
     /// Steps 5 and 6: durably commits the approval, publishes the pending config and the staged approval, then reads
     /// `config.toml` and `config.toml.sig` back and returns them verified as the committed approval.
     ///
-    /// `_paused` is the proof that admission is paused, which must be in place before the commit. When the commit's
+    /// The caller must have admission paused before the commit, and `_paused` stands for that pause. Nothing here checks
+    /// it: whether admission really is paused depends on the implementation ([`AdmissionPaused`]). When the commit's
     /// directory fsync fails, a second durable write of the approval state settles it before anything is published.
     /// A failed directory fsync from publish is logged and passed over, because the commit, not the published files,
     /// is the durable record of the approval. The read-back proves the renames landed: a pair that is not in place, or
@@ -483,8 +497,8 @@ fn fail<F: StoreFs>(
     }
 }
 
-/// Removes the pending config and the staged approval, best effort: a leftover is discarded and recorded as
-/// `config.recovery-discarded` by the next config check.
+/// Removes the pending config and the staged approval, best effort. The module documentation says what
+/// happens to one left behind.
 fn discard_uncommitted<F: StoreFs>(config_dir: &ConfigDirLock, fs: &F) {
     if let Err(failed) = remove_pending_and_staged(config_dir, fs) {
         let error_kind = failed.cause.error_kind_label();

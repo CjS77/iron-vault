@@ -12,8 +12,9 @@
 //! envelope, so the service verifies it one way. The byte layouts are in
 //! [storage formats](../../../design/storage-formats.md#approval-payload-v1).
 //!
-//! `config approve` runs the [`transaction`]; every config check, at startup and on reload, runs [`recovery`] and then
-//! [`verify`]. Both read and write the approval state in [`state`]:
+//! `config approve` and `init` run the [`transaction`]; every config check, at startup and on reload, runs
+//! [`recovery`] and then [`verify`]. The transaction reads and writes the approval state in [`state`];
+//! recovery and verification only read it:
 //!
 //! ```text
 //!  config approve: the transaction                     every config check
@@ -322,8 +323,7 @@ impl fmt::Debug for ApprovalEnvelope {
     }
 }
 
-/// Bytes that are not an approval payload, an approval envelope, or one of the other messages an approver signs (a
-/// presence or migration proof payload). No variant carries input bytes.
+/// Why bytes or fields are not valid in the format being decoded or built. No variant carries input bytes.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum ApprovalDecodeError {
     /// The envelope is larger than [`MAX_APPROVAL_ENVELOPE_LEN`]; nothing else was read.
@@ -341,7 +341,7 @@ pub enum ApprovalDecodeError {
     /// The bytes do not start with the magic of the format being read.
     #[error("not the approval format expected: wrong magic")]
     BadMagic,
-    /// The payload or envelope has a format version this build cannot read.
+    /// The format version is not one this build can read.
     #[error("unknown approval format version {0}")]
     UnknownFormatVersion(u8),
     /// The payload names a purpose other than [`APPROVAL_PURPOSE`].
@@ -350,13 +350,13 @@ pub enum ApprovalDecodeError {
     /// The vault ID is not a random version 4 UUID.
     #[error(transparent)]
     InvalidVaultId(#[from] VaultIdError),
-    /// The payload's approval version is zero, which is never reserved.
+    /// The approval version is zero, which is never reserved.
     #[error("approval version is zero")]
     ZeroVersion,
-    /// The envelope's approver ID is not a random version 4 UUID.
-    #[error("approval envelope approver ID is not a version 4 UUID")]
+    /// The approver ID is not a random version 4 UUID.
+    #[error("approver ID is not a version 4 UUID")]
     InvalidApproverId,
-    /// The envelope names a signature algorithm this build does not support.
+    /// The signature algorithm ID is not one this build supports.
     #[error("unknown signature algorithm ID {0}")]
     UnknownAlgorithm(u8),
     /// The signature's length is wrong for its algorithm.

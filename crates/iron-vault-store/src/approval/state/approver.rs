@@ -8,7 +8,7 @@
 //! ```text
 //! approver ID   8d1c6f0e-2b7a-4c59-9e3d-5a4b3c2d1e0f   random, never reused; config.toml.sig names it
 //! signer kind   software                               decides how the service asks for this approver
-//! public key    Ed25519, 32 bytes                      checked when built, so a pinned key is always usable
+//! public key    Ed25519, 32 bytes                      never an invalid point or a weak key
 //! label         Dave laptop                            what a prompt shows; never interpreted
 //! enrolled at   2026-11-01T09:30:00Z                   read from the caller's clock
 //! ```
@@ -138,9 +138,11 @@ impl fmt::Display for ApproverLabel {
     }
 }
 
-/// An approval signer's public key, tagged with its algorithm and checked when it is built. A signer reports its key
-/// before it is enrolled, so an unusable key is refused at enrolment, not at the next reload, and an approver always
-/// holds a usable key.
+/// An approval signer's public key, tagged with its algorithm: always the right length, and a valid, non-weak key for
+/// that algorithm. For Ed25519, the bytes decode to a point that is not small-order. For P-256, they are the
+/// uncompressed encoding of a point on the curve. That does not prove that any signer can make signatures that verify
+/// against the key. A signer reports its key before it is enrolled, so a key that breaks these rules is refused at
+/// enrolment, not at the next reload.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ApproverPublicKey(ApproverKey);
 

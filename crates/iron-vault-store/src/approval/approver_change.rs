@@ -2,7 +2,7 @@
 //! Approver changes: enrolls or removes one approver, and keeps `approval.age` and the approvers' key files
 //! (`approver-<approver ID>.age` for software, `approver-<approver ID>.tpm` for TPM) consistent
 //! ([approval signers, "Approver changes"](../../../../design/approval-signers.md#approver-changes)). The service runs these for
-//! `init`, `approver add` and `approver remove`.
+//! `approver add` and `approver remove`.
 //!
 //! The durable replace of `approval.age` is each change's one commit point. An enrollment writes and checks the key file
 //! before it; a removal deletes the key file after it:
@@ -95,7 +95,8 @@ pub enum KeyFileOutcome {
     Left(WriteError),
 }
 
-/// Why the key file written for a new approver does not pass the check that follows the write.
+/// Why the key file written for a new approver does not pass the check that follows the write, or why
+/// [`presence_message`] cannot make a presence payload.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum KeyCheckError {
     /// The file just written cannot be read back.
@@ -110,8 +111,9 @@ pub enum KeyCheckError {
     /// The helper's signature over a fresh presence payload does not verify against the key about to be pinned.
     #[error("the helper's signature does not verify against the new key")]
     Signature,
-    /// The operating system's random source failed, so the check has no nonce for its presence payload.
-    #[error("the check's presence payload could not be made: no random bytes")]
+    /// The operating system's random source failed, so there is no nonce for a presence payload. [`presence_message`]
+    /// returns it for this check, and when a TPM approver's PIN is checked for `config approve` or owner presence.
+    #[error("the operating system's random source failed, so no presence payload was made")]
     Randomness,
 }
 
@@ -267,8 +269,11 @@ impl<'a, F: StoreFs> ApproverChanges<'a, F> {
         Ok(approver)
     }
 
-    /// Makes, before any file is written, the refusals the approval state write would make after it, so they leave no
-    /// orphan: an approver past [`MAX_APPROVERS`], and a state that is unsettled or no longer the one on disk.
+    /// Makes two of an enrollment's refusals before any file is written, so they leave no orphan: an approver past
+    /// [`MAX_APPROVERS`], and a state that is unsettled or that `approval.age`, read from disk, does not match (a file
+    /// that cannot be read or opened matches no state).
+    ///
+    /// It does not check the manifest pair. The caller's [`Self::read_back_approval_state`] covers that.
     fn refuse_before_any_file(&self, state: &ApprovalState) -> Result<(), ApproverChangeError> {
         if state.approvers().len() >= MAX_APPROVERS {
             return Err(ApproverChangeError::ApprovalState(ApprovalStateError::TooManyApprovers));
