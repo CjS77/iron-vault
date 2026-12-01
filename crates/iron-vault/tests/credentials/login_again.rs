@@ -134,6 +134,13 @@ async fn another_account_with_owner_presence_replaces_the_record() {
     assert_eq!(account.account().subject(), "2222");
     assert_account_record(&fixture, CREDENTIAL, client, &GOOGLE_GRANTED);
     assert_eq!(logged_outcome(&logs, CREDENTIAL), "account_changed");
+    // The owner was shown the vault change summary, but only `replace` and `rm` log it.
+    assert!(
+        logged_in.notices.contains(&format!("replace credential {CREDENTIAL}\n")),
+        "{}",
+        logged_in.notices
+    );
+    assert!(events_for(&logs, "credential.change-authorized", CREDENTIAL).is_empty());
     logs.assert_no_passphrase();
     assert_no_login_secret(&logged_in, &logs, &provider);
 }

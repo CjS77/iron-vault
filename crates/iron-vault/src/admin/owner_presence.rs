@@ -26,7 +26,7 @@ use secrecy::SecretString;
 
 use super::protocol::{AdminResponse, ErrorCode, OwnerInput, Prompt, PromptAnswer};
 use super::server::{Exchange, ExchangeError};
-use crate::audit::{AuditEvent, NamedApprover, vault::PresenceRefused};
+use crate::audit::{AuditEvent, NamedApprover, credential::ChangeAuthorized, vault::PresenceRefused};
 use crate::service_context::NO_ASKABLE_APPROVER;
 use crate::service_context::{
     ApproverChangePlan, ApproverSecret, DenialKind, OwnerPresence, PresenceRefusal, RecipientRemoval, VaultChangePlan,
@@ -201,6 +201,28 @@ pub(super) async fn require_owner_presence(
         .emit();
     }
     Ok(checked)
+}
+
+/// Shows the owner `plan`'s vault change summary, requires owner presence for it as [`require_owner_presence`] does, and
+/// records `credential.change-authorized` once presence succeeds. The owner and the audit log get one rendered text, so
+/// they cannot differ. The outer error is also a notice that could not be sent.
+///
+/// Only `replace` and `rm` use it: `login` shows the summary with its account changes, and does not log it.
+pub(super) async fn authorize_shown_change<F: StoreFs + Send + Sync + 'static>(
+    exchange: &mut Exchange,
+    plan: &VaultChangePlan<'_, F>,
+) -> Result<Result<OwnerPresence, NoPresence>, ExchangeError> {
+    let shown = plan.summary().to_string();
+    exchange.notice(&shown).await?;
+    let presence = require_owner_presence(exchange, plan).await?;
+    if presence.is_ok() {
+        ChangeAuthorized {
+            credential: plan.summary().change().name(),
+            vault_change_summary: &shown,
+        }
+        .emit();
+    }
+    Ok(presence)
 }
 
 /// Returns the answer when owner presence for `command` was not shown, so nothing was written. A wrong passphrase or PIN

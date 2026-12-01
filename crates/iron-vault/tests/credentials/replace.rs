@@ -26,6 +26,9 @@ use iron_vault_store::{RecordId, open_manifest};
 use tokio::net::UnixStream;
 use zeroize::Zeroizing;
 
+/// The key the fixture stores for `fx_key`, which a `replace` reads and abandons.
+const OLD_SECRET: &str = "fx-secret";
+
 /// The new key typed at the secret prompt; distinctive, so a search of the logs and notices cannot match anything else.
 const NEW_SECRET: &str = "REPLACE-SECRET-91c7e4";
 
@@ -88,15 +91,17 @@ fn prompt(label: &str) -> Prompt {
     }
 }
 
-/// Neither passphrase nor the new secret reached the log or what the owner was shown.
-fn assert_nothing_typed_leaked(logs: &Captured, exchanged: &Exchanged) {
+/// No record in the log and nothing the owner was shown holds a passphrase, the old secret or the new one.
+fn assert_no_secret_leaked(logs: &Captured, exchanged: &Exchanged) {
     logs.assert_no_passphrase();
     let text = logs.text();
-    assert!(!text.contains(NEW_SECRET), "the new secret reached the log:\n{text}");
-    let shown = format!("{}{:?}", exchanged.notices, exchanged.response);
-    [APPROVAL_PASSPHRASE, WRONG_PASSPHRASE, NEW_SECRET]
+    [OLD_SECRET, NEW_SECRET]
         .iter()
-        .for_each(|typed| assert!(!shown.contains(typed), "{typed} was shown: {shown}"));
+        .for_each(|secret| assert!(!text.contains(secret), "{secret} reached the log:\n{text}"));
+    let shown = format!("{}{:?}", exchanged.notices, exchanged.response);
+    [APPROVAL_PASSPHRASE, WRONG_PASSPHRASE, OLD_SECRET, NEW_SECRET]
+        .iter()
+        .for_each(|secret| assert!(!shown.contains(secret), "{secret} was shown: {shown}"));
 }
 
 #[tokio::test]
@@ -152,7 +157,8 @@ async fn a_healthy_replace_serves_the_new_secret_and_the_old_snapshot_drops_when
         line.is_some_and(|line| line.contains(&old_field) && line.contains("\"old_kind\":\"static\"")),
         "{logged}"
     );
-    assert_nothing_typed_leaked(&logs, &exchanged);
+    logs.assert_change_authorized(old_id, ("fx_key", &exchanged.notices), &["credential.replaced"]);
+    assert_no_secret_leaked(&logs, &exchanged);
 }
 
 #[tokio::test]
@@ -174,8 +180,10 @@ async fn origins_that_drop_a_routes_upstream_are_refused_before_any_prompt_namin
 
 #[tokio::test]
 async fn replacing_a_damaged_record_makes_its_routes_available_again() {
+    let logs = captured_logs();
     let fixture = Fixture::new().await;
-    fs::remove_file(fixture.record_file(&record_id(&fixture)).unwrap()).unwrap();
+    let old_id = record_id(&fixture);
+    fs::remove_file(fixture.record_file(&old_id).unwrap()).unwrap();
     let service = fixture.start().await;
     assert_ne!(
         get(&fixture, "fx").await.status,
@@ -205,6 +213,8 @@ async fn replacing_a_damaged_record_makes_its_routes_available_again() {
         "{}",
         exchanged.notices
     );
+    logs.assert_change_authorized(old_id, ("fx_key", &exchanged.notices), &["credential.replaced"]);
+    assert_no_secret_leaked(&logs, &exchanged);
     assert_eq!(service.state().await, ServiceState::Ready);
     assert_eq!(get(&fixture, "fx").await.status, 200);
 }
@@ -214,15 +224,17 @@ async fn a_wrong_approval_passphrase_writes_nothing_and_asks_for_no_secret() {
     let logs = captured_logs();
     let fixture = Fixture::new().await;
     let service = fixture.ready().await;
-    let before = manifest_bytes(&fixture);
+    let (id, before) = (record_id(&fixture), manifest_bytes(&fixture));
 
     let exchanged = replace(&service, replace_request(&[upstream_origin(&fixture)]), &[WRONG_PASSPHRASE]).await;
 
     assert_eq!(error_code(&exchanged.response), ErrorCode::ApprovalDenied);
     assert_eq!(exchanged.prompts, [prompt("Approval passphrase for \"approval passphrase\"")]);
+    assert!(exchanged.notices.contains(&id.to_string()), "{}", exchanged.notices);
+    assert!(logs.credential_events(id).is_empty(), "{:?}", logs.credential_events(id));
     assert_eq!(manifest_bytes(&fixture), before);
     assert_eq!(service.state().await, ServiceState::Ready);
-    assert_nothing_typed_leaked(&logs, &exchanged);
+    assert_no_secret_leaked(&logs, &exchanged);
 }
 
 #[tokio::test]
@@ -250,22 +262,20 @@ async fn a_secret_too_large_to_load_again_is_refused_and_the_old_record_is_still
     assert_eq!(get(&fixture, "fx").await.status, 200);
     let last = fixture.upstream().requests().pop().unwrap();
     assert!(!last.head.contains(NEW_SECRET), "the refused secret was served");
-    assert_nothing_typed_leaked(&logs, &exchanged);
+    logs.assert_change_authorized(id, ("fx_key", &exchanged.notices), &[]);
+    assert_no_secret_leaked(&logs, &exchanged);
 }
 
 #[tokio::test]
 async fn a_lock_at_the_secret_prompt_cancels_the_change_with_nothing_written() {
+    let logs = captured_logs();
     let fixture = Fixture::new().await;
     let service = fixture.ready().await;
-    let before = manifest_bytes(&fixture);
+    let (id, before) = (record_id(&fixture), manifest_bytes(&fixture));
     let (path, stop, task) = spawn_admin(&service);
     let mut stream = UnixStream::connect(path).await.unwrap();
     send(&mut stream, &replace_request(&[upstream_origin(&fixture)])).await;
-    let passphrase_prompt = loop {
-        if let Frame::Prompt(prompt) = read_frame(&mut stream).await {
-            break prompt;
-        }
-    };
+    let (shown, passphrase_prompt) = shown_then_prompt(&mut stream).await;
     assert_eq!(passphrase_prompt, prompt("Approval passphrase for \"approval passphrase\""));
     let passphrase = OwnerInput::new(Zeroizing::new(APPROVAL_PASSPHRASE.as_bytes().to_vec()));
     send(&mut stream, &Frame::OwnerInput(passphrase)).await;
@@ -284,6 +294,7 @@ async fn a_lock_at_the_secret_prompt_cancels_the_change_with_nothing_written() {
     tokio::time::timeout(WAIT, locking).await.unwrap().unwrap().unwrap();
     assert_eq!(service.state().await, ServiceState::Locked);
     assert_eq!(manifest_bytes(&fixture), before);
+    logs.assert_change_authorized(id, ("fx_key", &shown), &[]);
     let _ = stop.send(());
     let _ = task.await;
 }
@@ -293,15 +304,12 @@ async fn a_cli_gone_at_the_secret_prompt_writes_nothing_and_releases_the_service
     let logs = captured_logs();
     let fixture = Fixture::new().await;
     let service = fixture.ready().await;
-    let before = manifest_bytes(&fixture);
+    let (id, before) = (record_id(&fixture), manifest_bytes(&fixture));
     let (path, stop, task) = spawn_admin(&service);
     let mut stream = UnixStream::connect(&path).await.unwrap();
     send(&mut stream, &replace_request(&[upstream_origin(&fixture)])).await;
-    let passphrase = loop {
-        if let Frame::Prompt(_) = read_frame(&mut stream).await {
-            break OwnerInput::new(Zeroizing::new(APPROVAL_PASSPHRASE.as_bytes().to_vec()));
-        }
-    };
+    let (shown, _) = shown_then_prompt(&mut stream).await;
+    let passphrase = OwnerInput::new(Zeroizing::new(APPROVAL_PASSPHRASE.as_bytes().to_vec()));
     send(&mut stream, &Frame::OwnerInput(passphrase)).await;
     assert!(matches!(read_frame(&mut stream).await, Frame::Prompt(prompt) if prompt.label == "Secret for fx_key"));
 
@@ -310,10 +318,48 @@ async fn a_cli_gone_at_the_secret_prompt_writes_nothing_and_releases_the_service
 
     assert_eq!(error_code(&next.response), ErrorCode::ApprovalDenied);
     assert_eq!(manifest_bytes(&fixture), before);
+    logs.assert_change_authorized(id, ("fx_key", &shown), &[]);
     assert_eq!(service.state().await, ServiceState::Ready);
-    assert_nothing_typed_leaked(&logs, &next);
+    assert_no_secret_leaked(&logs, &next);
     let _ = stop.send(());
     let _ = task.await;
+}
+
+/// Closing the CLI at the presence prompt is how the owner declines. The `replace` after it, with the wrong passphrase,
+/// shows that the declined one has ended before the log is read.
+#[tokio::test]
+async fn a_change_declined_at_the_presence_prompt_is_not_logged_as_authorized() {
+    let logs = captured_logs();
+    let fixture = Fixture::new().await;
+    let service = fixture.ready().await;
+    let (id, before) = (record_id(&fixture), manifest_bytes(&fixture));
+    let (path, stop, task) = spawn_admin(&service);
+    let mut stream = UnixStream::connect(&path).await.unwrap();
+    send(&mut stream, &replace_request(&[upstream_origin(&fixture)])).await;
+    let (shown, _) = shown_then_prompt(&mut stream).await;
+    assert!(shown.contains(&id.to_string()), "{shown}");
+
+    drop(stream);
+    let next = tokio::time::timeout(WAIT, next_replace_not_busy(&path, &fixture)).await.unwrap();
+
+    assert_eq!(error_code(&next.response), ErrorCode::ApprovalDenied);
+    assert!(logs.credential_events(id).is_empty(), "{:?}", logs.credential_events(id));
+    assert_eq!(manifest_bytes(&fixture), before);
+    assert_no_secret_leaked(&logs, &next);
+    let _ = stop.send(());
+    let _ = task.await;
+}
+
+/// Reads up to the first prompt: the notices before it, joined, and the prompt.
+async fn shown_then_prompt(stream: &mut UnixStream) -> (String, Prompt) {
+    let mut shown = String::new();
+    loop {
+        match read_frame(stream).await {
+            Frame::Notice(notice) => shown.push_str(&notice.text),
+            Frame::Prompt(prompt) => return (shown, prompt),
+            other => panic!("expected a notice or a prompt, got {other:?}"),
+        }
+    }
 }
 
 /// A `replace` with the wrong passphrase over a new connection to `path`, retried while the abandoned one still holds

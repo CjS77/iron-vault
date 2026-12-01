@@ -19,7 +19,7 @@ use iron_vault_store::StoreFs;
 
 use super::add::{MaterialAnswer, ask_material, checked_arguments};
 use super::dispatch::{AdminHandler, HandlerFuture};
-use super::owner_presence::{no_presence, require_owner_presence};
+use super::owner_presence::{authorize_shown_change, no_presence};
 use super::principal::AdminPrincipal;
 use super::protocol::{AdminRequest, AdminResponse, ErrorCode};
 use super::server::{Exchange, ExchangeError};
@@ -48,7 +48,7 @@ impl<F: StoreFs + Send + Sync + 'static> AdminHandler for Replace<F> {
 
 impl<F: StoreFs + Send + Sync + 'static> Replace<F> {
     /// Checks the state and the arguments, plans the change under the service-wide lock, refuses an OAuth account record,
-    /// shows the summary, asks for owner presence and then the material, and writes.
+    /// shows the summary, asks for owner presence, which records the summary, then asks for the material and writes.
     async fn run(&self, request: AdminRequest, exchange: &mut Exchange) -> Result<AdminResponse, ExchangeError> {
         let AdminRequest::Replace { name, kind, origins } = request else {
             return Ok(error(ErrorCode::CredentialInvalid, "the request is not `replace`".to_owned()));
@@ -74,8 +74,7 @@ impl<F: StoreFs + Send + Sync + 'static> Replace<F> {
             let message = "`replace` does not change an OAuth account record: `login` replaces it, and `rm` removes it";
             return Ok(error(ErrorCode::CredentialInvalid, message.to_owned()));
         }
-        exchange.notice(&plan.summary().to_string()).await?;
-        let proof = match require_owner_presence(exchange, &plan).await? {
+        let proof = match authorize_shown_change(exchange, &plan).await? {
             Ok(proof) => proof,
             Err(none) => return Ok(no_presence("replace", none)),
         };

@@ -455,8 +455,24 @@ fn a_wrong_state_unlock_refusal_is_recorded() {
     assert_eq!(record["refusal"], "wrong_state");
 }
 
+/// `record_of` also checks that the text's newlines leave the record on one line.
+#[test]
+fn an_authorized_change_carries_its_summary_unchanged() {
+    let name = credential();
+    let shown = "remove credential fx-key\n  routes using fx-key: none\n";
+    let event = ChangeAuthorized {
+        credential: &name,
+        vault_change_summary: shown,
+    };
+    let record = record_of(event, "INFO", &["credential", "vault_change_summary"]);
+    assert_eq!(
+        (record["credential"].as_str(), record["vault_change_summary"].as_str()),
+        (Some("fx-key"), Some(shown))
+    );
+}
+
 /// Every event of this module, for the test that no event records a constant field.
-pub(super) const NAMES: [EventName; 32] = [
+pub(super) const NAMES: [EventName; 33] = [
     AdminCommandRead::NAME,
     AdminRefused::NAME,
     VaultInitialized::NAME,
@@ -470,6 +486,7 @@ pub(super) const NAMES: [EventName; 32] = [
     SupersededLeft::NAME,
     CredentialAdded::NAME,
     OAuthClientAdded::NAME,
+    ChangeAuthorized::NAME,
     CredentialReplaced::NAME,
     CredentialRemoved::NAME,
     Refreshed::NAME,
@@ -559,6 +576,11 @@ pub(super) fn emit_every_event() {
     OAuthClientAdded {
         credential: &name,
         token_host: &origins[0].0,
+    }
+    .emit();
+    ChangeAuthorized {
+        credential: &name,
+        vault_change_summary: "remove credential fx-key\n",
     }
     .emit();
     [None, Some(stored)].into_iter().for_each(|old| {

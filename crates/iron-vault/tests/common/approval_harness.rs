@@ -857,6 +857,28 @@ impl Captured {
         })
     }
 
+    /// Every record of a `credential.` event that names the record `id`, in log order. Every test logs into this one
+    /// buffer under the same credential names, and the record ID tells this test's records apart from another test's.
+    pub fn credential_events(&self, id: RecordId) -> Vec<serde_json::Value> {
+        self.text()
+            .lines()
+            .filter(|line| line.contains(&id.to_string()))
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .filter(|record| record["event"].as_str().is_some_and(|event| event.starts_with("credential.")))
+            .collect()
+    }
+
+    /// Asserts that the `credential.` events naming the record `id` are `credential.change-authorized` and then `after`,
+    /// and that the first one holds `credential` and exactly `shown`, the text the owner was shown.
+    pub fn assert_change_authorized(&self, id: RecordId, (credential, shown): (&str, &str), after: &[&str]) {
+        let records = self.credential_events(id);
+        let events: Vec<_> = records.iter().filter_map(|record| record["event"].as_str()).collect();
+        assert_eq!(events, [&["credential.change-authorized"], after].concat(), "{records:?}");
+        assert_audit_record(&records[0], "INFO", &["credential", "vault_change_summary"]);
+        assert_eq!(records[0]["credential"], credential);
+        assert_eq!(records[0]["vault_change_summary"], shown);
+    }
+
     pub fn assert_no_passphrase(&self) {
         let text = self.text();
         [APPROVAL_PASSPHRASE, WRONG_PASSPHRASE]

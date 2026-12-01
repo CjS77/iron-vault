@@ -88,11 +88,17 @@ fn refresh_token(fixture: &Fixture, credential: &str) -> String {
     }
 }
 
-/// No audit event says that `credential` was replaced or its grant's revocation was tried.
+/// No audit event says that a change of `credential` was authorized, that it was replaced, or that its grant's
+/// revocation was tried.
 fn assert_no_change_event(logs: &Captured, credential: &str) {
-    ["credential.replaced", "credential.revoked", "credential.revoke-failed"]
-        .iter()
-        .for_each(|event| assert!(events_for(logs, event, credential).is_empty(), "{event}: {}", logs.text()));
+    [
+        "credential.change-authorized",
+        "credential.replaced",
+        "credential.revoked",
+        "credential.revoke-failed",
+    ]
+    .iter()
+    .for_each(|event| assert!(events_for(logs, event, credential).is_empty(), "{event}: {}", logs.text()));
 }
 
 /// Checks that `replace` of the account record `credential`, whose standing is `standing` and refresh token `token`, as a

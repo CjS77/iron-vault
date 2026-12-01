@@ -23,7 +23,7 @@ use iron_vault_store::StoreFs;
 use super::add::name_rule;
 use super::dispatch::{AdminHandler, HandlerFuture};
 use super::login::{ProviderClients, built_in_clients};
-use super::owner_presence::{no_presence, require_owner_presence};
+use super::owner_presence::{authorize_shown_change, no_presence};
 use super::principal::AdminPrincipal;
 use super::protocol::{AdminRequest, AdminResponse, ErrorCode};
 use super::revocation::{not_serving, revoke};
@@ -58,8 +58,9 @@ impl<F: StoreFs + Send + Sync + 'static> AdminHandler for Rm<F> {
 }
 
 impl<F: StoreFs + Send + Sync + 'static> Rm<F> {
-    /// Checks the state and the name, plans the change, then asks for owner presence and writes. A prompt that gets no
-    /// owner input drops the plan, which releases the service-wide lock, before anything is written.
+    /// Checks the state and the name, plans the change, shows the summary, then asks for owner presence, which records the
+    /// summary, and writes. A prompt that gets no owner input drops the plan, which releases the service-wide lock,
+    /// before anything is written.
     async fn run(&self, request: AdminRequest, exchange: &mut Exchange) -> Result<AdminResponse, ExchangeError> {
         let AdminRequest::Rm { name } = request else {
             return Ok(error(ErrorCode::CredentialInvalid, "the request is not `rm`".to_owned()));
@@ -79,8 +80,7 @@ impl<F: StoreFs + Send + Sync + 'static> Rm<F> {
             Ok(plan) => plan,
             Err(refusal) => return Ok(refused(refusal)),
         };
-        exchange.notice(&plan.summary().to_string()).await?;
-        match require_owner_presence(exchange, &plan).await? {
+        match authorize_shown_change(exchange, &plan).await? {
             Ok(proof) => Ok(self.remove(exchange, plan, proof).await),
             Err(none) => Ok(no_presence("rm", none)),
         }

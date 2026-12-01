@@ -168,6 +168,31 @@ impl AuditEvent for LoginRefused<'_> {
     }
 }
 
+/// `credential.change-authorized`: owner presence succeeded for a `replace` or `rm`. It is written before `replace`'s
+/// secret prompts and before either command's write, so it does not say that anything was written.
+#[derive(Debug, Clone, Copy)]
+pub struct ChangeAuthorized<'a> {
+    /// The credential's configured name.
+    pub credential: &'a CredentialName,
+    /// The vault change summary, rendered: the text the owner was shown. Its configured names follow the name rule, so
+    /// they need no escaping.
+    pub vault_change_summary: &'a str,
+}
+
+impl AuditEvent for ChangeAuthorized<'_> {
+    const NAME: EventName = EventName("credential.change-authorized");
+
+    fn emit(&self) {
+        tracing::info!(
+            target: AUDIT_TARGET,
+            event = Self::NAME.as_str(),
+            credential = self.credential.as_str(),
+            vault_change_summary = self.vault_change_summary,
+            "owner presence authorized a vault change; nothing is written yet",
+        );
+    }
+}
+
 /// `credential.replaced`: a `replace` committed.
 #[derive(Debug, Clone, Copy)]
 pub struct CredentialReplaced<'a> {

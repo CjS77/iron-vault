@@ -12,8 +12,10 @@ use std::fs;
 use std::sync::Arc;
 use std::time::Duration;
 
+use common::WAIT;
 use common::approval_harness::{
-    APPROVAL_PASSPHRASE, Exchanged, Fixture, WRONG_PASSPHRASE, captured_logs, converse, error_code, get, identity, send, serve_admin,
+    APPROVAL_PASSPHRASE, Captured, Exchanged, Fixture, WRONG_PASSPHRASE, captured_logs, converse, error_code, get, identity, send,
+    serve_admin,
 };
 use iron_vault::admin::protocol::{AdminRequest, AdminResponse, Frame, Prompt, ProposedConfig};
 use iron_vault::service_context::ServiceContext;
@@ -26,12 +28,15 @@ use iron_vault_store::{OsFs, PermittedOrigins, RecordId, Vault, VaultManifest, o
 
 const OLD_NAME: &str = "old_key";
 
+/// The key stored for `old_key`.
+const OLD_SECRET: &str = "old-secret";
+
 /// Adds `old_key` to the vault on disk, before the service starts, and returns its record ID.
 fn seed_old_key(fixture: &Fixture) -> RecordId {
     let lock = common::approval_harness::state_dir_lock(&fixture.path("state"));
     let (mut vault, _) = Vault::open(&lock, &OsFs, Arc::new(identity())).unwrap();
     let origins = PermittedOrigins::new([("legacy.example".parse().unwrap(), Port::HTTPS)].into()).unwrap();
-    let material = CredentialMaterial::Static { key: "old-secret".into() };
+    let material = CredentialMaterial::Static { key: OLD_SECRET.into() };
     vault.add(&lock, &OsFs, OLD_NAME.parse().unwrap(), material, origins).unwrap().0
 }
 
@@ -63,6 +68,15 @@ async fn rm(path: &std::path::Path, name: &str, answers: &[&str]) -> Exchanged {
     let mut stream = tokio::net::UnixStream::connect(path).await.unwrap();
     send(&mut stream, &rm_request(name)).await;
     converse(&mut stream, answers).await
+}
+
+/// No record in the log holds a passphrase or the key of a record the service opened.
+fn assert_no_secret_logged(logs: &Captured) {
+    logs.assert_no_passphrase();
+    let text = logs.text();
+    [OLD_SECRET, "fx-secret"]
+        .iter()
+        .for_each(|secret| assert!(!text.contains(secret), "{secret} reached the log:\n{text}"));
 }
 
 fn presence_prompt() -> Prompt {
@@ -111,11 +125,14 @@ async fn an_unused_healthy_record_is_removed_and_the_serving_snapshot_is_replace
         .lines()
         .any(|line| line.contains("credential.removed") && line.contains(&record_id.to_string()) && line.contains(OLD_NAME));
     assert!(removed_line, "no credential.removed event for {record_id}");
+    logs.assert_change_authorized(record_id, (OLD_NAME, &removed.notices), &["credential.removed"]);
+    assert_no_secret_logged(&logs);
     let _ = stop.send(());
 }
 
 #[tokio::test]
 async fn a_damaged_record_can_be_removed() {
+    let logs = captured_logs();
     let fixture = Fixture::new().await;
     let record_id = seed_old_key(&fixture);
     fs::write(fixture.record_file(&record_id).unwrap(), b"not a record").unwrap();
@@ -134,6 +151,7 @@ async fn a_damaged_record_can_be_removed() {
 
     assert!(matches!(removed.response, AdminResponse::Success), "{removed:?}");
     assert!(removed.notices.contains("record damaged"), "{}", removed.notices);
+    logs.assert_change_authorized(record_id, (OLD_NAME, &removed.notices), &["credential.removed"]);
     assert!(removed.notices.contains(&format!("record: {record_id}")), "{}", removed.notices);
     assert!(!lists(&fixture, OLD_NAME));
     assert!(fixture.record_file(&record_id).is_none());
@@ -180,7 +198,13 @@ async fn a_wrong_approval_passphrase_is_denied_and_writes_nothing() {
     assert_eq!(error_code(&denied.response), iron_vault::admin::protocol::ErrorCode::ApprovalDenied);
     assert_eq!(manifest_bytes(&fixture), before);
     assert!(fixture.record_file(&record_id).is_some());
-    logs.assert_no_passphrase();
+    assert!(denied.notices.contains(&record_id.to_string()), "{}", denied.notices);
+    assert!(
+        logs.credential_events(record_id).is_empty(),
+        "{:?}",
+        logs.credential_events(record_id)
+    );
+    assert_no_secret_logged(&logs);
     assert_eq!(service.state().await, ServiceState::Ready);
     let _ = stop.send(());
 }
@@ -258,6 +282,7 @@ async fn an_rm_during_an_approval_is_busy_and_prompts_nothing() {
 
 #[tokio::test]
 async fn a_lock_at_the_presence_prompt_cancels_the_removal() {
+    let logs = captured_logs();
     let fixture = Fixture::new().await;
     let record_id = seed_old_key(&fixture);
     let service = fixture.ready().await;
@@ -281,5 +306,50 @@ async fn a_lock_at_the_presence_prompt_cancels_the_removal() {
     assert_eq!(manifest_bytes(&fixture), before);
     assert!(fixture.record_file(&record_id).is_some());
     assert_eq!(service.state().await, ServiceState::Locked);
+    assert!(
+        logs.credential_events(record_id).is_empty(),
+        "{:?}",
+        logs.credential_events(record_id)
+    );
     let _ = stop.send(());
+}
+
+/// Closing the CLI at the presence prompt is how the owner declines. The `rm` after it, with the wrong passphrase, shows
+/// that the declined one has ended before the log is read.
+#[tokio::test]
+async fn a_removal_declined_at_the_presence_prompt_is_not_logged_as_authorized() {
+    let logs = captured_logs();
+    let fixture = Fixture::new().await;
+    let record_id = seed_old_key(&fixture);
+    let service = fixture.ready().await;
+    let before = manifest_bytes(&fixture);
+    let (path, stop) = serve_admin(&service);
+    let mut stream = tokio::net::UnixStream::connect(&path).await.unwrap();
+    send(&mut stream, &rm_request(OLD_NAME)).await;
+    while !matches!(common::approval_harness::read_frame(&mut stream).await, Frame::Prompt(_)) {}
+
+    drop(stream);
+    let next = tokio::time::timeout(WAIT, next_rm_not_busy(&path)).await.unwrap();
+
+    assert_eq!(error_code(&next.response), iron_vault::admin::protocol::ErrorCode::ApprovalDenied);
+    assert!(
+        logs.credential_events(record_id).is_empty(),
+        "{:?}",
+        logs.credential_events(record_id)
+    );
+    assert_eq!(manifest_bytes(&fixture), before);
+    assert_no_secret_logged(&logs);
+    let _ = stop.send(());
+}
+
+/// An `rm` of `old_key` with the wrong passphrase over a new connection to `path`, retried while the declined one still
+/// holds the service-wide lock.
+async fn next_rm_not_busy(path: &std::path::Path) -> Exchanged {
+    loop {
+        let exchanged = rm(path, OLD_NAME, &[WRONG_PASSPHRASE]).await;
+        if error_code(&exchanged.response) != iron_vault::admin::protocol::ErrorCode::Busy {
+            return exchanged;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
 }
