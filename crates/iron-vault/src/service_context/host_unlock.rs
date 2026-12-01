@@ -15,9 +15,9 @@
 //!                              ──yes──▶ Checking ──▶ Ready or Unavailable   unlocked
 //! ```
 //!
-//! Every step's failure leaves the service Locked with passphrase `unlock` still offered, since the operational
-//! identity is still a recipient. None counts toward the passphrase attempt limit: a host unlock failure is not a
-//! guess, and only root can change the file.
+//! Every step's failure leaves the service Locked. Passphrase `unlock` is still offered when the vault is Initialized,
+//! memory is locked and the passphrase attempt limit allows it, but it can still fail, as when `identity.age` is
+//! damaged. None of these failures counts toward that limit: a host unlock failure is not a guess.
 
 use std::path::Path;
 use std::sync::Arc;
