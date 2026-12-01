@@ -353,7 +353,8 @@ async fn venice_bearer_slot_forwards_the_post_body_byte_for_byte_and_streams_the
         second: "data: [DONE]\n\n".to_owned(),
         gate: Arc::clone(&gate),
     };
-    // The permit is stored, so the upstream's second chunk is not held back; the relay still sends it as its own chunk.
+    // The permit is stored, so the upstream's second chunk is not held back. This checks that both chunks' text arrives
+    // in a chunked body that ends with the last chunk, not when or in which chunks the relay sends it.
     gate.notify_one();
     let upstreams = Upstreams::start(&ca, streamed).await;
     let proxy = proxy(&ca, upstreams.ports()).await;
