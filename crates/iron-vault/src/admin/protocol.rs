@@ -860,8 +860,9 @@ pub enum ErrorCode {
     /// `config approve`: the proposed config fails parsing, validation or activation.
     ConfigInvalid = 7,
     /// `config approve`, `init`, `import`, `recipient add --recovery`: the owner declined at the confirmation prompt,
-    /// which for the last three is the recovery key confirmation. `reset`: the typed confirmation does not match, or
-    /// the initialization state or the vault ID changed after the summary.
+    /// which for the last three is the recovery key confirmation. `reset`: the typed confirmation does not match, or,
+    /// with a vault file still there, the initialization state or the vault ID changed after the summary. With none
+    /// left, it is [`NothingToReset`](Self::NothingToReset).
     Declined = 8,
     /// `config approve`, `replace`, `rm`, `recipient remove`, `approver add`, `approver remove`, `login`: owner presence
     /// failed.
