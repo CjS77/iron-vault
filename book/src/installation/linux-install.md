@@ -251,9 +251,19 @@ sudo iron-vault unlock
 ## TPM unlock
 
 TPM unlock lets the service open the vault at boot with no one typing a passphrase. The vault passphrase and the offline
-recovery key keep working: TPM unlock adds a way in and replaces none. It is optional, and **it has had no release check
-on a real machine yet, so don't rely on it for real secrets.** For a walk-through that ends in a reboot that reaches Ready,
-see the [recipe](../cookbook/tpm-unlock.md). The design is [tpm-unlock.md](../../../design/tpm-unlock.md).
+recovery key keep working: TPM unlock adds a way in and replaces none. It is optional. For a walk-through that ends in a reboot
+that reaches Ready, see the [recipe](../cookbook/tpm-unlock.md). The design is [tpm-unlock.md](../../../design/tpm-unlock.md).
+
+TPM unlock's release check was recorded as met on 2026-11-27, using a TPM emulator ([script
+run](../../../design/evidence/tpm-unlock-check-2026-11-26.md), then [lockout recovery and power
+loss](../../../design/evidence/tpm-unlock-check-2026-11-27-swtpm.md)) and [one Ubuntu 26.04.1 machine with an AMD firmware
+TPM](../../../design/evidence/tpm-unlock-check-2026-11-27.md); the TPM lockout checks have only emulator evidence. No release
+check run covered the `--portable` warning about a crypttab keyscript that isn't known to ask a person, or the provisioning
+helper stopping on a release neither supported nor allowed, and the `--portable` `yes` prompt was checked only with an
+unencrypted root. The emulator's script run had six failures, all caused by the script; on the machine, the check for age secret
+keys failed in the script because of files left by earlier checks, then passed by hand.
+
+**The package itself has not had a release check on a real machine yet, so don't rely on it to protect real secrets.**
 
 **What it needs.** Ubuntu 26.04 LTS, the supported release, where its release checks run. It also runs on Ubuntu 24.04 LTS:
 there the provisioning helper goes ahead after a notice that no release check runs on 24.04. On any other release the helper
@@ -417,9 +427,14 @@ A copy of the blob in a backup still opens on this TPM at this PCR 7. To retire 
 ## TPM approval signer
 
 The package can also use the machine's TPM as an approval signer: a key that never leaves the TPM approves your configs and the
-changes that need you present, once you type its PIN. It is optional, adds an approver and replaces none, and **it has had no
-release check on a real machine yet, so don't rely on it for real secrets.** For the commands, see the
-[recipe](../cookbook/tpm-approval.md). The design is [tpm-approval-signer.md](../../../design/tpm-approval-signer.md).
+changes that need you present, once you type its PIN. It is optional, adds an approver and replaces none. For the commands, see
+the [recipe](../cookbook/tpm-approval.md). The design is [tpm-approval-signer.md](../../../design/tpm-approval-signer.md).
+
+On a protected install, the TPM approval signer completed its release check on 2026-11-26, using [a TPM emulator and one Ubuntu
+26.04 machine with an AMD firmware TPM](../../../design/evidence/tpm-approver-check-2026-11-26.md). Two checks have only
+emulator evidence: that wrong PINs never use up the lockout reserve, and that the key is refused once its TPM is cleared.
+
+**The package itself has not had a release check on a real machine yet, so don't rely on it to protect real secrets.**
 
 **What it needs.** Ubuntu 26.04 LTS (it also runs on 24.04, which has no release check), a TPM 2.0 at `/dev/tpmrm0` and the
 `tss` group with the udev rule that gives it that device. Ubuntu's `tpm-udev` package provides both, and the TPM libraries the

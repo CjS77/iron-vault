@@ -7,7 +7,17 @@ Linux install guide.*
 Make a protected Linux install reach Ready after a reboot with no `iron-vault unlock`, from a key that `systemd-creds`
 seals to the machine's TPM. The vault passphrase and recovery key still work.
 
-**TPM unlock has had no release check on a real machine yet, so don't rely on it to protect real secrets.**
+TPM unlock's release check was recorded as met on 2026-11-27, using a TPM emulator ([script
+run](../../../design/evidence/tpm-unlock-check-2026-11-26.md), then [lockout recovery and power
+loss](../../../design/evidence/tpm-unlock-check-2026-11-27-swtpm.md)) and [one Ubuntu 26.04.1 machine with an AMD
+firmware TPM](../../../design/evidence/tpm-unlock-check-2026-11-27.md); the TPM lockout checks have only emulator
+evidence. No release check run covered the `--portable` warning about a crypttab keyscript that isn't known to ask a
+person, or the provisioning helper stopping on a release neither supported nor allowed, and the `--portable` `yes`
+prompt was checked only with an unencrypted root. The emulator's script run had six failures, all caused by the script;
+on the machine, the check for age secret keys failed in the script because of files left by earlier checks, then passed
+by hand.
+
+**The package itself has not had a release check on a real machine yet, so don't rely on it to protect real secrets.**
 
 Before you start:
 

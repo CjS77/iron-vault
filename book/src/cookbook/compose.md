@@ -6,7 +6,9 @@ checked, so no output is shown. Every command comes from the [Compose install gu
 Run Iron Vault as a container, with one isolated network and TLS listener per caller container, that comes back Ready
 after a restart from an unlock identity sealed to the host's TPM.
 
-**The Compose profile has had no release check on a real machine yet, so don't rely on it to protect real secrets.**
+**The host unlock's release check was recorded as passed on a machine's firmware TPM, but no run tried passphrase
+`unlock` after a wrong unlock handoff. The caller isolation check has not run on a real machine yet, so don't rely on
+the Compose profile to protect real secrets.**
 
 **Whoever controls the Docker daemon can read the service's secrets.** Use [protected Linux](protected-linux.md) on a
 desktop or a shared workstation. Each step links to its section of the

@@ -1,12 +1,20 @@
 # Approve configs with a TPM PIN
 
 *The prompts below match the code; the test suite runs the same steps against a software TPM without asserting their text.
-**This has had no release check on a real machine yet**, so don't rely on it for real secrets. Ubuntu 26.04 LTS on a protected
-install or a Compose host; also runs on 24.04.*
+Ubuntu 26.04 LTS on a protected install or a Compose host; also runs on 24.04.*
 
 Enrol a signing key held in your machine's TPM as an [approver](approval-signers.md), used once you type its PIN.
 **Keep a software approver beside it:** a forgotten PIN is recovered only through another approver. See the
 [TPM approval signer design](../../../design/tpm-approval-signer.md) for how the helper reaches the TPM.
+
+On a protected install, the TPM approval signer completed its release check on 2026-11-26, using [a TPM emulator and one
+Ubuntu 26.04 machine with an AMD firmware TPM](../../../design/evidence/tpm-approver-check-2026-11-26.md). Two checks
+have only emulator evidence: that wrong PINs never use up the lockout reserve, and that the key is refused once its TPM
+is cleared.
+
+**The package itself has not had a release check on a real machine yet, so don't rely on it to protect real secrets.**
+**On a Compose host, the TPM approval signer has had no release check on a real machine yet, so don't rely on it for
+real secrets there.**
 
 ## Before you start
 

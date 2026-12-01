@@ -316,7 +316,9 @@ sudo apt install ./target/debian/iron-vault_*.deb</pre>
                     <p>The service in a container, with one isolated network and TLS listener per caller container, and a host unlock
                         that opens the vault at startup from a TPM-sealed identity. Each release publishes its image to
                         <code>ghcr.io/cjs77/iron-vault</code>.</p>
-                    <p class="note">The Compose profile hasn't had a release check on a real machine yet.
+                    <p class="note">The host unlock's release check was recorded as passed on a machine's firmware TPM, but no run tried
+                        passphrase <code>unlock</code> after a wrong unlock handoff. The caller isolation check hasn't run on a real
+                        machine yet, so don't rely on the Compose profile to protect real secrets.
                         <a href="manual/installation/compose-install.html">Compose install guide</a></p>
                 </div>
                 <div class="install">

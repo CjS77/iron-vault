@@ -14,9 +14,9 @@ Only this shape is supported: rootful Docker on a Linux host with systemd, run b
 Vault and its callers in one Compose project. Rootless Docker, `userns-remap`, Podman and a TPM device passed into the
 container are not supported.
 
-The host unlock has passed its release check on a machine's firmware TPM, but the caller isolation check has not run on
-a real machine yet, so don't rely on the Compose profile to protect real secrets. Every `sudo` line here is for you to
-run; none of it runs by itself.
+The host unlock's release check was recorded as passed on a machine's firmware TPM, but no run tried passphrase
+`unlock` after a wrong unlock handoff. The caller isolation check has not run on a real machine yet, so don't rely on
+the Compose profile to protect real secrets. Every `sudo` line here is for you to run; none of it runs by itself.
 
 The reference Compose file, with its two example callers, sets up this layout. Each caller container reaches only its
 own listener, on a network that has no other member and no way out; only Iron Vault joins the `egress` network:

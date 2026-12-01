@@ -51,8 +51,9 @@ Done in v0:
   the approval passphrase; removal protects future copies of `identity.age` only.
 - **Docker Compose profile:** the service in a container, one isolated network and TLS listener per caller, and a host
   unlock that opens the vault at startup from a TPM-sealed identity. See the
-  [Compose install guide](book/src/installation/compose-install.md). Its host unlock has passed its release check on a
-  machine's TPM; the caller isolation check has not run on a real machine yet.
+  [Compose install guide](book/src/installation/compose-install.md). The host unlock's release check was
+  recorded as passed on a machine's firmware TPM, but no run tried passphrase `unlock` after a wrong unlock handoff. The
+  caller isolation check has not run on a real machine yet.
 - **Recovery unlock:** `unlock --recovery` opens a Locked vault with the recovery key when the vault passphrase is
   forgotten, and sets a new vault passphrase in the same step, so the forgotten one no longer opens it. Wrong keys have
   an attempt limit of their own. See the [recipe](book/src/cookbook/recovery-key.md#5-if-you-forget-the-vault-passphrase).
@@ -69,9 +70,16 @@ Done in v0:
 - **TPM unlock (Ubuntu 26.04; also runs on 24.04):** a protected Linux install can open its vault at boot from an identity that
   `systemd-creds` seals to the machine's TPM and Secure Boot policy, with the vault passphrase and recovery key still
   working. v0 has no TPM PIN: a laptop relies on a full-disk-encryption pre-boot secret that the provisioning helper
-  checks once, and a Secure Boot update ends unattended unlock until you provision again. It has had no release check on
-  a real machine yet. See the [recipe](book/src/cookbook/tpm-unlock.md) and the
-  [install guide](book/src/installation/linux-install.md#tpm-unlock).
+  checks once, and a Secure Boot update ends unattended unlock until you provision again. TPM unlock's release check was
+  recorded as met on 2026-11-27, using a TPM emulator ([script run](design/evidence/tpm-unlock-check-2026-11-26.md),
+  then [lockout recovery and power loss](design/evidence/tpm-unlock-check-2026-11-27-swtpm.md)) and [one Ubuntu 26.04.1
+  machine with an AMD firmware TPM](design/evidence/tpm-unlock-check-2026-11-27.md); the TPM lockout checks have only
+  emulator evidence. No release check run covered the `--portable` warning about a crypttab keyscript that isn't known
+  to ask a person, or the provisioning helper stopping on a release neither supported nor allowed, and the `--portable`
+  `yes` prompt was checked only with an unencrypted root. The emulator's script run had six failures, all caused by the
+  script; on the machine, the check for age secret keys failed in the script because of files left by earlier checks,
+  then passed by hand. See the [recipe](book/src/cookbook/tpm-unlock.md) and the [install
+  guide](book/src/installation/linux-install.md#tpm-unlock).
 - **Migration:** `export` writes the vault as an encrypted bundle after a fresh proof of the vault passphrase (or a
   `tpm` approver's TPM approval PIN), sealed with an export passphrase you choose; `import` makes the vault from it on a
   new machine, with a new vault passphrase and recovery key, and the source's records and approval counters unchanged.
@@ -81,7 +89,10 @@ Done in v0:
   approver. It signs a config approval, or proves your presence for `replace`, `rm` and the migration commands, once you
   type its PIN (at least 6 characters). A helper process of its own reaches the TPM, so the service never does, and it
   holds back half the TPM's wrong-PIN tries for other users. Keep a software approver beside it: a forgotten PIN is
-  recovered through another approver. It has had no release check on a real machine yet. See the
+  recovered through another approver. On a protected install, the TPM approval signer completed its release check on
+  2026-11-26, using [a TPM emulator and one Ubuntu 26.04 machine with an AMD firmware
+  TPM](design/evidence/tpm-approver-check-2026-11-26.md). Two checks have only emulator evidence: that wrong PINs never
+  use up the lockout reserve, and that the key is refused once its TPM is cleared. See the
   [recipe](book/src/cookbook/tpm-approval.md).
 - **Audit logging:** typed JSON records of request and administrative events, which never log secret values. See the
   [log operations guide](book/src/reference/log-operations.md).
