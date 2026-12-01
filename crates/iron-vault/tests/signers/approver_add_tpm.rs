@@ -1079,13 +1079,13 @@ async fn the_real_helper_refuses_a_message_that_is_none_of_the_three_payloads() 
     let (binary, tcti) = real_helper();
     set_dictionary_attack(&tcti, 32, 600);
     serve_real(&socket, binary, tcti);
-    let ask = |request: Request| {
+    let ask = |request: Request<&TpmAuthValue>| {
         let mut stream = std::os::unix::net::UnixStream::connect(&socket).unwrap();
         stream.write_all(&request.encode().unwrap()).unwrap();
         Response::decode(&iron_vault_tpm_protocol::read_frame(&mut stream).unwrap()).unwrap()
     };
     let auth = TpmAuthValue::derive(&[9; 16], &TpmApprovalPin::new(PIN.to_owned()));
-    let Response::Created { key, public_key } = ask(Request::Create { auth: auth.clone() }) else {
+    let Response::Created { key, public_key } = ask(Request::Create { auth: &auth }) else {
         panic!("the helper created no key");
     };
 
@@ -1093,7 +1093,7 @@ async fn the_real_helper_refuses_a_message_that_is_none_of_the_three_payloads() 
         .into_iter()
         .map(|message| {
             ask(Request::Sign(SignRequest {
-                auth: auth.clone(),
+                auth: &auth,
                 key: key.clone(),
                 pinned_key: public_key,
                 message,

@@ -111,7 +111,7 @@ impl From<HelperError> for TpmHelperFailure {
 }
 
 /// Sends `request` over a fresh connection to the socket at `socket` and returns the helper's answer.
-fn ask(socket: &Path, request: &Request) -> Result<Response, HelperError> {
+fn ask(socket: &Path, request: &Request<&TpmAuthValue>) -> Result<Response, HelperError> {
     let mut stream = UnixStream::connect(socket).map_err(|e| unavailable(&format!("cannot connect ({})", e.kind())))?;
     stream
         .set_read_timeout(Some(DEADLINE))
@@ -135,7 +135,7 @@ pub(super) fn sign_message(
     message: &[u8],
 ) -> Result<[u8; SIGNATURE_LEN], HelperError> {
     let request = Request::Sign(SignRequest {
-        auth: auth.clone(),
+        auth,
         key: blob.key().clone(),
         pinned_key: *pinned_key,
         message: message.to_vec(),
@@ -163,21 +163,21 @@ impl HelperSession {
         }
     }
 
-    /// Returns the authorization value for approver `id`, derived once; the PIN is dropped as the value is made.
-    fn auth_for(&mut self, id: &ApproverId) -> Result<TpmAuthValue, TpmHelperFailure> {
+    /// Returns the helper's socket and the authorization value for approver `id`, derived once; the PIN is dropped as
+    /// the value is made. Both are borrowed together, because the session is borrowed as long as the value is.
+    fn auth_for(&mut self, id: &ApproverId) -> Result<(&Path, &TpmAuthValue), TpmHelperFailure> {
         if let Some(pin) = self.pin.take() {
             self.auth = Some(TpmAuthValue::derive(id.as_bytes(), &pin));
         }
-        self.auth
-            .clone()
-            .ok_or_else(|| unavailable("the authorization value is gone").into())
+        let auth = self.auth.as_ref().ok_or_else(|| unavailable("the authorization value is gone"))?;
+        Ok((&self.socket, auth))
     }
 }
 
 impl TpmHelper for HelperSession {
     fn create(&mut self, id: ApproverId) -> Result<CreatedTpmKey, TpmHelperFailure> {
-        let auth = self.auth_for(&id)?;
-        match ask(&self.socket, &Request::Create { auth })? {
+        let (socket, auth) = self.auth_for(&id)?;
+        match ask(socket, &Request::Create { auth })? {
             Response::Created { key, public_key } => Ok(CreatedTpmKey {
                 blob: TpmKeyBlob::new(*id.as_bytes(), key),
                 public_key,
@@ -193,8 +193,8 @@ impl TpmHelper for HelperSession {
         message: &[u8],
     ) -> Result<[u8; SIGNATURE_LEN], TpmHelperFailure> {
         let id = ApproverId::from_bytes(*blob.approver_id()).map_err(|_| unavailable("the key blob names no approver"))?;
-        let auth = self.auth_for(&id)?;
-        Ok(sign_message(&self.socket, (&auth, blob, pinned_key), message)?)
+        let (socket, auth) = self.auth_for(&id)?;
+        Ok(sign_message(socket, (auth, blob, pinned_key), message)?)
     }
 }
 

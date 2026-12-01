@@ -97,7 +97,6 @@ impl fmt::Debug for TpmApprovalPin {
 /// Hashing in the approver ID gives two keys that share a PIN different values. A fast hash is enough: nothing derived
 /// from the PIN is written anywhere, a salted session keeps the value off the TPM bus, and the TPM's lockout limits
 /// guessing. The value is cleared on drop and never shown by `Debug`.
-#[derive(Clone)]
 pub struct TpmAuthValue(Zeroizing<[u8; AUTH_VALUE_LEN]>);
 
 impl TpmAuthValue {
