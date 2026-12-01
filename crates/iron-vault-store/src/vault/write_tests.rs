@@ -18,7 +18,7 @@ use crate::{
     ApprovalState, ApprovalStateError, DigestPrefix, OsFs, PermittedOrigins, PinnedApprover, RecordId, Source, StateGeneration, WriteStep,
     durable_remove, durable_replace, record_digest, seal_approval_state, seal_manifest,
 };
-use iron_vault_kinds::{OAuthAccount, RefreshMarker, SecretField, ShortSecret, VerifiedAccount};
+use iron_vault_kinds::{MAX_SECRET_LEN, OAuthAccount, RefreshMarker, Scope, SecretField, ShortSecret, VerifiedAccount};
 
 /// The credentials every vault under test starts with.
 const SEEDED: [&str; 2] = ["keep", "target"];
@@ -48,20 +48,18 @@ pub(super) fn material(name: &str, version: u32) -> CredentialMaterial {
     }
 }
 
-/// An OAuth account record's material holding `refresh_token`, with every other field fixed.
+/// An OAuth account record's material holding `refresh_token`, with no scopes and every other field fixed.
 fn account(refresh_token: &str) -> CredentialMaterial {
+    account_with_scopes(refresh_token, BTreeSet::new())
+}
+
+fn account_with_scopes(refresh_token: &str, scopes: BTreeSet<Scope>) -> CredentialMaterial {
     let verified = VerifiedAccount::new(
         "https://accounts.example.com".to_owned(),
         "1084".to_owned(),
         "a@example.com".to_owned(),
     );
-    let account = OAuthAccount::new(
-        refresh_token.into(),
-        n(CLIENT),
-        BTreeSet::new(),
-        verified.unwrap(),
-        RefreshMarker::Clear,
-    );
+    let account = OAuthAccount::new(refresh_token.into(), n(CLIENT), scopes, verified.unwrap(), RefreshMarker::Clear);
     CredentialMaterial::OAuthAccount(account.unwrap())
 }
 
@@ -309,6 +307,118 @@ fn an_update_in_place_keeps_the_record_id_writes_a_new_file_and_removes_the_old_
     assert_eq!(report, OpenReport::default());
     assert_eq!(state(&opened), expected(&[("keep", 1), ("target", 2)]));
     assert_eq!(opened.record_id_of(&n("target")), Some(id));
+}
+
+/// A secret of `len` bytes that starts with [`secret`].
+fn long_secret(len: usize) -> String {
+    let start = secret("big");
+    format!("{start}{}", "x".repeat(len - start.len()))
+}
+
+fn long_key(len: usize) -> CredentialMaterial {
+    CredentialMaterial::Static {
+        key: long_secret(len).into(),
+    }
+}
+
+/// Checks that `write` is refused as too large before any filesystem call, with an error that holds nothing but its fixed
+/// message, and that the state directory, the vault in memory and what a fresh open loads are all unchanged.
+fn assert_too_large(setup: &Setup, fs: &FaultFs, vault: &mut Vault, write: impl FnOnce(&mut Vault) -> Result<(), VaultError>) {
+    let on_disk = || (fs.list_dir(setup.dir.path()).unwrap(), fs.contents(&setup.manifest_path()));
+    let (held, files) = (snapshot(vault), on_disk());
+    let calls = fs.trace().len();
+
+    let error = write(vault).unwrap_err();
+
+    assert_eq!(fs.trace().len(), calls);
+    assert_eq!(format!("{error:?}"), "RecordTooLarge");
+    assert_eq!(
+        error.to_string(),
+        "the credential record is too large to store: sealed, it is over 64 KiB"
+    );
+    assert_eq!((on_disk(), snapshot(vault)), (files, held.clone()));
+    let (opened, report) = setup.open(fs).unwrap();
+    assert_eq!((snapshot(&opened), report), (held, OpenReport::default()));
+}
+
+#[test]
+fn adding_a_64_kib_static_key_is_refused_and_writes_nothing() {
+    let setup = Setup::new("write-large-static");
+    let (fs, mut vault) = setup.seeded(&SEEDED);
+    assert_too_large(&setup, &fs, &mut vault, |vault| {
+        let added = vault.add(&setup.lock, &fs, n("big"), long_key(64 * 1024), origins("big"));
+        added.map(|_| ())
+    });
+}
+
+#[test]
+fn adding_a_large_basic_username_and_password_is_refused_and_writes_nothing() {
+    let setup = Setup::new("write-large-basic");
+    let (fs, mut vault) = setup.seeded(&SEEDED);
+    // Each fits in a record on its own.
+    let material = CredentialMaterial::Basic {
+        username: long_secret(40 * 1024).into(),
+        password: long_secret(40 * 1024).into(),
+    };
+    assert_too_large(&setup, &fs, &mut vault, |vault| {
+        vault.add(&setup.lock, &fs, n("big"), material, origins("big")).map(|_| ())
+    });
+}
+
+#[test]
+fn replacing_a_healthy_record_with_one_too_large_is_refused_and_the_old_record_still_loads() {
+    let setup = Setup::new("write-large-replace");
+    let (fs, mut vault) = setup.seeded(&SEEDED);
+    let id = vault.record_id_of(&n("keep")).unwrap();
+
+    assert_too_large(&setup, &fs, &mut vault, |vault| {
+        let replaced = vault.replace(&setup.lock, &fs, n("keep"), long_key(64 * 1024), origins("keep"));
+        replaced.map(|_| ())
+    });
+
+    let (opened, _) = setup.open(&fs).unwrap();
+    assert_eq!(opened.record(&n("keep")).map(CredentialRecord::id), Some(id));
+    assert_eq!(state(&opened)["keep"], key("keep", 1));
+}
+
+#[test]
+fn an_update_in_place_too_large_is_refused_and_the_old_record_still_loads() {
+    let setup = Setup::new("write-large-update");
+    let (fs, mut vault) = setup.seeded(&SEEDED);
+    let scopes: BTreeSet<Scope> = (0..114).map(|i| n(&format!("{i:03}{}", "s".repeat(500)))).collect();
+    let held = account_with_scopes(&key("big", 1), scopes.clone());
+    let (id, _) = vault.add(&setup.lock, &fs, n("big"), held, origins("big")).unwrap();
+
+    let rotated = record_under(id, "big", account_with_scopes(&long_secret(MAX_SECRET_LEN), scopes));
+    assert_too_large(&setup, &fs, &mut vault, |vault| {
+        vault.update_in_place(&setup.lock, &fs, id, rotated).map(|_| ())
+    });
+}
+
+#[test]
+fn a_record_sealed_to_exactly_the_limit_is_written_and_loads_as_healthy() {
+    let setup = Setup::new("write-at-limit");
+    let limit = usize::try_from(MAX_RECORD_FILE_LEN).unwrap();
+    let sealed_len = |key| sealed(&record_under(RecordId::new_random(), "big", long_key(key))).len();
+    // `age` adds a random number of bytes to each file, so the key is sized by the median overhead, and its record is
+    // added to fresh vaults until one file's length is exactly the limit. No file written on the way may be longer.
+    let mut overheads: Vec<usize> = (0..101).map(|_| sealed_len(60_000) - 60_000).collect();
+    overheads.sort_unstable();
+    let key = limit - overheads[50];
+
+    let at_limit = (0..10_000).find_map(|_| {
+        let (fs, mut vault) = setup.seeded(&[]);
+        let added = vault.add(&setup.lock, &fs, n("big"), long_key(key), origins("big"));
+        let (id, _) = added.inspect_err(|e| assert_eq!(*e, VaultError::RecordTooLarge)).ok()?;
+        let len = fs.contents(&setup.record_path(&vault, id)).unwrap().len();
+        assert!(len <= limit, "{len}");
+        (len == limit).then_some((fs, vault))
+    });
+
+    let (fs, vault) = at_limit.expect("one seal in thousands has the median overhead");
+    let (opened, report) = setup.open(&fs).unwrap();
+    assert_eq!((snapshot(&opened), report), (snapshot(&vault), OpenReport::default()));
+    assert_eq!(state(&opened)["big"].len(), key);
 }
 
 #[test]

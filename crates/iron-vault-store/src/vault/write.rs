@@ -10,9 +10,9 @@
 //! ```text
 //! prepare (no file written)                        file steps
 //! ─────────────────────────                        ──────────
-//! 1. check the manifest on disk is the one held    5. remove unindexed record files
-//! 2. read the approval state's state generation    6. write the new record file under its new name
-//! 3. seal the new record                           7. durably replace manifest.age   ← commit
+//! 1. seal the new record and check its size        5. remove unindexed record files
+//! 2. check the manifest on disk is the one held    6. write the new record file under its new name
+//! 3. read the approval state's state generation    7. durably replace manifest.age   ← commit
 //! 4. build and seal the next manifest              8. update memory
 //!                                                  9. remove the superseded record file, by its name
 //! ```
@@ -34,9 +34,9 @@ use iron_vault_policy::{CredentialKind, CredentialName};
 use super::{Vault, VaultError, WriteReport, approval_generations, list_state_dir, record_file, refuse_partial_restore, unindexed_files};
 use crate::ErrorKindLabel;
 use crate::{
-    ApprovalState, CredentialRecord, DigestPrefix, MAX_MANIFEST_LEN, ManifestEntry, PermittedOrigins, PinnedApprover, RecordId, Source,
-    StateDirLock, StateFileName, StateGeneration, StoreFs, VaultIdentity, VaultManifest, WriteError, WriteStep, durable_remove,
-    durable_replace, encode, open_manifest, read_state_file, record_digest, seal, seal_manifest,
+    ApprovalState, CredentialRecord, DigestPrefix, MAX_MANIFEST_LEN, MAX_RECORD_FILE_LEN, ManifestEntry, PermittedOrigins, PinnedApprover,
+    RecordId, Source, StateDirLock, StateFileName, StateGeneration, StoreFs, VaultIdentity, VaultManifest, WriteError, WriteStep,
+    durable_remove, durable_replace, encode, open_manifest, read_state_file, record_digest, seal, seal_manifest,
 };
 
 /// A record, the sealed bytes of its file, which its manifest entry's digest covers, and the file's name.
@@ -250,8 +250,9 @@ impl Vault {
             .map(|(id, _)| *id)
     }
 
-    /// Checks that the manifest on disk is the one in memory and reads the approval state's state generation, then
-    /// seals the new record and builds and seals the next manifest. Writes no file.
+    /// Seals the new record, refusing one too large to load again, before it reads any file. Then checks that the
+    /// manifest on disk is the one in memory, reads the approval state's state generation, and builds and seals the next
+    /// manifest. Writes no file.
     ///
     /// `new` may keep `old`'s record ID: its file gets a new name all the same, from its own digest.
     pub(super) fn prepare(
@@ -262,9 +263,9 @@ impl Vault {
         new: Option<CredentialRecord>,
         old: Option<RecordId>,
     ) -> Result<Prepared, VaultError> {
+        let new = new.map(|record| seal_record(&self.identity, record)).transpose()?;
         self.ensure_disk_manifest_matches(lock, fs)?;
         let approval_generation = self.approval_generation(lock, fs)?;
-        let new = new.map(|record| seal_record(&self.identity, record)).transpose()?;
         let mut entries = self.manifest.entries().clone();
         let old = old.and_then(|old| entries.remove(&old).map(|entry| record_file(&old, &entry)));
         // If the digest prefixes of a same-ID rewrite collide (about 2^-64), the new file takes the old file's name;
@@ -411,9 +412,16 @@ fn new_record(name: CredentialName, material: CredentialMaterial, origins: Permi
     CredentialRecord::new(RecordId::new_random(), name, material, origins, Source::DirectEntry).map_err(VaultError::InvalidMaterial)
 }
 
+/// Seals `record`, refusing one that the next open would call damaged.
+///
+/// The limit is on the sealed file, as it is for a load, so the check runs on the sealed bytes: `age` adds a random
+/// number of them, so the payload's length doesn't settle it.
 fn seal_record(identity: &VaultIdentity, record: CredentialRecord) -> Result<SealedRecord, VaultError> {
     let payload = encode(&record).map_err(VaultError::Encode)?;
     let bytes = seal(&identity.public_key(), &payload).map_err(VaultError::Seal)?;
+    if bytes.len() as u64 > MAX_RECORD_FILE_LEN {
+        return Err(VaultError::RecordTooLarge);
+    }
     let file = StateFileName::record(&record.id(), DigestPrefix::of(&record_digest(&bytes)));
     Ok(SealedRecord { record, bytes, file })
 }

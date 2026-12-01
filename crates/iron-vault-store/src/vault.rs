@@ -178,6 +178,9 @@ pub enum VaultError {
     /// The record cannot be written as a record payload; nothing was written.
     #[error("cannot encode the credential record: {0}")]
     Encode(RecordError),
+    /// The sealed record is larger than [`MAX_RECORD_FILE_LEN`], so the next open could not load it; nothing was written.
+    #[error("the credential record is too large to store: sealed, it is over {} KiB", MAX_RECORD_FILE_LEN / 1024)]
+    RecordTooLarge,
     /// Sealing the record or the manifest failed; nothing was written.
     #[error("cannot seal the vault write: {0}")]
     Seal(SealError),
