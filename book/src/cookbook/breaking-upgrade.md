@@ -82,7 +82,8 @@ Change your copy to match the rest of the release's **Breaking changes**. For 0.
 sudo iron-vault reset
 ```
 
-It works on a vault the new release cannot open. Type the vault ID when asked:
+It works on a vault the new release cannot open. Type what the prompt shows: the vault ID, or the state directory's
+path when the new release cannot read the ID. After a path, the first line says `discarded the vault files` instead:
 
 ```text
 reset: discarded vault 3f1c9a5e-0b9c-4f7e-8a41-6d2b7e0c1a55; 7 files removed

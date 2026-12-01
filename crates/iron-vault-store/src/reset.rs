@@ -111,7 +111,7 @@ pub fn read_unverified_vault_id(state: &StateDirLock, fs: &impl StoreFs) -> Resu
 /// Names the step of a discard that failed, as the `vault.reset-failed` audit event does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResetStep {
-    /// Writing `reset.unfinished`. The vault is intact.
+    /// Writing `reset.unfinished`. The vault is unchanged.
     Begin,
     /// Removing a store-owned file. The next `reset` resumes.
     Remove,
@@ -162,7 +162,7 @@ pub enum DiscardFailure {
         /// The underlying error kind.
         kind: io::ErrorKind,
     },
-    /// A file step failed. At [`ResetStep::Begin`] the vault is intact. At any later step `reset.unfinished` stays, and
+    /// A file step failed. At [`ResetStep::Begin`] the vault is unchanged. At any later step `reset.unfinished` stays, and
     /// the next `reset` resumes.
     #[error("reset step {step} failed on {file} at {failed}: {kind}")]
     Io {

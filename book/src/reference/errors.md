@@ -215,10 +215,11 @@ prompt), and `busy` while another command holds the service-wide lock.
 | Code | Name | Meaning | What to do |
 |---|---|---|---|
 | `49` | `nothing-to-reset` | No vault file is there, at the request or after you confirmed. The message says to run `init`, or names the first file that is there and says to move it aside first. Nothing was removed. | Run `iron-vault init`, or move the named file aside. |
-| `50` | `reset-failed` | The directories or the vault ID could not be read, or the state directory's path is not UTF-8, so nothing was removed. Or writing the reset marker or removing a file failed, and the message says whether the vault is intact (the marker was not written) or the next `reset` finishes the job. Or the reset ended without a result, and the next `reset` finishes the job. | Fix the cause the message names, then run `iron-vault reset` again. While a reset is unfinished, `status` shows `reset unfinished`. |
+| `50` | `reset-failed` | The directories could not be read, the vault ID could not be read and `reset` cannot ask for the path instead, or the state directory's path is not UTF-8, so nothing was removed. Or a check before the first write, writing the reset marker or removing a file failed, and the message says whether the vault is unchanged (no file was removed) or the next `reset` finishes the job. Or the reset ended without a result, and the next `reset` finishes the job. | Fix the cause the message names, then run `iron-vault reset` again. While a reset is unfinished, `status` shows `reset unfinished`. |
 
 `reset` also answers `wrong-state` in Starting, Checking and Stopped, and `declined` when what you typed does not
-match, or when the vault changed between the summary and your confirmation. When stdin is not a terminal or `/dev/tty`
+match, or when, with a vault file still there, the vault changed after the summary or a vault ID that could not be
+read then is known. When stdin is not a terminal or `/dev/tty`
 cannot be opened, the CLI exits with `3` before it connects.
 
 ### Migration authorization

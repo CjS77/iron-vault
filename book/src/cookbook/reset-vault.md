@@ -44,16 +44,24 @@ Credential values cannot be recovered. Each key is reissued by its provider.
 iron-vault reset
 ```
 
-It shows what it will discard, then asks you to type the vault ID:
+It shows what it will discard, then asks you to type a confirmation, usually the vault ID:
 
 ```text
 Type 3f1c9a5e-0b9c-4f7e-8a41-6d2b7e0c1a55 to discard this vault
 ```
 
-Type or paste the ID; anything else, or Ctrl-C, removes nothing. When no vault is Initialized (a half-finished
-`init`), type the state directory's path instead. The service keeps serving until you confirm, then stays Locked.
+Type or paste what the prompt shows; anything else, or Ctrl-C, removes nothing. It shows the state directory's path
+instead of a vault ID when:
 
-On success it prints how many files it removed, and any file it left in place:
+- no vault is Initialized, as after a half-finished `init` or `reset`; or
+- the vault is not open and the summary says its ID cannot be read: `manifest.age` is damaged, or another release
+  wrote it. If that release can still open the vault, go back to it instead of resetting.
+
+When `reset` can read the vault ID, it does not accept the path. The service keeps serving until you confirm, then
+stays Locked.
+
+On success it prints how many files it removed, and any file it left in place. After a path, the first line says
+`discarded the vault files` instead of naming a vault:
 
 ```text
 reset: discarded vault 3f1c9a5e-0b9c-4f7e-8a41-6d2b7e0c1a55; 7 files removed
@@ -99,9 +107,13 @@ iron-vault list
 - **`nothing-to-reset`.** No vault file is there. Run `iron-vault init`, or move the file the message names aside.
 - **`declined`.** What you typed did not match, or the vault changed while the summary was on screen. Nothing was removed;
   run `reset` again.
-- **`reset-failed`.** A file could not be removed. Unless the message says the vault is intact, `status` shows
-  `reset unfinished`: fix the cause the message names and run `iron-vault reset` again. Until it finishes, `unlock` and
-  `init` refuse.
+- **`reset-failed`.** A file could not be read or removed. Fix the cause the message names and run `iron-vault reset`
+  again. If `status` shows `reset unfinished`, some files may already be gone, and `unlock` and `init` refuse until
+  `reset` finishes.
+- **`reset-failed`: `cannot read the vault ID from the manifest`.** Nothing was removed. For a permission or storage
+  error, fix it and run `reset` again. If `manifest.age` is not a regular file, look at what is there and move it
+  aside first. If the service is Ready and the file is damaged, run `iron-vault lock`, then `reset`, which asks for
+  the path.
 
 ## Reference
 

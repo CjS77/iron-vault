@@ -191,8 +191,8 @@ A `reset` writes three more, all at `WARN`:
 
 | Event | Level | When | Fields |
 |---|---|---|---|
-| `vault.reset-confirmed` | WARN | You confirmed; written before the reset marker | `vault_id` (an Initialized vault only), `verified`, `initialization`, `from_state`, `resumes` |
-| `vault.reset` | WARN | The vault is discarded | `vault_id`, `files`, `foreign` (escaped names), `finish_uncertain` |
+| `vault.reset-confirmed` | WARN | You confirmed; written before the reset marker | `vault_id` (left out when you typed the state directory's path), `verified`, `initialization`, `from_state`, `resumes` |
+| `vault.reset` | WARN | The vault is discarded | `vault_id` (as above), `files`, `foreign` (escaped names), `finish_uncertain` |
 | `vault.reset-failed` | WARN | Writing the marker or a removal failed | `step` (`begin`, `remove` or `finish`), `error_kind`; `file` when the failure is about a file; `removed` when a file was removed before it |
 
 `init` also writes `config.version-reserved` and `config.approval-completed` for version 1.

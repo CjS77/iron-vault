@@ -743,8 +743,8 @@ other approval.
 
 | Event | Level | When | Fields |
 |---|---|---|---|
-| `vault.reset-confirmed` | WARN | the owner confirmed, before `reset.unfinished` is written | `vault_id` (an Initialized vault only), `verified`, `initialization` (`initialized`, `unfinished`, `unfinished_import`, `unfinished_reset` or `unrecognized`), `from_state`, `resumes` |
-| `vault.reset` | WARN | the vault is discarded and `reset.unfinished` is removed | `vault_id`, `files`, `foreign` (escaped names, in a [list](#field-rules)), `finish_uncertain` |
+| `vault.reset-confirmed` | WARN | the owner confirmed, before `reset.unfinished` is written | `vault_id` (left out when the confirmation was the state directory's path), `verified`, `initialization` (`initialized`, `unfinished`, `unfinished_import`, `unfinished_reset` or `unrecognized`), `from_state`, `resumes` |
+| `vault.reset` | WARN | the vault is discarded and `reset.unfinished` is removed | `vault_id` (as above), `files`, `foreign` (escaped names, in a [list](#field-rules)), `finish_uncertain` |
 | `vault.reset-failed` | WARN | writing `reset.unfinished` or a removal failed | `step` (`begin`, `remove` or `finish`), `error_kind`; `file` when the failure is about a file; `removed` when a file was removed before it |
 
 The lock from Ready or Unavailable raises the existing `service.lock-transition`.
@@ -848,7 +848,7 @@ The fields that only one event uses, or that only audit events use:
 | `files` | string | File names, in a [list](#field-rules) |
 | `foreign` | string | Foreign file names, escaped, in a [list](#field-rules) |
 | `initialization` | string | The initialization state reset read: `initialized`, `unfinished`, `unfinished_import`, `unfinished_reset` or `unrecognized` |
-| `verified`, `resumes`, `finish_uncertain` | boolean | Whether a reset's vault ID came from an open vault; whether it finishes an interrupted reset; whether the removal of `reset.unfinished` may not survive a power loss |
+| `verified`, `resumes`, `finish_uncertain` | boolean | Whether a reset's vault ID came from an open vault (`false` when it has none); whether it finishes an interrupted reset; whether the removal of `reset.unfinished` may not survive a power loss |
 | `removed` | string | The files a failed reset removed before it stopped, in a [list](#field-rules) |
 | `vault_id` | string | The vault ID, a hyphenated lowercase UUID |
 | `config_field` | string | The config key a fact is about, such as `ca_file` |

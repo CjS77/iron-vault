@@ -606,16 +606,21 @@ with the service Locked.
 The exchange, after the request ([reset.md](reset.md#the-exchange)):
 
 1. The service checks its state and reads the [initialization state](vault-initialization.md#initialization-state)
-   without the vault identity. No vault file there ends the exchange with `nothing-to-reset`.
-2. **Summary.** One or more notices: what will be discarded, the service state, the credentials or record files that go
+   without the vault identity. No vault file there ends the exchange with `nothing-to-reset`. For an Initialized vault
+   that is not open it also reads the vault ID from `manifest.age`; a failure that is not about what the file holds
+   ([reset.md](reset.md#when-the-vault-id-cannot-be-read)) ends the exchange with `reset-failed`.
+2. **Summary.** One or more notices: what will be discarded (or that its vault ID cannot be read), the service state, the credentials or record files that go
    with it, the config files, each foreign file that stays (escaped), and that nothing can be recovered afterwards, so
    the owner keeps their own copy of the config and of the `list` output.
-3. **Confirmation.** A prompt, not secret: `Type <text> to discard this vault`, where the text is the vault ID of an
-   Initialized vault (compared ASCII case-insensitively), else the state directory's absolute path, with `to discard
-   these files` (compared byte for byte). Any other answer ends with `declined`. Nothing is written before this point.
+3. **Confirmation.** A prompt, not secret: `Type <text> to discard this vault`, or `to discard these files` when the
+   state is not Initialized. The text is the vault ID of an Initialized vault (compared ASCII case-insensitively).
+   For one whose ID cannot be read because of what `manifest.age` holds, and for every other state, it is the state
+   directory's absolute path (compared byte for byte). Any other answer ends with `declined`. Nothing is written
+   before this point.
 4. After the confirmation no prompt remains, so a cancel or a lost connection does not stop the rest, which runs in a
-   task the service owns. The service waits for the service-wide lock, checks the service state and the initialization
-   state again (`nothing-to-reset`, or `declined` naming the change), and withdraws the vault as `lock` does.
+   task the service owns. The service waits for the service-wide lock, checks the service state, the initialization
+   state and an Initialized vault's ID again (`wrong-state`, `nothing-to-reset`, `declined` naming the change, or
+   `reset-failed` when a read fails), and withdraws the vault as `lock` does.
 5. It records `vault.reset-confirmed`, writes `reset.unfinished`, removes the store-owned files and then
    `reset.unfinished`, clears the vault passphrase attempt limit and records `vault.reset`, or
    `vault.reset-failed` on a failure. It then waits for the lock drain.
@@ -635,9 +640,9 @@ Errors specific to `reset`:
 | Code | When |
 |---|---|
 | `wrong-state` | the service is Starting, Checking or Stopped, at the request or at step 4 |
-| `declined` | the confirmation does not match; or the initialization state, or the vault ID, changed between the summary and step 4, and nothing was removed |
+| `declined` | the confirmation does not match; or, with a vault file still there at step 4, the initialization state or the vault ID changed since the summary, or a vault ID that could not be read then is known; nothing was removed |
 | `nothing-to-reset` | no vault file is there, at the request or at step 4; the message says to run `init`, or names the first file that is there and says to move it aside first |
-| `reset-failed` | the directories or the vault ID could not be read, or the state directory's path is not UTF-8, so nothing was removed; or writing `reset.unfinished` or a removal failed, and the message names the step and the file, and says whether the vault is intact (`begin`) or the next `reset` resumes (every later step); or the task ended without a result, and the message says that the next `reset` resumes |
+| `reset-failed` | at the request or at step 4, the directories could not be read, or the vault ID could not be read and the path [cannot stand in for it](reset.md#when-the-vault-id-cannot-be-read), or the state directory's path is not UTF-8, so nothing was removed; or the discard's checks, writing `reset.unfinished` or a removal failed, and the message gives the cause, which names the file when it is about one, and says whether the vault is unchanged (`begin`) or the next `reset` resumes (every later step); or the task ended without a result, and the message says that the next `reset` resumes |
 
 #### recovery check
 
@@ -1121,7 +1126,7 @@ the message itself, and neither the code nor the message ever contains owner inp
 | `5` | `not-admin-principal` | the connecting account is not an admin principal; nothing it sent was read |
 | `6` | `busy` | the service is already serving as many admin connections as it allows, or another operation holds the lock a command needs, or, for `import`, another import holds the import slot; try again |
 | `7` | `config-invalid` | `config approve`: the proposed config is invalid |
-| `8` | `declined` | `config approve`, `init`, `import`, `recipient add --recovery`: the owner declined at the confirmation prompt, which for the last three is the recovery key confirmation; `reset`: the typed confirmation does not match, or, with a vault file still there, the initialization state or the vault ID changed after the summary (with none left, it is `nothing-to-reset`, 49) |
+| `8` | `declined` | `config approve`, `init`, `import`, `recipient add --recovery`: the owner declined at the confirmation prompt, which for the last three is the recovery key confirmation; `reset`: the typed confirmation does not match, or, with a vault file still there, the initialization state or the vault ID changed after the summary, or a vault ID that could not be read then is known (with none left, it is `nothing-to-reset`, 49) |
 | `9` | `approval-denied` | `config approve`, `replace`, `rm`, `recipient remove`, `approver add`, `approver remove`, `login`: owner presence failed: the approval passphrase did not open the approver key, the key it opened is not the asked approver's, or the TPM refused a TPM approver's PIN (the message adds that each wrong PIN counts against the TPM's lockout) |
 | `10` | `approval-unavailable` | `config approve`: the service cannot run an approval now; `replace`, `rm`, `recipient remove`, `approver add`, `approver remove`, `login`: owner presence could not be checked, or a `lock` cancelled the change at its passphrase prompt; nothing was written |
 | `11` | `approval-failed` | `config approve`: failed after reserving a version, before committing it |
@@ -1163,7 +1168,7 @@ the message itself, and neither the code nor the message ever contains owner inp
 | `47` | `import-denied` | `import`: the export passphrase does not open the exported identity envelope; nothing was written |
 | `48` | `import-failed` | `import`: nothing was written, because the initialization state or the service clock could not be read, the check of the bundle did not finish, or the host unlock flag was set and the service has no host unlock identity to enrol (raised before any prompt), and the message names the cause; or a write failed, and the message names the step and says to run `import` again, which discards the unfinished import, and to discard the recovery key shown. At step 10, or when the write's task ended without a result, the outcome is unknown, so the message says to keep the key until the re-run decides |
 | `49` | `nothing-to-reset` | `reset`: no vault file is in the state directory; the message says what to run next ([reset.md](reset.md#result)) |
-| `50` | `reset-failed` | `reset`: the directories or the vault ID could not be read, or the state directory's path is not UTF-8, so nothing was removed; or writing `reset.unfinished` or a removal failed, and the message names the step and the file and says whether the vault is intact or the next `reset` resumes; or the task ended without a result, and the message says that the next `reset` resumes ([reset.md](reset.md#result)) |
+| `50` | `reset-failed` | `reset`: the directories could not be read, or the vault ID could not be read and the path cannot stand in for it, or the state directory's path is not UTF-8, so nothing was removed; or the discard's checks, writing `reset.unfinished` or a removal failed, and the message gives the cause, which names the file when it is about one, and says whether the vault is unchanged or the next `reset` resumes; or the task ended without a result, and the message says that the next `reset` resumes ([reset.md](reset.md#result)) |
 | `51` | `tpm-locked-out` | `config approve`, `replace`, `rm`, `recipient remove`, `approver add`, `approver remove`, `login`, `export`, `recipient add`: the TPM is in dictionary-attack lockout, or the [lockout reserve](tpm-approval-signer.md#lockout-reserve) withheld the try; the message gives the whole seconds to wait; nothing was reserved, signed or changed |
 | `52` | `machine-not-forgotten` | `forget-machine`: the key is still a recipient of the vault; the message names its role and says to run `recipient remove` with the same key; the inventory check may first have finished or discarded a staged recipient change, and nothing else was changed ([forget-machine.md](forget-machine.md#what-it-checks)) |
 | `53` | `not-implemented` | the service decodes the command but this build does not carry it out; answered before any check, notice or prompt; nothing was changed. No command answers it now that `login` is carried out |
