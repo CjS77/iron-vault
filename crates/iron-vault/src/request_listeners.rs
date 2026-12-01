@@ -45,7 +45,9 @@ use crate::listener_tls::{DEFAULT_HANDSHAKE_TIMEOUT, ListenerTls, ListenerTlsErr
 use crate::open_listener_entry::{BoundEndpoint, OpenListenerEntry};
 use crate::peer::peer_identity;
 use crate::request_socket::{RequestBindError, RequestSocket, SocketFile};
-use crate::socket_activation::{AdoptError, AdoptedSocket, NotActivated, PassedSockets, check_origin, verify};
+use crate::socket_activation::{
+    AdoptError, AdoptedSocket, ListeningSocket, LocalAddress, NotActivated, PassedSockets, check_origin, verify,
+};
 use crate::trusted_path_report::ServicePaths;
 
 mod stream;
@@ -371,7 +373,7 @@ impl OpenListener {
         read: impl Fn(AdminFile, &Path) -> Result<Zeroizing<Vec<u8>>, AdminFileError>,
     ) -> Result<Self, OpenError> {
         refuse_plain_off_loopback(&self.name, config)?;
-        verify(&self.name, self.socket.as_fd(), config.endpoint(), paths.owner)?;
+        verify(&self.name, &self.socket, config.endpoint(), paths.owner)?;
         let tls = load_tls(&self.name, config.endpoint(), read)?;
         Ok(Self {
             config: config.clone(),
@@ -404,6 +406,15 @@ impl AsFd for Socket {
         match self {
             Self::Unix(listener) => listener.as_fd(),
             Self::Tcp(listener) => listener.as_fd(),
+        }
+    }
+}
+
+impl ListeningSocket for Socket {
+    fn local_address(&self) -> io::Result<LocalAddress> {
+        match self {
+            Self::Unix(listener) => listener.local_addr().map(|address| LocalAddress::unix(address.as_pathname())),
+            Self::Tcp(listener) => listener.local_addr().map(LocalAddress::Inet),
         }
     }
 }

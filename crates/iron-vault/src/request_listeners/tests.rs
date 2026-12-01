@@ -39,8 +39,12 @@ struct RuntimeDir(PathBuf);
 
 impl RuntimeDir {
     fn new() -> Self {
+        Self::new_in(&std::env::temp_dir())
+    }
+
+    fn new_in(base: &Path) -> Self {
         let n = NEXT.fetch_add(1, AtomicOrdering::Relaxed);
-        let dir = std::env::temp_dir().join(format!("iv-rl-{}-{n}", std::process::id()));
+        let dir = base.join(format!("iv-rl-{}-{n}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir(&dir).unwrap();
         fs::set_permissions(&dir, fs::Permissions::from_mode(0o711)).unwrap();
@@ -518,6 +522,62 @@ async fn a_passed_socket_that_fails_its_checks_is_held_for_a_later_rebuild() {
     let Rebuilt { listeners, failures, .. } = listeners.rebuild(&config, &paths, &mut passed);
     assert!(failures.is_empty(), "{failures:?}");
     assert_eq!(listeners.names().cloned().collect::<Vec<_>>(), [name("local"), name("loopback")]);
+}
+
+/// Opens a listener whose path is spelled in exactly `len` bytes by repeating a `/`, and checks that it stays open on
+/// the socket it was bound to when the config is unchanged and then when only the spelling is shortened.
+async fn assert_rebuilds_keep_a_path_of(len: usize) {
+    // Not `$TMPDIR`, which can be too long to leave room for the path.
+    let dir = RuntimeDir::new_in(Path::new("/tmp"));
+    let paths = dir.paths(DeploymentProfile::Development);
+    let slashes = len - dir.0.as_os_str().len() - "a.sock".len();
+    let long = format!("{}{}a.sock", dir.0.display(), "/".repeat(slashes));
+    assert_eq!(long.len(), len);
+    let config = |path: &str| {
+        let toml = format!("schema_version = 1\n[listeners.local]\nunix_socket = \"{path}\"\n");
+        ParsedConfig::from_toml(toml.as_bytes()).unwrap().listeners().clone()
+    };
+    let (mut listeners, failures) = RequestListeners::open_each(&config(&long), &paths, &mut PassedSockets::default());
+    assert_eq!(failures, []);
+    let short = dir.socket("a.sock");
+    let opened = inode(&short);
+
+    for spelling in [long.as_str(), short.to_str().unwrap()] {
+        let rebuilt = listeners.rebuild(&config(spelling), &paths, &mut PassedSockets::default());
+        assert_eq!(rebuilt.failures, [], "{spelling}");
+        assert_eq!(rebuilt.unchanged, BTreeSet::from([name("local")]), "{spelling}");
+        listeners = rebuilt.listeners;
+        assert_eq!(inode(&short), opened, "the listener was rebound for {spelling}");
+        let open = entries(&listeners);
+        let [
+            OpenListenerEntry {
+                endpoint: BoundEndpoint::UnixSocket(Some(bound)),
+                ..
+            },
+        ] = open.as_slice()
+        else {
+            panic!("{open:?}")
+        };
+        assert_eq!(bound.to_string(), long, "the bound spelling is not reported exactly");
+        // The standard library refuses to connect to a path of 108 bytes, so this connects by the short spelling.
+        let _client = UnixStream::connect(&short).await.unwrap();
+        assert_eq!(accept(&listeners).await.listener(), &name("local"));
+    }
+}
+
+#[tokio::test]
+async fn rebuilds_keep_a_listener_with_a_106_byte_path() {
+    assert_rebuilds_keep_a_path_of(106).await;
+}
+
+#[tokio::test]
+async fn rebuilds_keep_a_listener_with_a_107_byte_path() {
+    assert_rebuilds_keep_a_path_of(107).await;
+}
+
+#[tokio::test]
+async fn rebuilds_keep_a_listener_with_a_108_byte_path() {
+    assert_rebuilds_keep_a_path_of(108).await;
 }
 
 /// A directory for real TLS files, removed on drop, in the first base whose ancestors the trusted-path rules accept for a

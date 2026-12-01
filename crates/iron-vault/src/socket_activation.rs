@@ -29,7 +29,7 @@ use iron_vault_policy::{Endpoint, ListenerName, quoted};
 use crate::deployment::DeploymentProfile;
 
 mod adopt;
-pub use adopt::{AdoptError, AdoptedSocket, PassedSockets, verify};
+pub use adopt::{AdoptError, AdoptedSocket, ListeningSocket, LocalAddress, PassedSockets, verify};
 
 /// The first fd systemd passes; the rest follow in order.
 pub const FIRST_FD: RawFd = 3;

@@ -2,13 +2,11 @@
 //! Taking the sockets systemd passed and checking each against its listener before anything uses it.
 
 use std::collections::BTreeMap;
-use std::ffi::OsStr;
 use std::fmt;
 use std::fs;
 use std::io;
 use std::net::{SocketAddr, TcpListener};
 use std::os::fd::{AsFd, BorrowedFd, RawFd};
-use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{FileTypeExt, MetadataExt};
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
@@ -16,7 +14,7 @@ use std::path::{Path, PathBuf};
 use iron_vault_policy::{Endpoint, ListenerName};
 use listenfd::ListenFd;
 use rustix::io::FdFlags;
-use rustix::net::{AddressFamily, SocketAddrAny, SocketAddrUnix, SocketType, sockopt};
+use rustix::net::{SocketType, sockopt};
 
 use super::{ActivationEnv, ActivationError, FIRST_FD, Inheritance, inheritance};
 use crate::request_socket::{self, DirFault};
@@ -39,6 +37,25 @@ impl AsFd for AdoptedSocket {
         match self {
             Self::Tcp(listener) => listener.as_fd(),
             Self::Unix(listener) => listener.as_fd(),
+        }
+    }
+}
+
+/// A socket [`verify`] can check: its fd, and where that same socket is bound.
+pub trait ListeningSocket: AsFd {
+    /// Reads where the socket is bound.
+    ///
+    /// Read it with the `local_addr` of a standard library or tokio socket, which return a Unix path of any length
+    /// exactly. For a path that fills `sun_path`, Linux returns an address length that counts a NUL `sun_path` has no
+    /// room for, and rustix 1.1.6 panics on it. rustix also leaves the NUL on the end of a path of 107 bytes.
+    fn local_address(&self) -> io::Result<LocalAddress>;
+}
+
+impl ListeningSocket for AdoptedSocket {
+    fn local_address(&self) -> io::Result<LocalAddress> {
+        match self {
+            Self::Tcp(listener) => listener.local_addr().map(LocalAddress::Inet),
+            Self::Unix(listener) => listener.local_addr().map(|address| LocalAddress::unix(address.as_pathname())),
         }
     }
 }
@@ -157,7 +174,7 @@ impl PassedSockets {
         owner: ExpectedOwner,
     ) -> Option<Result<AdoptedSocket, AdoptError>> {
         let socket = self.0.remove(listener)?;
-        Some(match verify(listener, socket.as_fd(), endpoint, owner) {
+        Some(match verify(listener, &socket, endpoint, owner) {
             Ok(()) => Ok(socket),
             Err(error) => {
                 self.0.insert(listener.clone(), socket);
@@ -195,13 +212,13 @@ fn take_inherited(inherited: &[ListenerName]) -> Result<BTreeMap<ListenerName, A
         .collect()
 }
 
-/// Checks that `fd` is a listening stream socket bound exactly where `endpoint` says, and for a Unix socket that its
+/// Checks that `socket` is a listening stream socket bound exactly where `endpoint` says, and for a Unix socket that its
 /// file is in a trusted directory and owned by root or `owner`.
-pub fn verify(listener: &ListenerName, fd: BorrowedFd<'_>, endpoint: &Endpoint, owner: ExpectedOwner) -> Result<(), AdoptError> {
-    check_stream(listener, fd)?;
-    check_listening(listener, fd)?;
+pub fn verify(listener: &ListenerName, socket: &impl ListeningSocket, endpoint: &Endpoint, owner: ExpectedOwner) -> Result<(), AdoptError> {
+    check_stream(listener, socket.as_fd())?;
+    check_listening(listener, socket.as_fd())?;
     let configured = LocalAddress::configured(endpoint);
-    let actual = local_address(listener, fd)?;
+    let actual = socket.local_address().map_err(failed(listener, "read the local address of"))?;
     if actual != configured {
         return Err(AdoptError::AddressMismatch {
             listener: listener.clone(),
@@ -286,15 +303,13 @@ fn check_socket_file(listener: &ListenerName, path: &Path, owner: ExpectedOwner)
 
 /// Where a socket is bound, in a form a configured endpoint can be compared with exactly.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum LocalAddress {
+pub enum LocalAddress {
     /// An IPv4 or IPv6 address and port.
     Inet(SocketAddr),
     /// A Unix socket bound to a path.
     UnixPath(PathBuf),
     /// A Unix socket in the abstract namespace, or not bound at all.
     UnixOther,
-    /// A socket of another address family.
-    Other(AddressFamily),
 }
 
 impl LocalAddress {
@@ -305,16 +320,9 @@ impl LocalAddress {
         }
     }
 
-    fn of(address: SocketAddrAny) -> Self {
-        let family = address.address_family();
-        match family {
-            AddressFamily::INET | AddressFamily::INET6 => SocketAddr::try_from(address).map_or(Self::Other(family), Self::Inet),
-            AddressFamily::UNIX => SocketAddrUnix::try_from(address).ok().map_or(Self::UnixOther, |unix| {
-                unix.path_bytes()
-                    .map_or(Self::UnixOther, |bytes| Self::UnixPath(PathBuf::from(OsStr::from_bytes(bytes))))
-            }),
-            family => Self::Other(family),
-        }
+    /// Where a Unix socket is bound, from the path its address names: `None` for an abstract or unnamed one.
+    pub fn unix(path: Option<&Path>) -> Self {
+        path.map_or(Self::UnixOther, |path| Self::UnixPath(path.to_path_buf()))
     }
 }
 
@@ -324,15 +332,8 @@ impl fmt::Display for LocalAddress {
             Self::Inet(address) => write!(f, "TCP {address}"),
             Self::UnixPath(path) => write!(f, "Unix socket {}", path.display()),
             Self::UnixOther => write!(f, "an abstract or unnamed Unix socket"),
-            Self::Other(family) => write!(f, "a socket of address family {}", family.as_raw()),
         }
     }
-}
-
-fn local_address(listener: &ListenerName, fd: BorrowedFd<'_>) -> Result<LocalAddress, AdoptError> {
-    rustix::net::getsockname(fd)
-        .map(LocalAddress::of)
-        .map_err(failed(listener, "read the local address of"))
 }
 
 /// Maps a failed system call at `step` to an [`AdoptError`] naming the listener.

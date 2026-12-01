@@ -174,6 +174,10 @@ tls_certificate = "/etc/iron-vault/tls/server.crt"
 tls_key = "/etc/iron-vault/tls/server.key"
 ```
 
+**`unix_socket`** is a path of at most 108 bytes. A longer one passes validation, but its listener can't open. Keep it
+to 107 bytes or fewer: many clients, curl among them, can't connect to a path of 108, and systemd refuses one in
+`ListenStream=`.
+
 **`address`** is an IP address and port, `127.0.0.1:7878` or `[::1]:7878`. A host name is refused, and so is port 0.
 
 **TLS off loopback.** A listener on any address outside loopback must have `tls_certificate` and `tls_key`, so that

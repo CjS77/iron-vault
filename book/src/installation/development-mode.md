@@ -39,9 +39,9 @@ Development mode keeps its files here:
 | Log          | `$XDG_STATE_HOME/iron-vault-dev-log/`, unless you pass `--log-to-stdout` |
 | Admin socket | `$XDG_RUNTIME_DIR/iron-vault-dev/admin.sock`                             |
 
-`XDG_RUNTIME_DIR` must be set, as it is in a normal desktop or SSH login. A Unix socket path must be under 108
-bytes, so keep these directories short. [Files and locations](../reference/files.md) lists every file and its
-permissions.
+`XDG_RUNTIME_DIR` must be set, as it is in a normal desktop or SSH login. Keep it short: the admin socket's path must be
+under 108 bytes, because the CLI can't connect to a longer one.
+[Files and locations](../reference/files.md) lists every file and its permissions.
 
 ## Callers need a token
 

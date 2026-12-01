@@ -1085,7 +1085,7 @@ The service reads each bound endpoint from its socket when it makes the list. A 
 read, or that it is not a UTF-8 path the config allows. The second case cannot happen for a socket the service bound or
 adopted, whose path names the same file as the config's. The configured address or path is never sent in its place, and
 can be spelled differently, as `/run//a.sock` and `/run/a.sock` are for a socket from systemd or one kept through a
-listener rebuild. A socket path is at most 108 bytes, the size of Linux's `sun_path`.
+listener rebuild. A request socket's path is at most 108 bytes, the size of Linux's `sun_path`.
 
 The list is refused (`invalid value`) if it has more than 4096 entries, more than a config can name. It is also refused
 if its names are not strictly ascending, so no name appears twice, or if an entry is cut short or does not match the

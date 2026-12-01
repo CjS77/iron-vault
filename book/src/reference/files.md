@@ -74,8 +74,9 @@ is owned by you.
 | `.../iron-vault-dev/admin.sock` | `0600` | The admin socket. |
 
 The service creates each missing directory with the mode shown. The binary and every directory above it must be owned
-by you or root and not writable by group or others ([Development mode](../installation/development-mode.md)). A Unix
-socket path must be under 108 bytes, so keep these directories short.
+by you or root and not writable by group or others ([Development mode](../installation/development-mode.md)). Keep
+`XDG_RUNTIME_DIR` short: the admin socket's path must be under 108 bytes, because the CLI can't connect to a longer one.
+A request socket's path has [its own limit](configuration.md#listenersname).
 
 ## Container
 
