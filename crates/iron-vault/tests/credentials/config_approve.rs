@@ -17,7 +17,8 @@ use std::time::Duration;
 use common::WAIT;
 use common::approval_harness::{
     APPROVAL_PASSPHRASE, Fixture, WRONG_PASSPHRASE, approval_passphrase, approve, approve_request, assert_audit_record,
-    assert_names_approver, captured_logs, converse, error_code, get, identity, read_frame, send, serve_admin, the_two_prompts, versions,
+    assert_names_approver, captured_logs, converse, error_code, get, identity, read_frame, send, serve_admin, state_dir_lock,
+    the_two_prompts, versions,
 };
 use common::gated_fs::GatedFs;
 use common::mock_upstream::Reply;
@@ -26,7 +27,7 @@ use iron_vault::admin::protocol::{AdminResponse, ApprovalResult, ErrorCode, Fram
 use iron_vault::service_context::{ApprovalEnd, ServiceContext, UnlockRefusal};
 use iron_vault::service_state::{FailureReason, ServiceEvent, ServiceState, UnavailableReason};
 use iron_vault::serving_snapshot::Admission;
-use iron_vault_store::{ApprovalEnvelope, ConfigDigest, Passphrase, StoreFs};
+use iron_vault_store::{ApprovalEnvelope, ConfigDigest, OsFs, Passphrase, StoreFs, Vault};
 use secrecy::SecretString;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::UnixStream;
@@ -251,6 +252,74 @@ async fn a_plain_http_listener_off_loopback_is_refused_before_any_prompt() {
     }
     assert!(exchanged.prompts.is_empty() && exchanged.notices.is_empty());
     assert_eq!(versions(&service).await, (Some(1), 1));
+}
+
+/// `config` with the listener `name` added on the Unix socket `socket`.
+fn with_listener(config: &str, name: &str, socket: &Path) -> String {
+    format!("{config}\n[listeners.{name}]\nunix_socket = \"{}\"\n", socket.display())
+}
+
+#[tokio::test]
+async fn two_listeners_on_one_socket_path_are_refused_before_any_prompt() {
+    let fixture = Fixture::new().await;
+    let service = fixture.ready().await;
+    let config = with_listener(&fixture.config("rates"), "ops", &fixture.socket());
+
+    let exchanged = approve(&service, &config, &[]).await;
+
+    match &exchanged.response {
+        AdminResponse::Error {
+            code: ErrorCode::ConfigInvalid,
+            message,
+        } => assert_eq!(
+            message,
+            "the proposed config is invalid: listeners local and ops have the same unix_socket; each listener needs its own"
+        ),
+        other => panic!("expected config-invalid, got {other:?}"),
+    }
+    assert!(exchanged.prompts.is_empty() && exchanged.notices.is_empty());
+    assert_eq!(versions(&service).await, (Some(1), 1));
+    assert!(!fixture.path("etc/config.toml.pending").exists());
+    assert_eq!(get(&fixture, "fx").await.status, 200);
+}
+
+/// The config was committed by a release that did not compare endpoints: its own approval would refuse it.
+#[tokio::test]
+async fn a_committed_config_with_two_listeners_on_one_path_is_policy_invalid_until_a_corrected_one_is_approved() {
+    const DETAIL: &str = "listeners desk and local have the same unix_socket; each listener needs its own";
+    let logs = captured_logs();
+    let fixture = Fixture::new().await;
+    let mut state = {
+        let lock = state_dir_lock(&fixture.path("state"));
+        let (vault, _) = Vault::open(&lock, &OsFs, identity()).unwrap();
+        vault.load_approval_state(&lock, &OsFs).unwrap()
+    };
+    fixture.approve_through_store(&mut state, &with_listener(&fixture.config("fx"), "desk", &fixture.socket()));
+
+    let service = fixture.start().await;
+
+    assert_eq!(service.state().await, ServiceState::Unavailable(FailureReason::PolicyInvalid));
+    let refused = get(&fixture, "fx").await;
+    assert_eq!((refused.status, refused.body.as_str()), (503, "policy invalid"));
+    let records = logs.events("config.check-failed");
+    let record = records.iter().find(|record| record["detail"] == DETAIL).unwrap();
+    assert_eq!(
+        (&record["level"], &record["unavailable_reason"], &record["failure"]),
+        (&"WARN".into(), &"policy_invalid".into(), &"config_invalid".into())
+    );
+
+    let desk = fixture.path("desk.sock");
+    let corrected = with_listener(&fixture.config("fx"), "desk", &desk);
+    let exchanged = approve(&service, &corrected, &["yes", APPROVAL_PASSPHRASE]).await;
+
+    assert!(matches!(
+        exchanged.response,
+        AdminResponse::ConfigApprove(ApprovalResult { version: 3, .. })
+    ));
+    let status = service.status().await;
+    assert_eq!((status.state, status.listener_failures), (ServiceState::Ready, Vec::new()));
+    assert_eq!(get(&fixture, "fx").await.status, 200);
+    UnixStream::connect(&desk).await.unwrap();
 }
 
 #[tokio::test]

@@ -69,6 +69,19 @@ fn every_cross_section_failure_is_listed() {
 }
 
 #[test]
+fn listeners_that_share_an_endpoint_are_named_without_it() {
+    let config = "schema_version = 1\n\
+                  [listeners.desk]\nunix_socket = \"/run/iron-vault/a.sock\"\n\
+                  [listeners.ops]\nunix_socket = \"/run/iron-vault/a.sock\"\n\
+                  [listeners.lan]\naddress = \"127.0.0.1:7878\"\ntls_certificate = \"/etc/a.pem\"\ntls_key = \"/etc/a.key\"\n\
+                  [listeners.web]\naddress = \"127.0.0.1:7878\"\n";
+    let expected = "the config is not valid:\n  \
+                    - listeners desk and ops have the same unix_socket; each listener needs its own\n  \
+                    - listeners lan and web have the same address; each listener needs its own";
+    assert_eq!(invalid_text(config.as_bytes()), expected);
+}
+
+#[test]
 fn a_file_that_passes_exits_zero_and_a_bad_one_exits_one() {
     let good = ConfigFile::new("good", REFERENCE.as_bytes());
     assert!(check_file(&good.0).is_ok());
