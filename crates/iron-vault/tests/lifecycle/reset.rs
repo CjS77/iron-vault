@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+use super::export::one_at_a_time;
 use common::WAIT;
 use common::approval_harness::{
     Exchanged, Fixture, approve, assert_audit_record, captured_logs, converse, converse_revealing, error_code, identity, read_frame, send,
@@ -161,6 +162,7 @@ async fn init_after_reset(path: &Path) {
 
 #[tokio::test]
 async fn release_check_1_reset_from_ready_ends_uninitialized_and_init_then_works() {
+    let _one = one_at_a_time().await;
     let fixture = Fixture::new().await;
     let service = fixture.ready().await;
     reset_then_init(&fixture, &service, FULL_VAULT_FILES).await;
@@ -168,6 +170,7 @@ async fn release_check_1_reset_from_ready_ends_uninitialized_and_init_then_works
 
 #[tokio::test]
 async fn release_check_1_reset_from_locked_ends_uninitialized_and_init_then_works() {
+    let _one = one_at_a_time().await;
     let fixture = Fixture::new().await;
     let service = fixture.ready().await;
     service.lock(DRAIN).await.unwrap();
@@ -176,6 +179,7 @@ async fn release_check_1_reset_from_locked_ends_uninitialized_and_init_then_work
 
 #[tokio::test]
 async fn release_check_1_reset_from_policy_invalid_ends_uninitialized_and_init_then_works() {
+    let _one = one_at_a_time().await;
     let fixture = Fixture::new().await;
     let service = fixture.ready().await;
     fs::write(fixture.path("etc/config.toml"), "not a config").unwrap();
@@ -186,6 +190,7 @@ async fn release_check_1_reset_from_policy_invalid_ends_uninitialized_and_init_t
 
 #[tokio::test]
 async fn release_check_1_reset_from_recovery_needed_ends_uninitialized_and_init_then_works() {
+    let _one = one_at_a_time().await;
     let fixture = Fixture::new().await;
     fs::write(fixture.path("state/approval.age"), b"damaged").unwrap();
     let service = fixture.start().await;
@@ -255,6 +260,7 @@ async fn release_check_10_a_vault_change_between_the_summary_and_step_4_declines
 /// Unfinished initialization into an Initialized vault, so step 4 declines and removes nothing.
 #[tokio::test]
 async fn release_check_10_an_init_between_the_summary_and_step_4_declines_and_removes_nothing() {
+    let _one = one_at_a_time().await;
     let fixture = Fixture::new().await;
     let service = fixture.ready().await;
     unfinished_init(&fixture, &service).await;
@@ -441,6 +447,7 @@ async fn unlock_new_vault(service: &Arc<ServiceContext>) {
 /// Release check 1, last clause: the old config and signature, saved aside before the reset, are refused by the new vault.
 #[tokio::test]
 async fn release_check_1_the_old_config_and_signature_are_refused_by_the_new_vault() {
+    let _one = one_at_a_time().await;
     let fixture = Fixture::new().await;
     let old = fixture.published_pair();
     let service = fixture.ready().await;
@@ -515,6 +522,7 @@ async fn release_check_3_the_cli_refuses_without_a_terminal_before_connecting() 
 
 #[tokio::test]
 async fn release_check_4_a_vault_with_no_usable_approver_is_rebuilt_by_reset_and_init() {
+    let _one = one_at_a_time().await;
     let fixture = Fixture::new().await;
     let config = fixture.config("fx");
     fs::read_dir(fixture.path("state"))
@@ -585,6 +593,7 @@ async fn release_check_8_uninitialized_and_a_config_file_alone_are_nothing_to_re
 /// path resets it, leaving no record, `.age` or config file.
 #[tokio::test]
 async fn release_check_11_an_unfinished_initialization_is_reset_with_the_state_directory_path() {
+    let _one = one_at_a_time().await;
     let fixture = Fixture::new().await;
     let old_id = vault_id(&fixture).to_string();
     let service = fixture.ready().await;
@@ -649,6 +658,7 @@ async fn release_check_11_an_unfinished_import_is_reset_with_the_state_directory
 /// An init and an import swapped under the confirmation decline the reset and remove nothing.
 #[tokio::test]
 async fn an_init_and_an_import_swapped_under_the_confirmation_decline_and_remove_nothing() {
+    let _one = one_at_a_time().await;
     let fixture = Fixture::new().await;
     let service = fixture.ready().await;
     unfinished_init(&fixture, &service).await;
@@ -670,7 +680,7 @@ async fn an_init_and_an_import_swapped_under_the_confirmation_decline_and_remove
 /// Release check 10, import clause: an import writing at the summary that finishes before step 4 declines the reset.
 #[tokio::test(flavor = "multi_thread")]
 async fn release_check_10_an_import_finishing_before_step_4_declines_the_reset() {
-    let _one = super::export::one_at_a_time().await;
+    let _one = one_at_a_time().await;
     let source = source().await;
     let fixture = Fixture::new().await;
     let service = fixture.ready().await;
@@ -915,6 +925,7 @@ async fn reset_by_path_then_init<F: StoreFs + Send + Sync + 'static>(fixture: &F
 
 #[tokio::test]
 async fn release_check_13_a_truncated_manifest_is_reset_with_the_state_directory_path() {
+    let _one = one_at_a_time().await;
     let logs = captured_logs();
     let fixture = Fixture::new().await;
     let id = vault_id(&fixture);
@@ -938,6 +949,7 @@ async fn release_check_13_a_truncated_manifest_is_reset_with_the_state_directory
 
 #[tokio::test]
 async fn release_check_13_a_manifest_over_the_size_limit_is_reset_with_the_state_directory_path() {
+    let _one = one_at_a_time().await;
     let fixture = Fixture::new().await;
     let id = vault_id(&fixture);
     let service = fixture.ready().await;
@@ -951,6 +963,7 @@ async fn release_check_13_a_manifest_over_the_size_limit_is_reset_with_the_state
 
 #[tokio::test]
 async fn release_check_13_an_unreadable_vault_id_is_reset_with_the_path_from_policy_invalid() {
+    let _one = one_at_a_time().await;
     let fixture = Fixture::new().await;
     let id = vault_id(&fixture);
     let service = fixture.ready().await;
@@ -964,6 +977,7 @@ async fn release_check_13_an_unreadable_vault_id_is_reset_with_the_path_from_pol
 
 #[tokio::test]
 async fn release_check_13_an_unreadable_vault_id_is_reset_with_the_path_from_recovery_needed() {
+    let _one = one_at_a_time().await;
     let fixture = Fixture::new().await;
     let id = vault_id(&fixture);
     truncate_manifest(&fixture);
@@ -1124,6 +1138,7 @@ async fn release_check_15_a_manifest_readable_again_at_step_4_declines_the_path(
 /// known and the path is declined.
 #[tokio::test]
 async fn release_check_15_a_vault_opened_before_step_4_declines_the_path() {
+    let _one = one_at_a_time().await;
     let fixture = Fixture::new().await;
     let service = fixture.ready().await;
     reset_then_init(&fixture, &service, FULL_VAULT_FILES).await;
@@ -1178,6 +1193,7 @@ async fn release_check_15_a_manifest_read_that_fails_at_step_4_removes_nothing()
 /// the reset removes nothing until `lock` closes the vault.
 #[tokio::test]
 async fn a_manifest_damaged_while_ready_is_reset_after_a_lock() {
+    let _one = one_at_a_time().await;
     let fixture = Fixture::new().await;
     let id = vault_id(&fixture);
     let service = fixture.ready().await;

@@ -21,6 +21,7 @@ use crate::common;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use super::export::one_at_a_time;
 use common::approval_harness::{Answer, Captured, Exchanged, captured_logs, converse_switching, send, spawn_admin};
 use common::migration_source;
 use common::recipient_harness::{self, APPROVAL_PASSPHRASE, Fixture, VAULT_PASSPHRASE};
@@ -206,6 +207,7 @@ async fn assert_pin_authorizes_a_recipient_add(vault: &TpmVault) {
 
 #[tokio::test]
 async fn a_tpm_approval_pin_authorizes_a_recipient_add_with_a_migration_proof_signature() {
+    let _one = one_at_a_time().await;
     let vault = TpmVault::with_stub().await;
 
     assert_pin_authorizes_a_recipient_add(&vault).await;
@@ -215,6 +217,7 @@ async fn a_tpm_approval_pin_authorizes_a_recipient_add_with_a_migration_proof_si
 
 #[tokio::test]
 async fn a_wrong_pin_is_denied_writes_nothing_and_does_not_count_toward_the_attempt_limit() {
+    let _one = one_at_a_time().await;
     let vault = TpmVault::with_stub().await;
     fail(&vault.service, FAILURE_THRESHOLD - 1).await;
     vault.stub().answer_next_signs([Some(Response::WrongPin)]);
@@ -237,6 +240,7 @@ async fn a_wrong_pin_is_denied_writes_nothing_and_does_not_count_toward_the_atte
 
 #[tokio::test]
 async fn a_tpm_lockout_is_tpm_locked_out() {
+    let _one = one_at_a_time().await;
     let vault = TpmVault::with_stub().await;
     vault.stub().answer_next_signs([Some(Response::LockedOut { wait_seconds: 600 })]);
     let key = new_key();
@@ -254,6 +258,7 @@ async fn a_tpm_lockout_is_tpm_locked_out() {
 
 #[tokio::test]
 async fn a_helper_refusal_other_than_the_pin_is_migration_unavailable() {
+    let _one = one_at_a_time().await;
     let vault = TpmVault::with_stub().await;
     vault.stub().answer_next_signs([Some(Response::NotThisTpm)]);
     let key = new_key();
@@ -270,6 +275,7 @@ async fn a_helper_refusal_other_than_the_pin_is_migration_unavailable() {
 /// payload or an approval payload, never authorizes: it does not verify over the payload the service built.
 #[tokio::test]
 async fn a_signature_over_another_message_never_authorizes() {
+    let _one = one_at_a_time().await;
     let vault = TpmVault::with_stub().await;
     let presence = [b"IVPP".as_slice(), &[1], &[0; 64]].concat();
     let approval = [b"IVAP".as_slice(), &[1], &[0; 84]].concat();
@@ -312,6 +318,7 @@ fn pin_input() -> OwnerInput {
 /// The PIN method takes its challenge without the passphrase attempt limit, so the challenge itself must refuse a replay.
 #[tokio::test]
 async fn a_pin_answer_takes_its_challenge_once() {
+    let _one = one_at_a_time().await;
     let vault = TpmVault::with_stub().await;
     let methods = vault.service.migration_methods().await.unwrap();
     let digest = vault.service.issue_migration_challenge(MigrationOperation::Export).await.unwrap();
@@ -327,6 +334,7 @@ async fn a_pin_answer_takes_its_challenge_once() {
 
 #[tokio::test]
 async fn a_pin_answer_after_the_challenge_expires_is_refused_before_the_tpm_signs() {
+    let _one = one_at_a_time().await;
     let vault = TpmVault::with_stub().await;
     let methods = vault.service.migration_methods().await.unwrap();
     let digest = vault.service.issue_migration_challenge(MigrationOperation::Export).await.unwrap();
@@ -346,6 +354,7 @@ async fn a_pin_answer_after_the_challenge_expires_is_refused_before_the_tpm_sign
 
 #[tokio::test]
 async fn during_a_cooldown_the_prompt_asks_only_the_tpm_approver() {
+    let _one = one_at_a_time().await;
     let vault = TpmVault::with_stub().await;
     fail(&vault.service, FAILURE_THRESHOLD).await;
     let key = new_key();
@@ -361,6 +370,7 @@ async fn during_a_cooldown_the_prompt_asks_only_the_tpm_approver() {
 
 #[tokio::test]
 async fn the_vault_passphrase_still_authorizes_where_a_tpm_approver_is_enrolled() {
+    let _one = one_at_a_time().await;
     let vault = TpmVault::with_stub().await;
     let key = new_key();
 
@@ -375,6 +385,7 @@ async fn the_vault_passphrase_still_authorizes_where_a_tpm_approver_is_enrolled(
 
 #[tokio::test]
 async fn with_the_helper_socket_gone_the_tpm_approver_is_not_asked() {
+    let _one = one_at_a_time().await;
     let vault = TpmVault::with_stub().await;
     std::fs::remove_file(vault.fixture.path("helper.sock")).unwrap();
     let key = new_key();
@@ -387,7 +398,6 @@ async fn with_the_helper_socket_gone_the_tpm_approver_is_not_asked() {
 
 /// `export` answered with `answers`, and the bundle bytes the service streamed before its response.
 async fn export(vault: &TpmVault, answers: &[Answer<'_>]) -> (Exchanged, Vec<u8>) {
-    let _one = super::export::one_at_a_time().await;
     let mut stream = UnixStream::connect(&vault.path).await.unwrap();
     send(&mut stream, &Frame::Request(AdminRequest::Export)).await;
     let (mut notices, mut prompts, mut bundle) = (String::new(), Vec::new(), Vec::new());
@@ -448,6 +458,7 @@ fn export_records_of(vault: &TpmVault, event: &str) -> Vec<serde_json::Value> {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_tpm_approval_pin_authorizes_an_export_whose_bundle_holds_only_the_software_approvers_key() {
+    let _one = one_at_a_time().await;
     let vault = TpmVault::with_stub().await;
     let AdminResponse::ApproverList { entries } = vault.run(AdminRequest::ApproverList, &[]).await.response else {
         panic!("expected the approver list");
@@ -476,6 +487,7 @@ async fn a_tpm_approval_pin_authorizes_an_export_whose_bundle_holds_only_the_sof
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_wrong_pin_on_export_is_denied_and_no_bundle_is_written() {
+    let _one = one_at_a_time().await;
     let vault = TpmVault::with_stub().await;
     vault.stub().answer_next_signs([Some(Response::WrongPin)]);
     let before = vault.fixture.state_files();
@@ -529,6 +541,7 @@ fn set_dictionary_attack(tcti: &str, max_tries: u32) {
 #[tokio::test]
 #[ignore = "needs swtpm named by IRON_VAULT_SWTPM and the helper built with --features tpm"]
 async fn the_real_helper_authorizes_a_migration_by_pin_and_denies_a_wrong_one() {
+    let _one = one_at_a_time().await;
     let fixture = Fixture::new();
     let (binary, tcti) = real_helper();
     set_dictionary_attack(&tcti, 32);

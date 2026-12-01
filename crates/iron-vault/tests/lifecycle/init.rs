@@ -14,6 +14,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use super::export::one_at_a_time;
 use common::admin_response::assert_response;
 use common::approval_harness::{Captured, assert_audit_record, captured_logs, mkdir, read_frame, send, spawn_admin};
 use common::mock_upstream::{MockUpstream, Reply, TestCa};
@@ -315,6 +316,7 @@ fn assert_no_secret_logged(logs: &Captured, recovery_keys: &[&str]) {
 
 #[tokio::test]
 async fn init_writes_a_vault_that_stays_locked_and_unlocks_to_ready_at_version_1() {
+    let _one = one_at_a_time().await;
     let logs = captured_logs();
     let fixture = Fixture::new().await;
     let service = fixture.start();
@@ -357,6 +359,7 @@ async fn init_writes_a_vault_that_stays_locked_and_unlocks_to_ready_at_version_1
 
 #[tokio::test]
 async fn after_a_restart_init_is_already_initialized_before_any_prompt_and_wrong_state_once_ready() {
+    let _one = one_at_a_time().await;
     let logs = captured_logs();
     let fixture = Fixture::new().await;
     let service = fixture.start();
@@ -527,6 +530,7 @@ async fn unlock_on_unrecognized_files_names_them_and_prompts_for_nothing() {
 
 #[tokio::test]
 async fn a_foreign_file_beside_the_manifest_is_logged_by_name_and_unlock_goes_on() {
+    let _one = one_at_a_time().await;
     let logs = captured_logs();
     let fixture = Fixture::new().await;
     let service = fixture.start();
@@ -549,6 +553,7 @@ async fn a_foreign_file_beside_the_manifest_is_logged_by_name_and_unlock_goes_on
 
 #[tokio::test]
 async fn an_unfinished_initialization_refuses_unlock_and_the_next_init_discards_it() {
+    let _one = one_at_a_time().await;
     let logs = captured_logs();
     let fixture = Fixture::new().await;
     ["init.unfinished", "identity.age", "operational.age"]
@@ -588,6 +593,7 @@ async fn an_unfinished_initialization_refuses_unlock_and_the_next_init_discards_
 
 #[tokio::test]
 async fn an_unfinished_import_refuses_unlock_and_the_next_init_discards_it_and_logs_the_import() {
+    let _one = one_at_a_time().await;
     let logs = captured_logs();
     let fixture = Fixture::new().await;
     ["import.unfinished", "identity.age", "operational.age"]
@@ -656,6 +662,7 @@ async fn confirm(stream: &mut UnixStream) -> AdminResponse {
 
 #[tokio::test]
 async fn of_two_inits_confirmed_together_one_writes_and_the_other_is_busy() {
+    let _one = one_at_a_time().await;
     let logs = captured_logs();
     let fixture = Fixture::new().await;
     let service = fixture.start();
@@ -687,6 +694,7 @@ async fn of_two_inits_confirmed_together_one_writes_and_the_other_is_busy() {
 /// finds Initialized, writes nothing, and says the key it showed is dead.
 #[tokio::test]
 async fn a_second_init_confirmed_after_the_first_finished_is_already_initialized() {
+    let _one = one_at_a_time().await;
     let logs = captured_logs();
     let fixture = Fixture::new().await;
     let service = fixture.start();
@@ -741,6 +749,7 @@ fn init_passphrases() -> InitPassphrases {
 /// unlocks.
 #[tokio::test]
 async fn an_init_dropped_while_writing_keeps_its_locks_until_the_writes_end() {
+    let _one = one_at_a_time().await;
     let logs = captured_logs();
     let fixture = Fixture::new().await;
     let service = fixture.start();
@@ -857,6 +866,7 @@ async fn assert_routed(fixture: &Fixture) {
 /// a caller's request reaches the upstream with the secret injected.
 #[tokio::test]
 async fn init_unlock_add_and_approve_lead_to_a_request_carrying_the_secret() {
+    let _one = one_at_a_time().await;
     let logs = captured_logs();
     let fixture = Fixture::new().await;
     let service = fixture.start();
@@ -880,6 +890,7 @@ async fn init_unlock_add_and_approve_lead_to_a_request_carrying_the_secret() {
 /// passphrase is refused, the new one unlocks and the route still serves. No key or passphrase reaches the log or a result.
 #[tokio::test]
 async fn unlock_recovery_with_the_passphrase_forgotten_reaches_ready_and_after_a_restart_only_the_new_one_unlocks() {
+    let _one = one_at_a_time().await;
     const NEW: &str = "INIT-recovered-vault-passphrase-2c95";
     let logs = captured_logs();
     let fixture = Fixture::new().await;
@@ -973,6 +984,7 @@ async fn a_protected_install_without_locked_memory_refuses_init_before_any_promp
 
 #[tokio::test]
 async fn a_protected_install_with_locked_memory_goes_on_to_the_prompts() {
+    let _one = one_at_a_time().await;
     for profile in [DeploymentProfile::Protected, DeploymentProfile::Container] {
         let fixture = Fixture::new().await;
         let service = locked_service(&fixture, profile, MemoryProtection::Locked, fixture.path("no-handoff")).await;
@@ -986,6 +998,7 @@ async fn a_protected_install_with_locked_memory_goes_on_to_the_prompts() {
 
 #[tokio::test]
 async fn a_development_service_with_unlocked_memory_still_inits() {
+    let _one = one_at_a_time().await;
     let fixture = Fixture::new().await;
     let service = Arc::new(fixture.context_as(DeploymentProfile::Development, common::unprotected_memory()));
 
