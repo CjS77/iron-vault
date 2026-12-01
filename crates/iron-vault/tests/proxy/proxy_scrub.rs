@@ -72,19 +72,51 @@ async fn send(proxy: &Proxy, method: &str, target: &str) -> Response {
     proxy.endpoints().send(Via::Unix, &request).await
 }
 
-/// `body` with its chunked framing removed, or `None` if it does not end with the last chunk.
-fn dechunked(body: &str) -> Option<String> {
+/// Where a chunked body ends.
+#[derive(Debug, PartialEq, Eq)]
+enum BodyEnd {
+    /// After the last chunk, so the caller sees a complete body.
+    Clean,
+    /// After a whole chunk, or before the first, with no last chunk.
+    BetweenChunks,
+    /// Partway through a chunk: its size line, its data or the line ending after either.
+    InsideChunk,
+}
+
+/// The data in the chunked `body`, with the part of a chunk that was cut off, and where the body ends. Panics on framing
+/// that is not the start of a chunked body without extensions or trailers.
+fn decode_chunks(body: &str) -> (String, BodyEnd) {
     let mut rest = body;
-    let mut out = String::new();
-    loop {
-        let (size, after) = rest.split_once("\r\n")?;
-        let size = usize::from_str_radix(size, 16).ok()?;
-        if size == 0 {
-            return (after == "\r\n").then_some(out);
+    let mut data = String::new();
+    while !rest.is_empty() {
+        let Some((size, after)) = rest.split_once("\r\n") else {
+            let digits = rest.strip_suffix('\r').unwrap_or(rest);
+            chunk_size(digits);
+            return (data, BodyEnd::InsideChunk);
+        };
+        let size = chunk_size(size);
+        let (chunk, after) = after.split_at(size.min(after.len()));
+        data.push_str(chunk);
+        match after.strip_prefix("\r\n") {
+            Some("") if size == 0 => return (data, BodyEnd::Clean),
+            Some(next) if size > 0 => rest = next,
+            None if "\r\n".starts_with(after) => return (data, BodyEnd::InsideChunk),
+            _ => panic!("bad chunk framing: {body:?}"),
         }
-        out.push_str(after.get(..size)?);
-        rest = after.get(size..)?.strip_prefix("\r\n")?;
     }
+    (data, BodyEnd::BetweenChunks)
+}
+
+/// The size in a chunk's size line. `from_str_radix` alone would also accept a leading `+`.
+fn chunk_size(line: &str) -> usize {
+    assert!(line.bytes().all(|b| b.is_ascii_hexdigit()), "bad chunk size: {line:?}");
+    usize::from_str_radix(line, 16).unwrap()
+}
+
+/// The data in the chunked `body`, or `None` if it does not end with the last chunk.
+fn dechunked(body: &str) -> Option<String> {
+    let (data, end) = decode_chunks(body);
+    (end == BodyEnd::Clean).then_some(data)
 }
 
 fn reply(headers: &[(&str, &str)], body: &[u8]) -> Reply {
@@ -284,17 +316,11 @@ async fn a_body_cut_short_never_releases_a_held_secret_prefix() {
     let response = send(&proxy, "GET", "/fx/latest").await;
 
     assert_eq!(response.status, 200);
-    assert!(response.body.contains("partial "), "{:?}", response.body);
-    assert!(
-        !response.body.contains("pa/"),
-        "the held prefix reached the caller: {:?}",
-        response.body
-    );
-    assert!(
-        dechunked(&response.body).is_none(),
-        "the cut-short body ended cleanly: {:?}",
-        response.body
-    );
+    // Only the bytes before the held prefix arrive, with no last chunk. They always arrive here: the task that reads from
+    // the upstream reports the cut only after the relay has taken the chunk before it. This test runs on one thread, so
+    // that task can't run until the proxy's connection task has written those bytes to the caller.
+    let expected = ("partial ".to_owned(), BodyEnd::BetweenChunks);
+    assert_eq!(decode_chunks(&response.body), expected, "{:?}", response.body);
 }
 
 #[tokio::test]
