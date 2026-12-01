@@ -449,10 +449,12 @@ only root can open it. Even a login that got through would be refused, because t
   restart of the container and a reboot: it leaves an empty file, `locked-by-owner`, in the state volume, and a service that
   finds it does not read the handoff. Whoever controls the runtime can still delete that file, so this protects your lock from a crash, not from
   the runtime's administrator.
-- **If the handoff is missing or refused**, the service stays Locked, and `sudo iron-vault unlock` with the vault
-  passphrase still works. The reason is in the `vault.host-unlock` record of the
-  [audit log](../reference/audit-log.md#service-and-lock-state). A failed host unlock does not count toward the
-  passphrase attempt limit.
+- **If the handoff is missing or refused**, the service goes to Locked. `sudo iron-vault unlock` with the vault
+  passphrase is still offered when the vault is initialized, memory is locked and the passphrase attempt limit allows
+  it. A failed host unlock does not count toward that limit. The outcome is in the `vault.host-unlock` record of the
+  [audit log](../reference/audit-log.md#service-and-lock-state), with a `refusal` when the outcome is `refused`.
+  [Host unlock handoff](../reference/files.md#host-unlock-handoff) explains each `refusal`, and what to do when memory
+  is not locked.
 
 ## A lost TPM, or a cleared credential
 

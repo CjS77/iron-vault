@@ -99,9 +99,11 @@ host unlock: unlocked
   [A TPM in lockout](../installation/linux-install.md#other-things-to-know).
 - **`host unlock: absent`.** No blob, or the handoff unit did not run. Check `systemctl status iron-vault-host-unlock.service`
   and that `/etc/iron-vault-host/host-unlock.cred` exists.
-- **`host unlock: refused`.** The service would not use the handoff. The `vault.host-unlock`
-  record in the [audit log](../reference/audit-log.md#service-and-lock-state) gives the reason. Run
-  `sudo iron-vault unlock`, fix the cause, and restart the service. `untrusted` can also mean the handoff changed while
+- **`host unlock: refused`.** The host unlock did not open the vault. The `vault.host-unlock` record in the
+  [audit log](../reference/audit-log.md#service-and-lock-state) has the `refusal`, and
+  [files and locations](../reference/files.md#host-unlock-handoff) says what each one means. Fix the cause and restart
+  the service. You can try `sudo iron-vault unlock` before the fix, but it is refused until you fix the cause of
+  `memory_unprotected` or `not_initialized`. `untrusted` can also mean the handoff changed while
   the service was opening it, as when the handoff unit is restarted by hand while the service starts. If so, let the
   unit finish before you restart the service.
 - **`host unlock: owner_locked`.** An earlier `lock` is still in force. A passphrase `unlock` or `unlock --recovery`
