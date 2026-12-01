@@ -27,7 +27,7 @@ use iron_vault::service_context::ServiceContext;
 use iron_vault::service_state::ServiceState;
 use iron_vault::serving_snapshot::Admission;
 use iron_vault::upstream::client::UpstreamClient;
-use iron_vault_kinds::{CredentialMaterial, OAuthClient, RefreshMarker};
+use iron_vault_kinds::{CredentialMaterial, OAuthClient, PkceVerifier, RefreshMarker};
 use iron_vault_policy::{CredentialName, Port, ProviderDefinition};
 use iron_vault_store::{CredentialRecord, PermittedOrigins, RecordId, StateFileName};
 use secrecy::{ExposeSecret, SecretString};
@@ -442,6 +442,14 @@ pub(super) fn logged_refusal(logs: &Captured, credential: &str) -> String {
     event["refusal"].as_str().unwrap().to_owned()
 }
 
+/// Checks that the token request sent a 32-byte verifier whose `S256` challenge is the one in `consent`.
+fn assert_verifier_matches(consent: &Url, provider: &Provider) {
+    let verifier = provider.verifier().expect("no token request");
+    let bytes: [u8; 32] = URL_SAFE_NO_PAD.decode(verifier).unwrap().try_into().unwrap();
+    assert_eq!(param(consent, "code_challenge_method"), "S256");
+    assert_eq!(param(consent, "code_challenge"), PkceVerifier::from_bytes(&bytes).challenge());
+}
+
 /// The `refusal` label for `code`.
 pub(super) fn refusal_label(code: ErrorCode) -> String {
     code.name().replace('-', "_")
@@ -492,6 +500,7 @@ async fn google_signs_in_by_its_id_token_and_writes_the_account_record() {
     ]
     .iter()
     .for_each(|field| assert!(body.contains(*field), "{body}"));
+    assert_verifier_matches(consent, &provider);
     assert_account_record(&fixture, "gmail_naomi", client, &GOOGLE_GRANTED);
     assert_eq!(
         service.state().await,
