@@ -104,7 +104,7 @@ writes it to `target/debian/`. `IRON_VAULT_SKIP_LINTIAN=1` skips the `lintian` c
 ([details](../../../design/linux-package.md#building-and-checking-the-package)).
 
 The package creates the `iron-vault` account and its directories, and enables and starts `iron-vault.service`. The
-service starts Locked with no vault, and the installer prints the next command.
+service starts Locked with no vault. The installer says how to check its state and which command to run next.
 
 If an `iron-vault` account or group already exists, the install stops with "an iron-vault account or group already exists
 and is not a locked system account", unless it is what the package would have created: a system uid, a `nologin` or

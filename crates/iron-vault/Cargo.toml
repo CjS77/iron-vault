@@ -129,8 +129,8 @@ Iron Vault holds API credentials so the programs that use them never do. An appl
 Iron Vault and holds at most a local caller token. Iron Vault authenticates the caller, checks its route, adds the \
 credential and forwards the request over verified TLS.
 
-This package runs Iron Vault as the iron-vault system service, with its vault in /var/lib/iron-vault. The service \
-starts Locked: run 'sudo iron-vault init' after the first install."""
+This package runs Iron Vault as the iron-vault system service, with its vault in /var/lib/iron-vault. After the \
+first install, run 'sudo iron-vault init' to create the vault."""
 # Debian-formatted; `scripts/build-deb.sh` fails when its newest entry is not the package version.
 changelog = "../../packaging/linux/debian/changelog"
 section = "admin"

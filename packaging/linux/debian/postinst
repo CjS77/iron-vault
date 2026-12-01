@@ -131,12 +131,8 @@ case "$1" in
 esac
 
 if [ "$1" = configure ]; then
-    if [ -z "$2" ]; then
-        next="sudo iron-vault init"
-    else
-        next="sudo iron-vault unlock"
-    fi
-    echo "iron-vault: the service is Locked until you run '$next'." >&2
+    echo "iron-vault: run 'sudo iron-vault status'. If the service is Locked, run 'sudo iron-vault unlock'," \
+        "or 'sudo iron-vault init' if there is no vault yet." >&2
 fi
 
 exit 0
