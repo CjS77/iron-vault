@@ -176,6 +176,11 @@ Narrow `paths` and `methods` to what the application needs.
 
 ### 5. Check that it worked
 
+Replace `http://127.0.0.1:7878` with the URL on your listener's line in `iron-vault status`. If that line shows a
+wildcard address, `https` or `unix:`, first see [which address a caller
+uses](../reference/states.md#which-address-a-caller-uses). If your caller is a Unix account on a Unix socket, use
+`http://localhost` instead, and replace the `-H` option and its value with `--unix-socket` and the path after `unix:`:
+
 ```sh
 curl -s -H "Proxy-Authorization: Bearer $(cat ~/.iron-vault-tokens/me)" \
     http://127.0.0.1:7878/gmail/gmail/v1/users/me/profile
@@ -378,7 +383,9 @@ That is for REST. GraphQL can report that its hourly limit is used up in a `200`
 
 ### 5. Check the sign-in, scopes and refresh
 
-Each check covers something the one before doesn't. Run them in order, with your own listener address and caller token:
+Each check covers something the one before doesn't. Run them in order, with your own caller token and the URL on your
+listener's line in `iron-vault status` (`sudo iron-vault status` on a protected install). If that line shows a wildcard
+address or `https`, see [which address a caller uses](../reference/states.md#which-address-a-caller-uses):
 
 ```sh
 AUTH="Proxy-Authorization: Bearer $(cat ~/.iron-vault-tokens/me)"
@@ -386,7 +393,7 @@ GH=http://127.0.0.1:7878/github
 ```
 
 If your caller is a Unix account on a Unix socket, set `GH=http://localhost/github` instead. In each command, replace
-`-H "$AUTH"` with `--unix-socket /run/iron-vault/proxy.sock`, using your listener's socket.
+`-H "$AUTH"` with `--unix-socket /run/iron-vault/proxy.sock`, using the path after `unix:` on your listener's line.
 
 The route's limit starts empty after an approval or an unlock, so the first request may get Iron Vault's `429`. Wait a
 few seconds and try again.

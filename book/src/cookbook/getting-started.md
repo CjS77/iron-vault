@@ -64,6 +64,7 @@ approval highest reserved: unknown while the vault is locked
 memory protection: NOT protected, swap protection unavailable (RLIMIT_MEMLOCK soft limit is 8315834368 bytes, not unlimited)
 recovery last checked: unknown (the vault is not initialized)
 credentials: unknown while the vault is locked
+listeners: none open
 ```
 
 `status` exits with 4 while the service is not Ready, as here.
@@ -124,6 +125,7 @@ approval highest reserved: 1
 memory protection: NOT protected, swap protection unavailable (RLIMIT_MEMLOCK soft limit is 8315834368 bytes, not unlimited)
 recovery last checked: never (reminders counting since 2026-11-07)
 credentials: none
+listeners: none open
 ```
 
 Run `unlock` again each time you restart the service.

@@ -126,6 +126,7 @@ memory protection: NOT protected, swap protection unavailable (RLIMIT_MEMLOCK so
 recovery last checked: 2026-11-06 (1 day ago)
 credential httpbin_key: healthy
 credential venice_chat: healthy
+listener loopback: http://127.0.0.1:7878
 ```
 
 | Field | Values | Meaning |
@@ -143,10 +144,34 @@ credential venice_chat: healthy
 | `credential <name>` | `healthy`, or `damaged (<damage>); unavailable routes: <routes>`, or `needs login (<cause>); unavailable routes: <routes>`, or `unusable (<cause>); unavailable routes: <routes>` | One line per credential, in name order. The damage is `missing`, `substituted` or `unreadable`. A needs-login cause is `refused` or `uncertain`. An unusable OAuth account record loaded but cannot serve: its cause is `client missing`, `client damaged`, `not a client record` (the record it names as its client is another kind), or `origin outside resource hosts` (it may reach a host its client's provider definition does not list). |
 | `credentials` | `none`, `unknown while the vault is locked` | Printed instead of the credential lines when there are none, or they are unknown. |
 | `route <name>` | `unavailable (pinned CA unavailable)` | One line per route that cannot serve for a reason of its own. |
+| `listener <name>` | `http://<address>`, `https://<address>`, `unix:<path>`, or `address unknown` | One line per open request listener, in name order, in every state ([below](#which-address-a-caller-uses)). |
+| `listeners` | `none open` | Printed instead of the listener lines when no request listener is open. |
 | `Listeners not open:` | then one line per listener, `  <name>: <what failed> (<reason>)` | Printed only when a listener failed to open; the reasons are listed [above](#what-each-state-means). |
 
 The vault ID, the approval versions and the credentials are sealed with the vault identity, so they are unknown in
 Starting, Locked and Unavailable, and `status` prints them as unknown.
+
+### Which address a caller uses
+
+Each `listener` line shows where its open socket is bound and whether it uses TLS now, not what the config says. A
+listener is never both on a `listener` line and under `Listeners not open:`. Before the service is first Ready, the
+lines show the listeners opened from the published `config.toml`, whose approval is not verified yet. If `status` runs
+while the service rebuilds its listeners, it waits for the rebuild to finish.
+
+An open listener does not mean that a request succeeds: only a Ready service routes requests, as the `service` line
+shows. It also does not mean that a caller can reach it: a firewall can block the address, and a Unix socket's file can
+be missing or replaced.
+
+- **A wildcard address.** `0.0.0.0` or `[::]` means all of the machine's addresses, so it is not one to connect to. Use
+  an address or name of this machine that the caller can reach, with the port shown.
+- **`https`.** The line shows the address, not a host name. Use a host name that is in the listener's certificate, or
+  the address if the certificate includes it, with the port shown. The caller must trust the certificate's issuer.
+- **`unix:`.** This is the path of a Unix socket, not a URL that every HTTP client accepts. With `curl`, pass the path
+  to `--unix-socket`. Control characters and non-ASCII characters in the path are escaped.
+- **`address unknown`.** The listener is open, but the service could not read where its socket is bound, or could not
+  show it.
+
+The line has no route prefix: add the route's [`prefix`](configuration.md#prefix) yourself.
 
 `recovery last checked` takes one of these forms:
 

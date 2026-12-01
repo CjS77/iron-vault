@@ -42,6 +42,7 @@ approval highest reserved: unknown while the vault is locked
 memory protection: NOT protected, swap protection unavailable (RLIMIT_MEMLOCK soft limit is 8315834368 bytes, not unlimited)
 recovery last checked: 2026-11-07 (today)
 credentials: unknown while the vault is locked
+listener loopback: http://127.0.0.1:7878
 ```
 
 Every request is refused, before anything leaves the machine:

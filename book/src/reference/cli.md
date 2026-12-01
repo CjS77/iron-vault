@@ -113,7 +113,7 @@ Check that the service is running and show its deployment profile.
 iron-vault status [OPTIONS]
 ```
 
-Show the service, vault, approval, memory protection, host unlock outcome and credential states, without secrets. A credential that needs login shows its cause (`refused` or `uncertain`) and the routes it makes unavailable, including a cause a refresh met since the last config check. When an approved listener did not open (a TLS key that does not match its certificate, an address in use, a socket directory that is missing), it adds a `Listeners not open:` section naming each listener and a short reason; the other listeners keep serving, and that alone does not change the exit code. It exits 4 when the service answers and is not Ready.
+Show the service, vault, approval, memory protection, host unlock outcome and credential states, without secrets. A credential that needs login shows its cause (`refused` or `uncertain`) and the routes it makes unavailable, including a cause a refresh met since the last config check. Each open request listener shows the URL or Unix socket path it is bound to, in every state, or `listeners: none open` when there is none; an open listener does not mean a request succeeds or a caller can reach it. When an approved listener did not open (a TLS key that does not match its certificate, an address in use, a socket directory that is missing), it adds a `Listeners not open:` section naming each listener and a short reason; the other listeners keep serving, and that alone does not change the exit code. It exits 4 when the service answers and is not Ready.
 
 ## `iron-vault list`
 

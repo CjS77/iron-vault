@@ -31,6 +31,7 @@ approval highest reserved: unknown while the vault is locked
 memory protection: NOT protected, swap protection unavailable (RLIMIT_MEMLOCK soft limit is 8315834368 bytes, not unlimited)
 recovery last checked: never (reminders counting since 2026-11-07)
 credentials: unknown while the vault is locked
+listener loopback: http://127.0.0.1:7878
 ```
 
 `status` exits with 4 while the service is not Ready.
@@ -125,6 +126,7 @@ approval highest reserved: 9
 memory protection: NOT protected, swap protection unavailable (RLIMIT_MEMLOCK soft limit is 8315834368 bytes, not unlimited)
 recovery last checked: never (reminders counting since 2026-11-07)
 credential httpbin_key: healthy
+listener loopback: http://127.0.0.1:7878
 ```
 
 ### 5. Expect `429` for a moment

@@ -56,6 +56,7 @@ approval highest reserved: unknown while the vault is locked
 memory protection: NOT protected, swap protection unavailable (RLIMIT_MEMLOCK soft limit is 8315834368 bytes, not unlimited)
 recovery last checked: unknown (the vault is not initialized)
 credentials: unknown while the vault is locked
+listeners: none open
 ```
 
 Carry on from [create the vault](getting-started.md#3-create-the-vault). Throw away the old recovery key: it opens
