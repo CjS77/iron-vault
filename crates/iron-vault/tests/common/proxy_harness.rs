@@ -452,7 +452,8 @@ impl Proxy {
     }
 
     /// A snapshot of `setup` on this proxy's listeners, for a test to serve in place of the running one. `setup.tcp` must
-    /// match the proxy's own, so the snapshot's policy names the listeners callers actually reach.
+    /// match the proxy's own, so the snapshot's policy names the listeners callers actually reach. Its buckets start
+    /// empty when it is served.
     pub fn snapshot(&self, setup: Setup<'_>) -> ServingSnapshot {
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
         let config = setup.config(&self.endpoints.socket, self.endpoints.tcp_port);

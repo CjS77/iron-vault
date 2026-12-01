@@ -376,9 +376,9 @@ pub enum Admission {
 
 /// The value new requests are admitted by: *serve* with the current snapshot, or *refuse* with a redacted reason.
 ///
-/// A plain lock guards that one value. The lock is held only to clone or store it, so a request never waits on
-/// another's work. A request's load and every store each take the lock once, so a request sees exactly one value, and
-/// no request is admitted to a snapshot after a store that replaced it.
+/// A plain lock guards that one value. The lock is held only to clone it, or to ready a value and store it, so a request
+/// never waits on another's work. A request's load and every store each take the lock once, so a request sees exactly
+/// one value, and no request is admitted to a snapshot after a store that replaced it.
 ///
 /// Callers must store, on every service state transition, the value that the new state's
 /// [`request_interface`](crate::service_state::ServiceState::request_interface) names, so the reason a `503` carries

@@ -558,8 +558,8 @@ The limit is a token bucket. The bucket holds at most `burst` tokens and refills
 above allows one request a second on average, and up to 10 at once after a quiet spell.
 
 **Every bucket starts empty** each time the service becomes Ready, and fills from there: after `unlock`, an approval, a
-SIGHUP reload, a repair, or a `replace` or `rm`. Each of these runs a config check, and every config check builds new
-buckets. A service that has just started is Locked, so in practice its buckets begin at `unlock`. Neither a restart nor
+SIGHUP reload, a repair, a `replace`, `rm` or `login`, or a host unlock at startup. Each of these runs a config check,
+and every config check builds new buckets. The time the check takes adds nothing to them. Neither a restart nor
 a reload ever hands out a fresh burst. In the example, the first request is allowed one second after the service
 becomes Ready, and the full burst of 10 only after ten quiet seconds.
 
