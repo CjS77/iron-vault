@@ -56,7 +56,7 @@ struct Install {
 
 impl Install {
     fn new() -> Self {
-        let name = format!("iv-act-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
+        let name = format!("iv-e2e-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
         let install = Self {
             root: Path::new(env!("CARGO_TARGET_TMPDIR")).join(&name),
             runtime: std::env::temp_dir().join(&name),
