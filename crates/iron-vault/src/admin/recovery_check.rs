@@ -25,8 +25,9 @@ use crate::service_context::{RecoveryProof, RecoveryRefusal, ServiceContext};
 /// The label of the one prompt `recovery check` sends.
 pub(super) const KEY_PROMPT: &str = "Recovery key";
 
-/// The message of a key that was judged and does not open the vault; fixed, so it says nothing about why.
-const KEY_DOES_NOT_OPEN: &str = "the recovery key does not open this vault";
+/// The message when the check could not show that the key opens the vault. A wrong key and damage to a vault file can both
+/// cause that, so the message is fixed and says nothing about why.
+const KEY_NOT_SHOWN_TO_OPEN: &str = "the recovery key could not be shown to open this vault";
 
 /// `recovery check`'s handler, acting on the running service.
 pub(super) struct RecoveryCheck<F> {
@@ -104,7 +105,7 @@ fn refused(refusal: RecoveryRefusal) -> AdminResponse {
         RecoveryRefusal::ClockUnusable => {
             unavailable("the system clock is outside the years 1970 to 9999, so no check time can be recorded".to_owned())
         }
-        RecoveryRefusal::Check(e) if e.is_key_rejected() => error(ErrorCode::RecoveryCheckFailed, KEY_DOES_NOT_OPEN.to_owned()),
+        RecoveryRefusal::Check(e) if e.is_key_rejected() => error(ErrorCode::RecoveryCheckFailed, KEY_NOT_SHOWN_TO_OPEN.to_owned()),
         RecoveryRefusal::Check(e) => unavailable(format!("the recovery key was not judged: {e}")),
         RecoveryRefusal::Interrupted => unavailable("the check did not finish; run it again".to_owned()),
     }

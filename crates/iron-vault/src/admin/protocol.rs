@@ -948,7 +948,8 @@ pub enum ErrorCode {
     /// `recovery check`, `recovery unlock`: the text is not an `AGE-SECRET-KEY-1...` recovery key; the message holds
     /// nothing typed.
     RecoveryKeyInvalid = 30,
-    /// `recovery check`: the key does not open this vault; the message is fixed.
+    /// `recovery check`: the key could not be shown to open this vault, which damage to a vault file can also cause; the
+    /// message is fixed.
     RecoveryCheckFailed = 31,
     /// `recovery check`: the vault is not Initialized, the system clock is outside the years 1970 to 9999, a file the
     /// check reads could not be read or is malformed, or the check did not finish, so the key was not judged.

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! `recovery check` end to end over a real admin socket against a running service context (specification §16, §18, §19;
-//! design/recovery.md): the right key in Locked and Ready, a key of another vault, text that is no key, the states and
-//! checks that end before the prompt, and the service-wide lock.
+//! design/recovery.md): the right key in Locked and Ready, a key of another vault, the right key after a file is damaged,
+//! text that is no key, the states and checks that end before the prompt, and the service-wide lock.
 //!
 //! Each test enrols a fresh recovery key in the harness vault's `identity.age`. The log buffer is shared by every test of
 //! this binary, so each test finds its own records by its vault ID, and every key is unique.
@@ -27,16 +27,38 @@ use secrecy::ExposeSecret;
 use zeroize::Zeroizing;
 
 const KEY_PROMPT: &str = "Recovery key";
+const NOT_SHOWN_TO_OPEN: &str = "the recovery key could not be shown to open this vault";
 const FILES: [&str; 3] = ["state/identity.age", "state/approval.age", "state/manifest.age"];
 
 /// A fixture whose `identity.age` lists a fresh recovery key, and that key's text.
 fn with_recovery_key(fixture: &Fixture) -> String {
     let (secret, recovery) = RecoveryKey::generate();
     let (_, other) = RecoveryKey::generate();
-    let lock = common::approval_harness::state_dir_lock(&fixture.path("state"));
-    let envelope = wrap_identity(&identity(), &RecipientSet::new([recovery, other]).unwrap()).unwrap();
-    write_identity_envelope(&lock, &OsFs, &envelope).unwrap();
+    wrap_to(fixture, &RecipientSet::new([recovery, other]).unwrap());
     secret.expose_secret().to_owned()
+}
+
+fn wrap_to(fixture: &Fixture, recipients: &RecipientSet) {
+    let lock = common::approval_harness::state_dir_lock(&fixture.path("state"));
+    let envelope = wrap_identity(&identity(), recipients).unwrap();
+    write_identity_envelope(&lock, &OsFs, &envelope).unwrap();
+}
+
+/// A copy of the age file `envelope` with one character of its X25519 stanza number `index` changed. Both letters are
+/// base64, so the copy still parses.
+fn with_stanza_changed(envelope: &[u8], index: usize) -> Vec<u8> {
+    let tag = b"-> X25519 ";
+    let start = envelope
+        .windows(tag.len())
+        .enumerate()
+        .filter(|(_, window)| window == tag)
+        .nth(index)
+        .unwrap()
+        .0;
+    let body = start + envelope[start..].iter().position(|&byte| byte == b'\n').unwrap() + 1;
+    let mut changed = envelope.to_vec();
+    changed[body] = if changed[body] == b'A' { b'B' } else { b'A' };
+    changed
 }
 
 fn vault_id(fixture: &Fixture) -> VaultId {
@@ -171,7 +193,7 @@ async fn another_vaults_key_fails_with_the_fixed_message_and_leaves_the_record()
     let failed = check(&path, &[&foreign]).await;
 
     assert_eq!(error_code(&failed.response), ErrorCode::RecoveryCheckFailed);
-    assert_eq!(message(&failed.response), "the recovery key does not open this vault");
+    assert_eq!(message(&failed.response), NOT_SHOWN_TO_OPEN);
     assert_eq!(fs::read(fixture.path("state/recovery.toml")).unwrap(), saved);
     assert_eq!(files(&fixture), before);
     let warned = logs
@@ -181,6 +203,57 @@ async fn another_vaults_key_fails_with_the_fixed_message_and_leaves_the_record()
     assert!(warned);
     assert!(!logs.text().contains(&foreign[16..]), "the key reached the log");
     assert!(!message(&failed.response).contains(&foreign[16..]));
+    let _ = stop.send(());
+}
+
+#[tokio::test]
+async fn damage_to_the_manifest_fails_the_right_key_with_the_same_message() {
+    let fixture = Fixture::new().await;
+    let key = with_recovery_key(&fixture);
+    let service = fixture.ready().await;
+    let (path, stop) = serve_admin(&service);
+    opened(&check(&path, &[&key]).await);
+    let manifest = fixture.path("state/manifest.age");
+    let good = fs::read(&manifest).unwrap();
+    let mut damaged = good.clone();
+    *damaged.last_mut().unwrap() ^= 1;
+    fs::write(&manifest, damaged).unwrap();
+
+    let failed = check(&path, &[&key]).await;
+
+    assert_eq!(error_code(&failed.response), ErrorCode::RecoveryCheckFailed);
+    assert_eq!(message(&failed.response), NOT_SHOWN_TO_OPEN);
+    fs::write(&manifest, good).unwrap();
+    opened(&check(&path, &[&key]).await);
+    let _ = stop.send(());
+}
+
+#[tokio::test]
+async fn damage_to_its_own_stanza_fails_the_right_key_and_damage_to_another_stanza_leaves_it_unjudged() {
+    let fixture = Fixture::new().await;
+    let (secret, recovery) = RecoveryKey::generate();
+    let (_, other) = RecoveryKey::generate();
+    let key = secret.expose_secret();
+    // The envelope's stanzas are in the set's order.
+    let recipients = RecipientSet::new([recovery.clone(), other]).unwrap();
+    let own = recipients.iter().position(|recipient| *recipient == recovery).unwrap();
+    wrap_to(&fixture, &recipients);
+    let service = fixture.ready().await;
+    let (path, stop) = serve_admin(&service);
+    opened(&check(&path, &[key]).await);
+    let envelope = fixture.path("state/identity.age");
+    let good = fs::read(&envelope).unwrap();
+
+    fs::write(&envelope, with_stanza_changed(&good, own)).unwrap();
+    let failed = check(&path, &[key]).await;
+    fs::write(&envelope, with_stanza_changed(&good, 1 - own)).unwrap();
+    let unjudged = check(&path, &[key]).await;
+
+    assert_eq!(error_code(&failed.response), ErrorCode::RecoveryCheckFailed);
+    assert_eq!(message(&failed.response), NOT_SHOWN_TO_OPEN);
+    assert_eq!(error_code(&unjudged.response), ErrorCode::RecoveryCheckUnavailable);
+    fs::write(&envelope, good).unwrap();
+    opened(&check(&path, &[key]).await);
     let _ = stop.send(());
 }
 
