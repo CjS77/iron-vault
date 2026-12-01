@@ -96,7 +96,7 @@ Don't use `status` to decide: it also shows `locked` when there is no usable vau
 | Code | Name | Meaning | What to do |
 |---|---|---|---|
 | `14` | `unlock-denied` | The vault passphrase was wrong. | Try again. After 5 wrong passphrases the attempt limit applies (`unlock-rate-limited`). |
-| `15` | `unlock-failed` | The vault did not open for a reason other than the passphrase, such as a damaged or unreadable file. The service stays Locked. | Read the message and the log's `vault.*` events. `iron-vault recovery check` tells you whether the recovery key still opens the vault. |
+| `15` | `unlock-failed` | The vault did not open for a reason other than the passphrase, such as a damaged or unreadable file. The service stays Locked. | Read the message and the log's `vault.*` events. If `iron-vault recovery check` passes, the recovery key still opens the vault; a failure does not prove that the key is wrong. |
 | `16` | `unlocked-unavailable` | The vault opened, but the config check failed, so the service is Unavailable. The message names the redacted reason. | Run `status`, and read the `config.check-failed` event in the log. For `policy invalid`, approve a good config with `config approve`. |
 | `27` | `memory-unprotected` | A protected or container install's memory is not locked against swap, so the vault was not opened. The service stays Locked. `recovery check` refuses with this code too. | Raise the memory-lock limit. On the systemd unit, set `LimitMEMLOCK=infinity` and restart the service. Under Docker Compose, set `ulimits: memlock: -1` and run `docker compose up -d`, which recreates the container; `docker compose restart` doesn't apply the change. Then unlock if the service is still Locked. |
 | `34` | `unlock-rate-limited` | Too many wrong vault passphrases, here or in migration authorization. No prompt was sent. The message gives the seconds to wait. | Wait that long. The cooldown starts at 30 seconds and doubles up to 15 minutes. `lock` does not clear it. |
@@ -155,7 +155,7 @@ refusal leaves the vault files as they were, and the service Locked.
 | Code | Name | Meaning | What to do |
 |---|---|---|---|
 | `30` | `recovery-key-invalid` | The text is not a recovery key: it does not look like `AGE-SECRET-KEY-1...`. | Check you pasted the whole key from where you stored it. |
-| `31` | `recovery-check-failed` | The key does not open this vault. | This is not the key for this vault. Find the right one; if you cannot, the vault has no working recovery key. See [Check and store your recovery key](../cookbook/recovery-key.md). |
+| `31` | `recovery-check-failed` | The key could not be shown to open this vault. It may be the wrong key, but a damaged vault file can also cause this. | Look for the right key and check that one. Don't rely on the key that failed, but keep it until another recovery key passes. If none passes, or if someone else may have a key, see [what can go wrong](../cookbook/recovery-key.md#what-can-go-wrong) in the recovery key recipe. |
 | `32` | `recovery-check-unavailable` | The vault is not initialized, the system clock is outside the years 1970 to 9999, a file the check reads could not be read or is malformed, or the check did not finish, so the key was not judged. | Read the message, which names the cause and, for a file, the file and error kind. Fix it and run the check again. |
 
 ### `recipient list`, `recipient add` and `recipient remove`

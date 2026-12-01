@@ -68,9 +68,10 @@ Recovery key:
 the recovery key opens vault 3c3bc52f-…: checked …
 ```
 
-If the check fails, stop here: the old recovery key still works. Remove the new key by the `age1…` key step 2 showed,
-with `iron-vault recipient remove`, then run step 2 again. See
-[what can go wrong](recovery-key.md#what-can-go-wrong).
+If the check fails, stop here and don't remove the old key's recipient. First check that you pasted the whole **new**
+key, then see [what can go wrong](recovery-key.md#what-can-go-wrong). If you saved the new key wrongly, repeat steps 2
+and 3 with another one. Keep the key that failed until another recovery key passes. Then you can remove the failed
+key's recipient, by the `age1…` key step 2 showed, with `iron-vault recipient remove`.
 
 ### 4. Remove the old recovery key
 
@@ -101,7 +102,7 @@ Check the recovery key you keep with iron-vault recovery check.
 The old key now fails `recovery check`:
 
 ```text
-iron-vault: the service answered error 31 (recovery-check-failed): the recovery key does not open this vault
+iron-vault: the service answered error 31 (recovery-check-failed): the recovery key could not be shown to open this vault
 ```
 
 Copies of `identity.age` and backups made before the removal still open with the old key. If the old key or a machine

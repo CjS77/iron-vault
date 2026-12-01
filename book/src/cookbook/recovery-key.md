@@ -106,9 +106,21 @@ credentials at their providers too.
 
 - **`iron-vault: the service answered error 30 (recovery-key-invalid): the text is not an AGE-SECRET-KEY-1... recovery
   key`.** Not a recovery key: a truncated paste, a missing line, or another kind of key.
-- **`iron-vault: the service answered error 31 (recovery-check-failed): the recovery key does not open this vault`.**
-  Not this vault's key. If you can't find the right one, the vault has only its passphrase left, and a forgotten
-  passphrase could then not be recovered: [add a new recovery key](recipients.md) now, then remove the lost one.
+- **`iron-vault: the service answered error 31 (recovery-check-failed): the recovery key could not be shown to open
+  this vault`.** You may have used the wrong key, so look for the right one and check it. A damaged vault file can
+  also make the right key fail, so don't rely on a key that failed, but keep it until another recovery key passes.
+    - **If no key passes,** you may have no recovery key to fall back on if you forget the vault passphrase.
+      [Add a new recovery key](recipients.md) now and check it. Don't remove the old key's recipient until the new key
+      passes. If the service is Ready, don't lock or restart it before then: a damaged vault might not unlock again.
+    - **If you can't add a key, or the new key fails too,** keep all your keys, and don't edit or delete any vault
+      files. See what to do for an error from
+      [`recipient add`](../reference/errors.md#recipient-list-recipient-add-and-recipient-remove) or
+      [`unlock`](../reference/errors.md#unlock), or if the service is Unavailable with
+      [`recovery needed`](../reference/states.md#what-each-state-means). Some damage can't be repaired.
+    - **If someone else may have the old key,** [rotate the provider
+      credentials](forget-machine.md#4-if-the-machine-was-lost-or-stolen-rotate) now, without waiting for a check:
+      removing its recipient doesn't stop it opening older copies of `identity.age`. If another recovery key you keep
+      has passed, remove the old key's recipient now. Otherwise add and check a new key first, as above.
 - **`recovery-check-unavailable`.** A vault file could not be read; this says nothing about the key.
   `status` and the log name the file.
 

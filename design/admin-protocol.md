@@ -668,11 +668,12 @@ prompt. It never changes the service state. Before the prompt it also needs an I
    typed. There is no second try in the same exchange.
 2. The service tries the service-wide lock, failing at once with `busy` if it is taken, and checks the service state
    (Locked or Ready) and the initialization state again under it. It reads `identity.age` and unwraps it with the key,
-   then opens `manifest.age` with the unwrapped identity. A key that is not a recipient of the envelope, or whose
-   unwrapped identity does not verify the manifest's MAC, ends the exchange with `recovery-check-failed`, whose
-   message is only `the recovery key does not open this vault`. A file that cannot be read, or is malformed in a way
-   that says nothing about the key, ends it with `recovery-check-unavailable`, naming the file and the error kind.
-   The unwrapped identity is dropped either way, and nothing but the recovery check record is written.
+   then opens `manifest.age` with the unwrapped identity. If the key opens no stanza of the envelope, or the
+   identity it unwraps does not verify the manifest's MAC, the exchange ends with `recovery-check-failed`, whose
+   message is only `the recovery key could not be shown to open this vault`.
+   [Damage can cause this too](recovery.md#what-the-check-proves), even for the right key. A file that cannot be
+   read, or is malformed in any other way, ends it with `recovery-check-unavailable`, naming the file and the error
+   kind. The unwrapped identity is dropped either way, and nothing but the recovery check record is written.
 3. On success the service writes the [recovery check record](recovery.md#the-recovery-check-record) and answers.
 
 The success result:
@@ -692,7 +693,7 @@ Errors specific to `recovery check`:
 | `memory-unprotected` | a protected install's memory is not locked, before any prompt |
 | `recovery-key-invalid` | the text is not a recovery key |
 | `busy` | the service-wide lock is taken (an approval, a vault write, an init, a reload or a config check); try again |
-| `recovery-check-failed` | the key does not open this vault |
+| `recovery-check-failed` | the key could not be shown to open this vault, which damage to a vault file can also cause |
 
 #### recovery unlock
 
@@ -1193,7 +1194,7 @@ the message itself, and neither the code nor the message ever contains owner inp
 | `28` | `migration-denied` | `export`, `recipient add`: migration authorization was refused: the vault passphrase or TPM approval PIN was wrong, the envelopes it opened are not this vault's, or the authorization expired, was already used or is for another operation; nothing was exported or rewrapped |
 | `29` | `migration-unavailable` | `export`, `recipient add`: migration authorization could not be checked: an envelope could not be read or opened for a reason other than the passphrase, the TPM signing helper refused for a reason other than the PIN or a lockout, the random source failed, no source-owner method could be asked, or a `lock` cancelled the command at its authorization prompt (for `export`, also at either export passphrase prompt; for `recipient add --recovery`, also at the recovery key confirmation); nothing was exported or rewrapped |
 | `30` | `recovery-key-invalid` | `recovery check`, `recovery unlock`: the text is not an `AGE-SECRET-KEY-1…` recovery key; the message holds nothing typed |
-| `31` | `recovery-check-failed` | `recovery check`: the key does not open this vault; the message is fixed |
+| `31` | `recovery-check-failed` | `recovery check`: the key could not be shown to open this vault, which damage to a vault file can also cause; the message is fixed |
 | `32` | `recovery-check-unavailable` | `recovery check`: the vault is not Initialized, the system clock is outside the years 1970 to 9999, a file the check reads could not be read or is malformed, or the check did not finish, so the key was not judged; the message names the cause: for a vault that is not Initialized its initialization state, and for a file the file and error kind |
 | `33` | `migration-rate-limited` | `export`, `recipient add`: too many wrong vault passphrases in a row; the [attempt limit](migration-authorization.md#passphrase-attempt-limit) refused the attempt before any prompt, and the message gives the whole seconds to wait; nothing was exported or rewrapped |
 | `34` | `unlock-rate-limited` | `unlock`: too many wrong vault passphrases, here or in migration authorization, so no prompt was sent. `recovery unlock`: too many wrong recovery keys, under the [recovery key attempt limit](recovery-unlock.md#attempt-limit). The message gives the seconds to wait, and the service stays Locked |

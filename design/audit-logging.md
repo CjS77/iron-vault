@@ -856,7 +856,7 @@ The fields that only one event uses, or that only audit events use:
 | `matches` | number | Scrub pattern matches in one response |
 | `defect` | string | The label of the check a service defect failed |
 | `host_unlock_outcome` | string | `unlocked`, `absent` (no unlock handoff, and no valid unseal-failure file), `unseal_failed` (no handoff, and the handoff unit left the [unseal-failure file](tpm-unlock.md#reporting-a-failed-unseal)), `owner_locked` (the owner-lock file is there, or the check for it failed, so the handoff was not opened) or `refused` |
-| `recovery_outcome` | string | `opened`, `failed` (the key does not open this vault), `invalid` (the text is not a recovery key) or `unavailable` (the check could not run) |
+| `recovery_outcome` | string | `opened`, `failed` (the key could not be shown to open this vault, which damage can also cause), `invalid` (the text is not a recovery key) or `unavailable` (the check could not run) |
 | `recovery_failure` | string | Why a recovery key failed: `not_a_recipient` or `identity_unverified` |
 | `recorded` | boolean | Whether a successful recovery check's or recovery unlock's record was written |
 | `retired` | number | The operational recipients a recovery unlock retired |

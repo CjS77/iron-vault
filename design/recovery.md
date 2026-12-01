@@ -57,8 +57,9 @@ A damaged manifest also fails its MAC, and the service cannot tell that from a f
 Every other failure means the check could not be run, not that the key is bad, and ends with
 `recovery-check-unavailable`, whose message names the file and the error's kind: `identity.age` or `manifest.age`
 missing or unreadable, an envelope that is too large, malformed or holds an unexpected stanza, and a manifest that is
-too large, truncated, of an unknown version or fails after its MAC verified. Telling the owner that a good key is dead
-because a read failed would send them to replace a recovery path that works.
+too large, too short to hold its header and MAC, not a manifest, of an unknown version, or fails after its MAC
+verified. A manifest that is cut short but still long enough to hold both fails its MAC instead. Telling the owner that
+a good key is dead because a read failed would send them to replace a recovery path that works.
 
 Nothing is written except the [recovery check record](#the-recovery-check-record). The check never rewraps the envelope,
 never touches `operational.age`, an approver key envelope (`approver-<approver ID>.age`) or `approval.age`, and never
@@ -112,9 +113,10 @@ reads, an X25519 unwrap, a MAC and one durable write: milliseconds, with no scry
    `pass show iron-vault-recovery | sudo iron-vault recovery check` works. Empty, non-UTF-8 or unparsable input ends
    the exchange with `recovery-key-invalid`, whose message says the text is not an `AGE-SECRET-KEY-1…` recovery key
    and never repeats it. There is no second try in the same exchange.
-3. The service takes the service-wide lock and runs the [check](#what-the-check-proves). A key that does not open
-   the vault ends the exchange with `recovery-check-failed`, whose message is fixed: `the recovery key does not open
-   this vault`. A check that could not run ends it with `recovery-check-unavailable`.
+3. The service takes the service-wide lock and runs the [check](#what-the-check-proves). A key that
+   cannot be shown to open the vault, whether it is the wrong key or a file is damaged, ends the exchange with
+   `recovery-check-failed`, whose message is fixed: `the recovery key could not be shown to open this vault`. A check
+   that could not run ends it with `recovery-check-unavailable`.
 4. On success the service writes the recovery check record and answers with the vault ID, the check time and whether
    the record was written ([admin-protocol.md](admin-protocol.md#recovery-check)).
 
@@ -269,8 +271,9 @@ type. No event carries the recovery key's text, any key material or the record's
 | `recovery.checked` | INFO when opened, WARN otherwise | a recovery check ended with `invalid` at its prompt, or with any other outcome after the key parsed and the lock was taken | `recovery_outcome`, and by outcome: `opened` adds `vault_id` and `recorded`, with `error_kind` when the record was not written; `failed` adds `recovery_failure` (`not_a_recipient` or `identity_unverified`); `invalid` adds nothing; `unavailable` adds `file` and `error_kind` |
 | `recovery.reminder` | INFO | a reminder evaluation found a reminder due | `recovery_record` (`checked`, `never_checked` or `unusable`); `last_checked` when checked; `reminders_since` when never checked; `error_kind` when unusable; `reminder_days`; `remediation` |
 
-`recovery_outcome` is `opened`, `failed` (the text is a recovery key and does not open this vault), `invalid` (the text
-is not a recovery key) or `unavailable` (the check could not run). Only `failed` says the key is bad.
+`recovery_outcome` is `opened`, `failed` (the text is a recovery key that could not be shown to open this vault),
+`invalid` (the text is not a recovery key) or `unavailable` (the check could not run). `failed` does not prove that the
+key is bad, because [damage can cause it too](#what-the-check-proves).
 `recovery.checked` is raised for `invalid` when the text does not parse, and otherwise only when the check ended after
 the key parsed and the lock was taken: `opened`, `failed`, or `unavailable` for a file the check read. Every other end records only the admin server's `admin.command` event, whose
 `command` is `recovery_check`:
@@ -307,9 +310,9 @@ picked. The owner has decided all ten by accepting their defaults, and the desig
    checked while the owner is repairing a config, or allow Ready only, so the check never unwraps the vault identity
    while the service is otherwise holding no secrets.
 2. **Error codes.** *Decided: default accepted (2026-11-09).* *Default:* `recovery-key-invalid` for text that is not a
-   recovery key and `recovery-check-failed`, with a fixed message, for a key that does not open this vault, as the
-   ticket sets, plus a third, `recovery-check-unavailable`, for a check that could not run (a vault that is not
-   Initialized, an unreadable or malformed envelope or manifest). The alternative reports those as
+   recovery key and `recovery-check-failed`, with a fixed message, for a key that could not be shown to open this
+   vault, as the ticket sets, plus a third, `recovery-check-unavailable`, for a check that could not run (a vault that
+   is not Initialized, an unreadable or malformed envelope or manifest). The alternative reports those as
    `recovery-check-failed`, which would tell the owner a working key is dead when a read fails.
 3. **Reminder interval.** *Decided: default accepted (2026-11-09).* *Default:* `[recovery] reminder_days` in the
    approved config, 7 to 365, default 90. The alternatives fix 90 days in the binary, or let the owner turn reminders
