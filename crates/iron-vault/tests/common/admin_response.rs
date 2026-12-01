@@ -10,7 +10,7 @@ pub fn assert_response(actual: &AdminResponse, expected: &AdminResponse) {
         (AdminResponse::Success, AdminResponse::Success) => true,
         (AdminResponse::Ping { profile: a }, AdminResponse::Ping { profile: b }) => a == b,
         (AdminResponse::Unlock { owner_lock_removed: a }, AdminResponse::Unlock { owner_lock_removed: b }) => a == b,
-        (AdminResponse::Lock { cleared: a, .. }, AdminResponse::Lock { cleared: b, .. }) => a == b,
+        (AdminResponse::Lock { cleared: a, persisted: p }, AdminResponse::Lock { cleared: b, persisted: q }) => (a, p) == (b, q),
         (
             AdminResponse::RecoveryUnlock {
                 owner_lock_removed: a,
