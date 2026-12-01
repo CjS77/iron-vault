@@ -136,6 +136,10 @@ even beside a wrongly typed or repeated field, or an escaped token. It doesn't w
 an object or repeats `error`, or when `error` or a top-level field's name holds a lone surrogate escape (such as
 `\ud800`).
 
+A `2xx` revocation answer also fails ([Removal](#removal)) when its whole body is one JSON object in UTF-8, at most
+16 KiB, with a top-level `error` of any type but null. That includes a repeated `error`, if at least one isn't null, and
+an `error` that holds a lone surrogate escape or is beside one.
+
 **Timing.** The refresh margin is how much lifetime a token must have left to be used without a refresh. It is
 `refresh_margin_seconds` for `never`, capped at half the lifetime so a provider whose tokens live shorter than the
 margin doesn't refresh on every request. For `always` it is the larger of `refresh_margin_seconds` and half the
