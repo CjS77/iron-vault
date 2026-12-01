@@ -24,8 +24,9 @@ use std::pin::pin;
 use std::sync::Arc;
 use std::time::Duration;
 
+use rustix::net::SendFlags;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{UnixListener, UnixStream};
+use tokio::net::UnixStream;
 use tokio::task::JoinSet;
 use tokio::time::Instant;
 use zeroize::{Zeroize, Zeroizing};
@@ -37,6 +38,7 @@ use super::protocol::{
     Prompt, PromptAnswer,
 };
 use super::socket::AdminSocket;
+use crate::async_unix_listener::AsyncUnixListener;
 use crate::audit::AuditEvent;
 use crate::audit::admin::{AdminCommandRead, AdminRefusal, AdminRefused};
 use crate::library_error::{ErrorKindLabel, LibraryError};
@@ -107,14 +109,14 @@ impl AdminServer {
     /// finish, abandons the rest and removes the socket file. The socket file is removed on an early error too.
     pub async fn serve(&self, socket: AdminSocket, shutdown: impl Future<Output = ()>) -> io::Result<()> {
         let (listener, file) = socket.into_parts();
-        let listener = UnixListener::from_std(listener)?;
+        let listener = AsyncUnixListener::new(listener)?;
         let mut open = JoinSet::new();
         let mut shutdown = pin!(shutdown);
         loop {
             tokio::select! {
                 () = &mut shutdown => break,
                 accepted = listener.accept() => match accepted {
-                    Ok((stream, _)) => self.admit(stream, &mut open),
+                    Ok(stream) => self.admit(stream, &mut open),
                     Err(e) => {
                         tracing::warn!(error_kind = %e.kind_label(), "admin socket accept failed");
                         tokio::time::sleep(ACCEPT_BACKOFF).await;
@@ -179,8 +181,9 @@ impl AdminServer {
             }
             .emit();
             let busy = error(ErrorCode::Busy, "the service is busy with other admin commands; try again");
-            // A short frame fits the empty send buffer of a new connection, so it is written without waiting.
-            let _ = stream.try_write(&encoded(&Frame::Response(busy)));
+            // A short frame fits the empty send buffer of a new connection, so it is sent without waiting. `try_write`
+            // would not send it: the reactor has not reported the stream writable yet.
+            let _ = rustix::net::send(&stream, &encoded(&Frame::Response(busy)), SendFlags::NOSIGNAL);
             return;
         }
         let server = self.clone();

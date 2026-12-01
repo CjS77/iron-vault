@@ -83,7 +83,11 @@ impl Running {
 }
 
 fn start(dir: &RuntimeDir, limits: Limits) -> Running {
-    let socket = AdminSocket::bind(&dir.0, me()).unwrap();
+    serve(dir, AdminSocket::bind(&dir.0, me()).unwrap(), limits)
+}
+
+/// Starts a server on `socket`, bound in `dir`.
+fn serve(dir: &RuntimeDir, socket: AdminSocket, limits: Limits) -> Running {
     let principals = AdminPrincipals::new(DeploymentProfile::Development, me().uid);
     let server = AdminServer::new(principals, Handlers::standard(DeploymentProfile::Protected), limits);
     let (stop, stopped) = oneshot::channel::<()>();
@@ -246,6 +250,24 @@ async fn an_idle_connection_is_closed_at_the_deadline() {
     partial.write_all(&ping()[..3]).await.unwrap();
     assert_closed(&mut partial).await;
     server.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn connections_waiting_before_the_server_starts_are_all_answered() {
+    let dir = RuntimeDir::new();
+    let socket = AdminSocket::bind(&dir.0, me()).unwrap();
+    let mut waiting = Vec::new();
+    for _ in 0..3 {
+        let mut client = UnixStream::connect(dir.socket()).await.unwrap();
+        client.write_all(&ping()).await.unwrap();
+        waiting.push(client);
+    }
+    let server = serve(&dir, socket, limits(PATIENCE, 3));
+    for client in &mut waiting {
+        assert!(matches!(read_response(client).await, AdminResponse::Ping { .. }));
+    }
+    server.stop().await.unwrap();
+    assert!(!dir.socket().exists());
 }
 
 #[tokio::test]

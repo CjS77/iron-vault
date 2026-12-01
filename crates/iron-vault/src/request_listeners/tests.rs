@@ -485,6 +485,43 @@ async fn a_rebuild_keeps_identical_listeners_and_reopens_changed_ones_after_clos
 }
 
 #[tokio::test]
+async fn busy_unix_listeners_take_turns() {
+    let dir = RuntimeDir::new();
+    let config = unix_listeners(&dir, &[("a", "a.sock", ""), ("b", "b.sock", "")]);
+    let paths = dir.paths(DeploymentProfile::Development);
+    let listeners = RequestListeners::open(&config, &paths, PassedSockets::default()).unwrap();
+    let connect = |file: &str| std::os::unix::net::UnixStream::connect(dir.socket(file)).unwrap();
+    let _waiting: Vec<_> = (0..3).flat_map(|_| [connect("a.sock"), connect("b.sock")]).collect();
+    // Let the reactor see that both listeners are ready.
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let mut accepted = Vec::new();
+    for _ in 0..6 {
+        accepted.push(accept(&listeners).await.listener().clone());
+    }
+    assert!(accepted.windows(2).all(|pair| pair[0] != pair[1]), "{accepted:?}");
+}
+
+#[tokio::test]
+async fn a_kept_unix_listener_accepts_the_connections_waiting_before_a_rebuild_and_later_ones() {
+    let dir = RuntimeDir::new();
+    let config = unix_listeners(&dir, &[("local", "local.sock", "")]);
+    let paths = dir.paths(DeploymentProfile::Development);
+    let mut passed = PassedSockets::default();
+    let listeners = RequestListeners::open(&config, &paths, PassedSockets::default()).unwrap();
+    let connect = || UnixStream::connect(dir.socket("local.sock"));
+    let mut waiting = [connect().await.unwrap(), connect().await.unwrap()];
+
+    let rebuilt = listeners.rebuild(&config, &paths, &mut passed);
+    assert!(rebuilt.failures.is_empty(), "{:?}", rebuilt.failures);
+    for client in &mut waiting {
+        exchange(&mut accept(&rebuilt.listeners).await.establish().await.unwrap(), client).await;
+    }
+    let mut later = connect().await.unwrap();
+    exchange(&mut accept(&rebuilt.listeners).await.establish().await.unwrap(), &mut later).await;
+}
+
+#[tokio::test]
 async fn a_rebuild_adopts_a_passed_socket_the_earlier_set_did_not_name() {
     let Activated { dir, tcp, config, sockets } = Activated::new();
     let paths = dir.paths(DeploymentProfile::Protected);
@@ -1105,12 +1142,11 @@ async fn a_unix_socket_bound_to_no_utf8_path_reports_no_path_and_never_the_confi
     ]
     .into_iter()
     .for_each(|socket| {
-        socket.set_nonblocking(true).unwrap();
         let open = OpenListener {
             name: name("local"),
             config: config[&name("local")].clone(),
             adopted: true,
-            socket: Socket::Unix(UnixListener::from_std(socket).unwrap()),
+            socket: Socket::Unix(AsyncUnixListener::new(socket).unwrap()),
             tls: None,
             _file: None,
         };

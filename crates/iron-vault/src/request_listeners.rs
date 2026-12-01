@@ -35,11 +35,12 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use iron_vault_policy::{ConfigPath, Endpoint, ListenerConfig, ListenerName};
-use tokio::net::{TcpListener, TcpStream, UnixListener, UnixStream};
+use tokio::net::{TcpListener, TcpStream, UnixStream};
 use zeroize::Zeroizing;
 
 use crate::admin::ADMIN_SOCKET_NAME;
 use crate::admin_file::{self, AdminFile, AdminFileError};
+use crate::async_unix_listener::AsyncUnixListener;
 use crate::library_error::LibraryError;
 use crate::listener_tls::{DEFAULT_HANDSHAKE_TIMEOUT, ListenerTls, ListenerTlsError};
 use crate::open_listener_entry::{BoundEndpoint, OpenListenerEntry};
@@ -86,7 +87,7 @@ struct OpenListener {
 
 #[derive(Debug)]
 enum Socket {
-    Unix(UnixListener),
+    Unix(AsyncUnixListener),
     Tcp(TcpListener),
 }
 
@@ -422,7 +423,7 @@ impl ListeningSocket for Socket {
 impl Socket {
     fn poll_accept(&self, cx: &mut Context<'_>) -> Poll<io::Result<Accepted>> {
         match self {
-            Self::Unix(listener) => listener.poll_accept(cx).map_ok(|(stream, _)| Accepted::Unix(stream)),
+            Self::Unix(listener) => listener.poll_accept(cx).map_ok(Accepted::Unix),
             Self::Tcp(listener) => listener.poll_accept(cx).map_ok(|(stream, _)| Accepted::Tcp(stream)),
         }
     }
@@ -522,10 +523,7 @@ fn register(name: &ListenerName, adopted: AdoptedSocket) -> Result<Socket, OpenE
             .set_nonblocking(true)
             .and_then(|()| TcpListener::from_std(listener))
             .map(Socket::Tcp),
-        AdoptedSocket::Unix(listener) => listener
-            .set_nonblocking(true)
-            .and_then(|()| UnixListener::from_std(listener))
-            .map(Socket::Unix),
+        AdoptedSocket::Unix(listener) => AsyncUnixListener::new(listener).map(Socket::Unix),
     }
     .map_err(registering(name))
 }
@@ -545,7 +543,7 @@ fn bind(
                 source: Box::new(source),
             })?;
             let (listener, file) = bound.into_parts();
-            let listener = UnixListener::from_std(listener).map_err(registering(name))?;
+            let listener = AsyncUnixListener::new(listener).map_err(registering(name))?;
             Ok((Socket::Unix(listener), Some(file)))
         }
         Endpoint::Tcp { address, .. } => Ok((Socket::Tcp(bind_tcp(name, *address)?), None)),
