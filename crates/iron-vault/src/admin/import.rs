@@ -273,8 +273,10 @@ fn denied() -> AdminResponse {
     )
 }
 
-/// Returns `import-failed`, naming the step. Only when the commit point's unlink landed and its directory fsync failed is the
-/// outcome unknown; after any other failure the recovery key is dead.
+/// Returns `import-failed`, naming the step. It says to keep the recovery key only after
+/// [`InitStateError::ImportFinishUncertain`], and otherwise to discard it. If the last step's unlink fails and the
+/// marker is not there, it says to discard the key although the outcome is unknown. Only an Unfinished vault is
+/// discarded by the next run.
 pub(super) fn failed(failure: &ImportError) -> AdminResponse {
     let advice = match failure.cause() {
         ImportFailure::State(InitStateError::ImportFinishUncertain { .. }) => UNCONFIRMED_IMPORT_KEY.to_owned(),

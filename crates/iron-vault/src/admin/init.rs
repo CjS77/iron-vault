@@ -270,7 +270,8 @@ impl Creating {
     }
 }
 
-/// Returns the response for `refusal`. After the reveal, a refusal also says the recovery key shown is dead.
+/// Returns the response for `refusal`. After the reveal, it also says what to do with the recovery key shown: to keep
+/// it after [`InitStateError::FinishUncertain`] or if the write's task ended without a result, and otherwise to discard it.
 fn refused(refusal: InitRefusal, revealed: bool) -> AdminResponse {
     refused_by(Creating::Init, refusal, revealed)
 }
@@ -354,8 +355,10 @@ const fn unconfirmed(creating: Creating) -> &'static str {
     }
 }
 
-/// Returns `init-failed`, naming the step. Only when the commit point's unlink landed and its directory fsync failed is
-/// the outcome unknown; after any other failure the recovery key is dead.
+/// Returns `init-failed`, naming the step. It says to keep the recovery key only after
+/// [`InitStateError::FinishUncertain`], and otherwise to discard it. If the last step's unlink fails and the marker is
+/// not there, it says to discard the key although the outcome is unknown. Only an Unfinished vault is discarded by the
+/// next run.
 fn failed(failure: &InitError) -> AdminResponse {
     let advice = match failure.cause() {
         InitFailure::State(InitStateError::FinishUncertain { .. }) => UNCONFIRMED_RECOVERY_KEY.to_owned(),

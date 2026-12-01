@@ -60,8 +60,11 @@ mod unlock;
 /// The admin socket's file name in the runtime directory, where the service binds it and the CLI looks for it.
 pub const ADMIN_SOCKET_NAME: &str = "admin.sock";
 
-/// What the owner does with a recovery key that `init` showed and then ended without writing a vault for. The service
-/// says it with each such refusal or failure, and the CLI says it when the command is cancelled before `yes` was sent
+/// What the owner is told to do with a new recovery key that the service or the CLI treats as dead. For `init` and
+/// `import`, the service says it after a refusal or failure that followed the reveal, unless it answers
+/// [`UNCONFIRMED_RECOVERY_KEY`] or [`UNCONFIRMED_IMPORT_KEY`], and the CLI says it when the command ends without an answer
+/// before `yes` was sent. It is also said if the last step's unlink fails and the marker is not there, although the
+/// vault may stand
 /// ([vault initialization: Failing after the reveal](../../../design/vault-initialization.md#failing-after-the-reveal)).
 pub const DEAD_RECOVERY_KEY: &str = "the recovery key shown opens nothing: discard it";
 
@@ -81,18 +84,17 @@ pub fn unconfirmed_rotated_key(key: &impl std::fmt::Display) -> String {
     )
 }
 
-/// What the owner does with a recovery key when `init` may or may not have written its vault. The service says it when
-/// the commit point of `init` may not survive power loss, and the CLI says it when the command ends without an answer
-/// after `yes`.
+/// What the owner is told to do with a recovery key when `init` may or may not have written its vault. The service says
+/// it when the last step's unlink landed but its directory fsync failed, and when the write's task ended without a
+/// result. The CLI says it when the command ends without an answer after `yes`.
 pub const UNCONFIRMED_RECOVERY_KEY: &str = "keep the recovery key and run `iron-vault init` again. If it starts over with a new \
     recovery key, this key is dead: discard it. If it answers `busy`, the first run is still writing: wait a few seconds and \
     run it again. If it answers `already-initialized` and says the vault is Initialized, a vault stands, but it may not be \
     the one this key opens: once the vault is unlocked, confirm the key with `iron-vault recovery check` and keep it only if \
     that passes. If it says Unrecognized, files init did not write are present and the key is not confirmed either";
 
-/// [`UNCONFIRMED_RECOVERY_KEY`] for `import`: what the owner does with a recovery key when `import` may or may not have
-/// written its vault. The service says it when the commit point may not survive power loss, and the CLI says it when
-/// the command ends without an answer after `yes`.
+/// [`UNCONFIRMED_RECOVERY_KEY`] for `import`, said in the same cases: what the owner is told to do with a recovery key
+/// when `import` may or may not have written its vault.
 pub const UNCONFIRMED_IMPORT_KEY: &str = "keep the recovery key and run `iron-vault import` again. If it starts over with a new \
     recovery key, this key is dead: discard it. If it answers `busy`, the first run is still writing: wait a few seconds and \
     run it again. If it answers `already-initialized` and says the vault is Initialized, a vault stands, but it may not be \

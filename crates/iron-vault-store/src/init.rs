@@ -264,13 +264,14 @@ impl InitializedVault {
 /// Initializes a vault in the locked state and config directories: discards an unfinished vault, then runs
 /// the write order from `init.unfinished` to its removal, approving the initial config as version 1.
 ///
-/// The caller holds the service-wide lock, has revealed the recovery key and had the owner confirm saving it, and passes
-/// the admission pause guard the approval's commit requires. Refusing the directories, or failing to read their
-/// state, changes nothing. Right after a failure at steps 2 to 9 the vault reads Unfinished, with two exceptions. After
-/// [`InitStateError::FinishUncertain`] it reads Initialized, but may read Unfinished after power loss. If a failed
-/// step 8 leaves `config.toml.sig.staged` with no config file beside it, it reads Unrecognized, and `init` and
-/// `import` refuse it. A failed discard or first marker write can leave Uninitialized or Unfinished. The next `init`
-/// or `import` discards an Unfinished vault. Every key and both passphrases are dropped on return.
+/// The caller holds the service-wide lock, has revealed the recovery key and had the owner confirm saving it, and
+/// passes the admission pause guard the approval's commit requires. Refusing the directories, or failing to read their
+/// state, changes nothing. Right after a failure at steps 2 to 9 the vault reads Unfinished, with three exceptions.
+/// After [`InitStateError::FinishUncertain`] it reads Initialized, but may read Unfinished after power loss. If step
+/// 9's unlink fails and `init.unfinished` is not there, it can read Initialized. If a failed step 8 leaves
+/// `config.toml.sig.staged` with no config file beside it, it reads Unrecognized, and `init` and `import` refuse it. A
+/// failed discard or first marker write can leave Uninitialized or Unfinished. The next `init` or `import` discards an
+/// Unfinished vault. Every key and both passphrases are dropped on return.
 pub fn initialize<F: StoreFs>(
     state: &StateDirLock,
     config: &ConfigDirLock,
