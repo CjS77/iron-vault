@@ -3,9 +3,10 @@
 //! [admin protocol: config approve](../../../../design/admin-protocol.md#config-approve)).
 //!
 //! The service writes and validates the pending config, shows its own summary as notices, and asks for the
-//! confirmation, then the approval passphrase, in that order. Nothing is reserved until the passphrase has opened the
-//! approver key, so a declined, cancelled or mistyped approval consumes no version. The CLI only carries the bytes and
-//! the owner's answers; the service signs only its own pending transaction.
+//! confirmation, then the approval passphrase or TPM approval PIN, in that order. Nothing is reserved until the
+//! passphrase has opened the approver key or the TPM has accepted the PIN, so a declined, cancelled or mistyped approval
+//! consumes no version. The CLI only carries the bytes and the owner's answers; the service signs only its own pending
+//! transaction.
 //!
 //! ```text
 //! 1  pending config written and validated            config-invalid

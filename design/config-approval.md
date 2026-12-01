@@ -138,7 +138,7 @@ These are defaults ([open question 8](#open-questions)).
 | Step | What the service does | Durable change | Service state |
 |---|---|---|---|
 | 1 | Writes the proposed bytes as `config.toml.pending`. Then parses, validates and activates them against the credential catalog and account directory, using the one owned buffer it wrote, and dry-runs the upstream clients, so a config that cannot be served is invalid before any prompt. Never reads the file back to do this. | `config.toml.pending` | Ready, or Unavailable with `PolicyInvalid` |
-| 2 | Shows the approval summary and asks the owner to confirm it. Then asks for one pinned approver's authorization, naming it by label (see [Choosing the signer](#choosing-the-signer)); for the software signer, takes the approval passphrase and opens the approver key with it. Then reserves the next version. | `approval.age`: highest reserved version + 1 | unchanged |
+| 2 | Shows the approval summary and asks the owner to confirm it. Then asks for one pinned approver's authorization, naming it by label (see [Choosing the signer](#choosing-the-signer)); for the software signer, takes the approval passphrase and opens the approver key with it; for a TPM signer, takes the TPM approval PIN, has the TPM signing helper sign a presence payload and verifies the signature. Then reserves the next version. | `approval.age`: highest reserved version + 1 | unchanged |
 | 3 | Signs the approval payload (purpose, vault ID, the reserved version, the digest of the buffer), writes the envelope with the signer's approver ID, and drops the signer. | none | unchanged |
 | 4 | Writes the envelope as `config.toml.sig.staged`. | `config.toml.sig.staged` | unchanged |
 | 5 | **Admission pause starts:** from Ready, the service moves to Checking, and requests get `503` `checking` from then on. Then it commits `(version, digest)`. | `approval.age`: the committed approval | Checking |
@@ -157,12 +157,12 @@ request only after the config check ends, so the result says whether the new con
 The step 1 dry run does not replace the config check. It only moves the failures it can find to before the first
 prompt, where they consume no version.
 
-**Why the order of step 2 is confirmation, passphrase, then reservation.** [§12](iron-vault-specification.md#12-configuration-approval-and-reload)'s text says "authenticate the owner,
+**Why the order of step 2 is confirmation, authorization, then reservation.** [§12](iron-vault-specification.md#12-configuration-approval-and-reload)'s text says "authenticate the owner,
 show the summary, and durably reserve". Its sequence diagram instead puts the summary before the owner's authorization.
 This design follows the diagram ([open question 6](#open-questions)): the admin principal is authenticated at
-connect, by its peer credentials, and the approval passphrase comes after the summary, so the owner authorizes what
-they have just read. Opening the approver key before reserving means a mistyped passphrase consumes no version. A TPM
-signer authorizes inside step 3 instead, so its failed PIN does consume one, which [§12](iron-vault-specification.md#12-configuration-approval-and-reload) allows ("failed attempts
+connect, by its peer credentials, and the approval passphrase or TPM approval PIN comes after the summary, so the
+owner authorizes what they have just read. Checking either one before reserving means a mistyped one consumes no
+version. A signer that fails in step 3, after the reservation, does consume one, which [§12](iron-vault-specification.md#12-configuration-approval-and-reload) allows ("failed attempts
 consume their versions").
 
 ### Choosing the signer
@@ -194,7 +194,7 @@ approver's pinned key and algorithm ([storage-formats.md](storage-formats.md#app
 | step 1: validation, activation or the dry run | none reserved | pending removed | unchanged | `config-invalid` |
 | step 1: the write | none reserved | pending removed | unchanged | `approval-unavailable` |
 | step 1: its task panics | none reserved | a pending config may be left: the next approval replaces it, or the next config check discards it. A panic between creating its temp file and the rename leaves the temp file, and approvals fail until a service start removes it | unchanged | `approval-unavailable` |
-| step 2, before reserving: the owner declines or cancels, or the passphrase is wrong | none reserved | pending removed | unchanged | `declined`, `approval-denied`, `approval-unavailable` for a `lock`, or no response for a cancel |
+| step 2, before reserving: the owner declines or cancels, the passphrase or PIN is wrong, the TPM is in lockout or the lockout reserve withholds the try, or the approver cannot be checked | none reserved | pending removed | unchanged | `declined`, `approval-denied`, `tpm-locked-out`, `approval-unavailable` for a `lock` or an approver that cannot be checked, or no response for a cancel |
 | step 2, the reservation: counter exhausted, or its write failed before the rename | none reserved | pending removed | unchanged | `approval-unavailable` |
 | step 2, the reservation: the directory fsync failed after the rename | consumed, unless power loss undoes it; nothing was signed under it, so reusing it after power loss is harmless | pending removed | unchanged; the in-memory approval state accepts no more writes until the next approval loads it again from disk, which restores consistency, not durability, and here only consistency matters | `approval-failed` |
 | step 3 or 4 | consumed | pending and staged removed | unchanged | `approval-failed` |

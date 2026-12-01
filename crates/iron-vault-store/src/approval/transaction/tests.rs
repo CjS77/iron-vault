@@ -35,8 +35,8 @@ pub(crate) struct Paused;
 
 impl AdmissionPaused for Paused {}
 
-/// An Ed25519 signer that can be told to fail, as a TPM signer authorizing inside step 3 would. Its envelopes name
-/// `approver`.
+/// An Ed25519 signer that can be told to fail, as a TPM signer does when its step 3 helper call fails. Its envelopes
+/// name `approver`.
 pub(crate) struct TestSigner {
     key: SigningKey,
     approver: ApproverId,
