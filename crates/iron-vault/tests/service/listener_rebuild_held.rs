@@ -260,6 +260,15 @@ async fn a_crashed_rebuild_fails_closed_and_reports_the_lost_sockets() {
     assert!(TcpStream::connect(protected.spare).await.is_err());
     assert_eq!(open.read(&mut [0; 1]).await.unwrap(), 0, "the connection is still open");
     assert_eq!(logs.events("config.reload-failed").len(), reload_failures + 1);
+    let interrupted = "an approval's commit, the config check, or the entry to Ready with its listener rebuild ended \
+                       without a result; the vault may be sound";
+    let (check_failed, reload_failed) = (logs.events("config.check-failed"), logs.events("config.reload-failed"));
+    assert!(
+        check_failed
+            .iter()
+            .any(|event| event["failure"] == "check_interrupted" && event["detail"] == interrupted)
+    );
+    assert!(reload_failed.iter().any(|event| event["detail"] == interrupted));
     let text = logs.text();
     assert!(text.contains("the listener rebuild panicked before it gave a result"));
     assert!(text.contains("the sockets systemd passed for spare, wide; restart the service to open them again"));

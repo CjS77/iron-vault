@@ -15,7 +15,10 @@
 //!     parse, validate and activate the config        CheckFailure::Config          policy invalid
 //!     build the upstream clients                     CheckFailure::Config          policy invalid
 //!     build the ServingSnapshot                      CheckFailure::Config          policy invalid
-//! a check task that panics                           CheckFailure::Interrupted     recovery needed
+//! a step of Checking that ends without a result:
+//!   this check                                       CheckFailure::Interrupted     recovery needed
+//!   the listener rebuild, after this check passed    CheckFailure::Interrupted     recovery needed
+//!   an approval's commit, or any other step          CheckFailure::Interrupted     recovery needed
 //! ```
 //!
 //! The check recovers any committed transaction, parses, validates and activates the config the recovered pair holds,
@@ -145,7 +148,7 @@ impl UpstreamSettings {
     }
 }
 
-/// Why the check did not produce a snapshot.
+/// Why the check did not produce a snapshot, or the one it produced could not be served.
 ///
 /// `Display` is the fixed [`status`](Self::status) text. [`detail`](Self::detail) is for the owner's log only.
 #[derive(Debug, thiserror::Error)]
@@ -166,10 +169,12 @@ pub enum CheckFailure {
     /// cannot be opened or verified.
     #[error("policy invalid: config invalid")]
     Config(InvalidConfig),
-    /// The check's task ended without a result: it panicked, or the runtime is shutting down. Nothing was checked, so
-    /// the service fails closed. The status says the check crashed, so the owner retries it instead of recovering a
-    /// vault that may be sound. A listener rebuild that ends without a result after a passed check fails it the same way.
-    #[error("recovery needed: config check crashed; lock and unlock to check again")]
+    /// A step of Checking ended without a result: its task panicked, or the runtime is shutting down. The step is an
+    /// approval's commit, the config check, or the entry to Ready after a passed check, which includes the listener
+    /// rebuild. The service fails closed. The vault may be sound, so the status says to start again, not to recover it.
+    /// It says to restart because that works after every cause: systemd passes its sockets only at startup, so a lock
+    /// and an unlock cannot bring back those a crashed rebuild closed.
+    #[error("recovery needed: a step of Checking ended without a result; restart the service, then unlock it if it is Locked")]
     Interrupted,
 }
 
@@ -258,9 +263,9 @@ impl CheckFailure {
             Self::ApprovalState(error) => error.to_string(),
             Self::Recovery(error) => error.to_string(),
             Self::Config(invalid) => invalid.detail(),
-            Self::Interrupted => {
-                "the config check crashed before it gave a result; nothing was checked, and the vault may be sound".to_owned()
-            }
+            Self::Interrupted => "an approval's commit, the config check, or the entry to Ready with its listener rebuild \
+                                  ended without a result; the vault may be sound"
+                .to_owned(),
         }
     }
 
@@ -279,7 +284,7 @@ impl CheckFailure {
         failure
     }
 
-    /// The failure of a check whose task ended without a result, logged as every check failure is.
+    /// The failure of a step of Checking that ended without a result, logged as every check failure is.
     pub(crate) fn interrupted() -> Self {
         let failure = Self::Interrupted;
         log_failure(&failure);
