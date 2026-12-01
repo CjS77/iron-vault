@@ -912,11 +912,12 @@ pub enum ErrorCode {
     /// rule or the client's provider definition.
     CredentialInvalid = 21,
     /// `add`, `replace`, `rm`, `recipient add`, `recipient remove`, `login`: the vault write failed, or a check before
-    /// it could not be made, as when the host's account list cannot be read. `login`: the account record under the name
-    /// changed during the login, or one appeared before its code was redeemed. `recipient list`, `recipient add`,
-    /// `recipient remove`, `forget-machine`: the inventory check could not settle a staged recipient change, or did not
-    /// finish. `approver add`, `approver remove`: the approval state did not read back before any prompt, or the
-    /// approver change failed. When a change may have committed, the message says so.
+    /// it could not be made, as when `replace`, `rm` or a `login` over an account record cannot read the host's account
+    /// list. `login`: the account record under the name changed during the login, or one appeared before its code was
+    /// redeemed. `recipient list`, `recipient add`, `recipient remove`, `forget-machine`: the inventory check could not
+    /// settle a staged recipient change, or did not finish. `approver add`, `approver remove`: the approval state did
+    /// not read back before any prompt, or the approver change failed. When a change may have committed, the message
+    /// says so.
     VaultWriteFailed = 22,
     /// `replace`, `rm`: the manifest holds no credential of that name.
     UnknownCredential = 23,
