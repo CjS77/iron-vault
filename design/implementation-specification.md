@@ -60,7 +60,7 @@ Only the following follow-up work remains in this section:
 | Q-4: no TPM                              | Offer service-owned interactive passphrase unlock; retain independent recovery ([product spec §14](iron-vault-specification.md#14-recipients-startup-and-memory)) |
 | Q-5: reload                              | Restart or explicit signal; verify signature, counter, record restrictions, and config; stop proxying on failure ([product spec §12](iron-vault-specification.md#12-configuration-approval-and-reload))         |
 | Q-6: compressed responses                | Decompress, scrub, and recompress when required; do not depend on stripping Accept-Encoding alone ([product spec §11](iron-vault-specification.md#11-responses-redirects-and-scrubbing))                        |
-| Q-7: license                             | Release Iron Vault under Apache-2.0 ([§4](#4-license-and-design-references))                                                                                       |
+| Q-7: license                             | Release Iron Vault under MPL-2.0 ([§4](#4-license-and-design-references))                                                                                       |
 | Q-9: one approval flow                   | Use one versioned signature envelope for TPM, YubiKey, and software signers; keep the version in protected state ([product spec §12](iron-vault-specification.md#12-configuration-approval-and-reload))         |
 | Config approval retained                 | Retain it for grants and route policy while credential records independently restrict destinations ([product spec §6](iron-vault-specification.md#6-credential-records-and-configuration), [product spec §12](iron-vault-specification.md#12-configuration-approval-and-reload))             |
 | Touch policy without a device            | Refuse a config that requires touch when it is read; never silently downgrade ([product spec §6](iron-vault-specification.md#6-credential-records-and-configuration), [future spec §2.1](future-specifications.md#21-hardware-key-recipients-signers-and-touch-confirmation))                                        |
@@ -89,7 +89,7 @@ The product may release a narrower validated platform matrix and mark the remain
 
 ## 4. License and design references
 
-Release Iron Vault under Apache-2.0. Check the licenses of chosen dependencies, adapters, and bundled helpers before
+Release Iron Vault under MPL-2.0. Check the licenses of chosen dependencies, adapters, and bundled helpers before
 distribution. The comparison below records design references; it does not establish current feature parity,
 audited security, or verified interoperability with those projects.
 
