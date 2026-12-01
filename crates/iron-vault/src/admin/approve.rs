@@ -126,7 +126,7 @@ fn refused(end: ApprovalEnd) -> AdminResponse {
         ApprovalEnd::Denied | ApprovalEnd::PinDenied => ErrorCode::ApprovalDenied,
         ApprovalEnd::LockedOut { .. } => ErrorCode::TpmLockedOut,
         ApprovalEnd::Failed { .. } => ErrorCode::ApprovalFailed,
-        ApprovalEnd::NotActive { .. } => ErrorCode::CommittedNotActive,
+        ApprovalEnd::NotActive { .. } | ApprovalEnd::CommitInterrupted { .. } => ErrorCode::CommittedNotActive,
     };
     AdminResponse::Error {
         code,

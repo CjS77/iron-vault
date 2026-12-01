@@ -34,12 +34,15 @@
 //! uncommitted pending files.
 //!
 //! [`ApprovalReview::commit`] runs steps 2 to 6 under the context's mutex: reserve, sign and stage, then the admission
-//! pause, the commit and publish, then the config check that ends the pause in Ready or Unavailable. A task of its own
-//! owns the mutex guard and runs all of it; [`ApprovalReview::commit`] says what that guarantees.
+//! pause, the commit and publish, then the config check that ends the pause in Ready or Unavailable. A task of its own,
+//! the **transaction's task**, owns the mutex guard, makes every state transition and records every audit event;
+//! [`ApprovalReview::commit`] says what that guarantees. It runs each durable write in a blocking task
+//! ([`BlockingSteps`]), one after another: the reservation, the stage, then the commit with its publish. So requests
+//! and `ping` are answered during a write, while `status` waits for the mutex.
 //!
-//! The service-wide guard moves into that task too, so it is held until the transaction ends, whether or not the caller
-//! is dropped meanwhile. A caller dropped before `commit` takes the context mutex releases it with the review, and the
-//! task never starts.
+//! The transaction's task and each blocking task share the service-wide guard, so it is held until both have ended,
+//! even if the caller or the transaction's task is dropped meanwhile. A caller dropped before `commit` takes the
+//! context mutex releases it with the review, and the transaction's task never starts.
 
 mod accounts;
 
@@ -51,7 +54,7 @@ use iron_vault_store::{
     ApproverPublicKey, CommittedApproval, ConfigDigest, PendingConfig, PinnedApprover, PreparedApproval, SignError, SignatureAlgorithm,
     StoreFs, Vault, VaultIdentity,
 };
-use tokio::sync::OwnedMutexGuard;
+use tokio::sync::{Mutex, OwnedMutexGuard};
 
 use super::presence::ApproverCheck;
 use super::{
@@ -100,9 +103,9 @@ pub enum ApprovalEnd {
     },
     /// The approval cannot run: the approval state, the approver key or a write failed, and nothing was reserved.
     ///
-    /// One exception: when the task running steps 2 to 6 ends without a result (it panicked, or the runtime is
-    /// shutting down), a version may already be reserved or committed. The message says so, and the service is
-    /// Unavailable if it was Checking.
+    /// One exception: when the transaction's task, or the blocking task of the reservation or the stage, ends without a
+    /// result (it panicked, or the runtime is shutting down), a version may already be reserved or committed. The
+    /// message says so, and the service is Unavailable if it was Checking.
     #[error("the service cannot approve now: {0}")]
     Unavailable(String),
     /// A version was reserved, and so consumed, but nothing was committed; the active config is unchanged.
@@ -117,6 +120,15 @@ pub enum ApprovalEnd {
     #[error("version {version} was committed but is not active; the service is {state:?}")]
     NotActive {
         /// The committed version.
+        version: u64,
+        /// The state the service settled in.
+        state: ServiceState,
+    },
+    /// The task that commits and publishes the version ended without a result, so the version may have been committed.
+    /// It is handled as an uncertain commit that could not be settled.
+    #[error("the commit of version {version} did not finish, so it may be committed, but it is not active; the service is {state:?}")]
+    CommitInterrupted {
+        /// The version that may be committed.
         version: u64,
         /// The state the service settled in.
         state: ServiceState,
@@ -398,9 +410,14 @@ impl<F: StoreFs + Send + Sync + 'static> ApprovalReview<'_, F> {
     /// guard with it, and runs every step to its end, as [`ServiceContext::unlock`] does for a config check. Dropping
     /// this future after the commit therefore never leaves the service in Checking
     /// ([spec §15](../../../../design/iron-vault-specification.md#15-service-states-and-errors)): the task still
-    /// settles in Ready on the new config, or in Unavailable. A task that ends without a result fails closed through
-    /// its `SettleGuard`, and this call then answers [`ApprovalEnd::Unavailable`], whose message says a version may
-    /// be consumed or committed.
+    /// settles in Ready on the new config, or in Unavailable.
+    ///
+    /// If the blocking task that commits ends without a result, its write may have committed, so the approval ends as
+    /// an uncertain commit that could not be settled: Unavailable needing recovery, whichever state it started in, and
+    /// [`ApprovalEnd::CommitInterrupted`]. An earlier blocking task cannot have committed: the state is unchanged, and
+    /// this call answers [`ApprovalEnd::Unavailable`], whose message says a version may be consumed or committed. It
+    /// answers the same when the transaction's task itself ends without a result, which fails closed through its
+    /// `SettleGuard`.
     pub async fn commit<S: ApprovalSigner + Send + 'static>(
         self,
         approver: PinnedApprover,
@@ -424,9 +441,15 @@ impl<F: StoreFs + Send + Sync + 'static> ApprovalReview<'_, F> {
             ));
         };
         let (settler, mut guard) = (service.settler(), SettleGuard::new(inner, Arc::clone(&service.holder)));
+        let service_wide = Arc::new(service_wide);
         let transaction = Transaction {
             started,
-            identity,
+            steps: BlockingSteps {
+                identity,
+                locks: Arc::clone(&service.locks),
+                setup: Arc::clone(&service.setup),
+                service_wide: Arc::clone(&service_wide),
+            },
             pending,
             approval,
             summary,
@@ -435,24 +458,23 @@ impl<F: StoreFs + Send + Sync + 'static> ApprovalReview<'_, F> {
             signer,
         };
         let running = tokio::spawn(async move {
-            // Held until the task ends, so no other approval or vault write starts while this one settles.
+            // Held until the task ends, so no other approval or vault write starts while this one settles. The blocking
+            // tasks hold shares of it, so if this task is dropped during a write, the write still keeps it.
             let _service_wide = service_wide;
             settler.run_approval(&mut guard.inner, transaction).await
         });
         running.await.unwrap_or_else(|crashed| {
             log_task_crash("the approval transaction's task", &crashed);
-            Err(unavailable(
-                "the approval did not finish; a version may be consumed or committed, and the service is Unavailable if it was checking",
-            ))
+            Err(unfinished())
         })
     }
 }
 
 /// What the task that runs steps 2 to 6 owns: everything the transaction reads, so it can outlive the call that started
 /// it.
-struct Transaction<S> {
+struct Transaction<F, S> {
     started: ServiceState,
-    identity: Arc<VaultIdentity>,
+    steps: BlockingSteps<F>,
     pending: PendingConfig,
     approval: ApprovalState,
     summary: ApprovalSummary,
@@ -461,35 +483,133 @@ struct Transaction<S> {
     signer: S,
 }
 
+/// The transaction's handle on the approval state. It is owned, so the blocking tasks can pass it on from step to step,
+/// and a step that fails drops it, so the transaction can read the state that step left.
+type HeldApproval = OwnedMutexGuard<ApprovalState>;
+
+/// What the blocking tasks of steps 2 to 6 write through. Each task owns a clone, so its write keeps everything it
+/// needs even if the transaction's task is dropped meanwhile.
+///
+/// The fields are dropped in the order they are declared. The identity goes before the guard: a `lock` that was waiting
+/// for the service-wide lock would otherwise find the identity still held.
+struct BlockingSteps<F> {
+    identity: Arc<VaultIdentity>,
+    /// Keeps the locks on the state and config directories.
+    locks: Arc<ServiceLocks>,
+    setup: Arc<ServiceSetup<F>>,
+    /// A share of the service-wide lock's guard, which is released when the last share is dropped.
+    service_wide: Arc<OwnedMutexGuard<()>>,
+}
+
+impl<F> Clone for BlockingSteps<F> {
+    fn clone(&self) -> Self {
+        Self {
+            identity: Arc::clone(&self.identity),
+            locks: Arc::clone(&self.locks),
+            setup: Arc::clone(&self.setup),
+            service_wide: Arc::clone(&self.service_wide),
+        }
+    }
+}
+
+/// A blocking task ended without a result: its write may or may not be on disk.
+struct ResultLost;
+
+/// Why steps 2 to 4 prepared no approval. Nothing was committed.
+enum NotPrepared {
+    /// A step failed.
+    Failed(ApprovalError),
+    /// The reservation's task, or the stage's, ended without a result, so a version may be consumed.
+    Lost,
+}
+
+impl From<ApprovalError> for NotPrepared {
+    fn from(error: ApprovalError) -> Self {
+        Self::Failed(error)
+    }
+}
+
+impl From<ResultLost> for NotPrepared {
+    fn from(_: ResultLost) -> Self {
+        Self::Lost
+    }
+}
+
+impl<F: StoreFs + Send + Sync + 'static> BlockingSteps<F> {
+    /// Runs `step` on the blocking pool and logs a crash of it as `task`'s. Dropping this future does not stop a step
+    /// that has started.
+    async fn run<T: Send + 'static>(
+        &self,
+        task: &str,
+        step: impl FnOnce(&ApprovalStorage<'_, F>) -> T + Send + 'static,
+    ) -> Result<T, ResultLost> {
+        let held = self.clone();
+        let running = tokio::task::spawn_blocking(move || {
+            // Moves the whole value in, not its fields one by one, so that they are dropped in their declared order.
+            let held = held;
+            step(&approval_storage(&held.locks, &held.setup.fs, &held.identity))
+        });
+        running.await.map_err(|crashed| {
+            log_task_crash(task, &crashed);
+            ResultLost
+        })
+    }
+
+    /// Runs steps 2 to 4: reserve, sign and stage. The reservation is recorded before signing starts, so a signing
+    /// failure, or a crash while the signer waits for the owner, follows it in the log.
+    async fn reserve_and_sign<S: ApprovalSigner + Send + 'static>(
+        &self,
+        pending: PendingConfig,
+        approval: HeldApproval,
+        (approver, signer): (NamedApprover<'_>, S),
+    ) -> Result<PreparedApproval<HeldApproval>, NotPrepared> {
+        let reserved = self
+            .run("the approval reservation's task", move |storage| pending.reserve(storage, approval))
+            .await?
+            .inspect_err(record_uncertain_writes)?;
+        VersionReserved {
+            version: reserved.version(),
+            digest: reserved.digest(),
+            approver,
+        }
+        .emit();
+        let presigned = Presigned::sign(signer, reserved.payload()).await;
+        let staged = self.run("the approval stage's task", move |storage| reserved.sign(storage, presigned));
+        Ok(staged.await??)
+    }
+}
+
 impl<F: StoreFs + Send + Sync + 'static> Settler<F> {
     /// Runs steps 2 to 6 of `transaction` under `inner`, which the caller's task owns.
     async fn run_approval<S: ApprovalSigner + Send + 'static>(
         &self,
         inner: &mut Inner,
-        transaction: Transaction<S>,
+        transaction: Transaction<F, S>,
     ) -> Result<ApprovalResult, ApprovalEnd> {
         let Transaction {
             started,
-            identity,
+            steps,
             pending,
-            mut approval,
+            approval,
             summary,
             accounts,
             approver,
             signer,
         } = transaction;
         let named = NamedApprover::from(&approver);
-        let storage = approval_storage(&self.locks, &self.setup.fs, &identity);
         let digest = pending.digest();
-        let prepared = match reserve_and_sign(&storage, pending, &mut approval, (named, signer)).await {
+        let approval = Arc::new(Mutex::new(approval));
+        let held = Arc::clone(&approval).lock_owned().await;
+        let prepared = match steps.reserve_and_sign(pending, held, (named, signer)).await {
             Ok(prepared) => prepared,
-            Err(error) => {
+            Err(NotPrepared::Failed(error)) => {
                 // A reservation that took is consumed: `status` reports the counter as it now is.
                 if let Some(open) = &mut inner.open {
-                    open.approval = approval;
+                    open.approval = approval.lock().await.clone();
                 }
                 return Err(not_committed(error, digest));
             }
+            Err(NotPrepared::Lost) => return Err(unfinished()),
         };
         let approved = prepared.version();
         let version = approved.get();
@@ -501,13 +621,19 @@ impl<F: StoreFs + Send + Sync + 'static> Settler<F> {
                 cause: illegal.to_string(),
             })?;
         }
-        let committed = {
-            let pause = self.holder.pause();
-            prepared.commit(&storage, &pause)
+        let holder = Arc::clone(&self.holder);
+        let committing = steps.run("the approval commit's task", move |storage| {
+            // The holder already refuses, so this guard changes nothing: it is the proof the commit takes. Dropping it
+            // never reopens admission.
+            let paused = holder.pause();
+            prepared.commit(storage, &paused)
+        });
+        let Ok(committed) = committing.await else {
+            return Err(self.commit_interrupted(inner, started, approved));
         };
         record_commit(approved, &committed);
         let committed = committed.map(drop);
-        self.durable(inner, started, &identity, committed, digest).await?;
+        self.durable(inner, started, &steps.identity, committed, digest).await?;
         ApprovalCompleted {
             version: approved,
             digest,
@@ -515,7 +641,7 @@ impl<F: StoreFs + Send + Sync + 'static> Settler<F> {
             approver: named,
         }
         .emit();
-        match self.check_committed(inner, started, identity).await {
+        match self.check_committed(inner, started, Arc::clone(&steps.identity)).await {
             ServiceState::Ready => Ok(ApprovalResult {
                 version,
                 digest: *digest.as_bytes(),
@@ -538,8 +664,22 @@ impl<F: StoreFs + Send + Sync + 'static> Settler<F> {
         checked.unwrap_or_else(|illegal| illegal.state)
     }
 
-    /// Handles an uncertain commit that could not be settled: moves the service through Checking to Unavailable needing
-    /// recovery, from either start, and returns that state.
+    /// Ends an approval whose commit task ended without a result. Its write may have committed `version`, so this treats
+    /// it as an uncertain commit that could not be settled, and leaves the files in place for recovery.
+    ///
+    /// It is never a clean failure. From Unavailable, a clean failure would allow another approval, whose step 1 would
+    /// replace the pending config, and that can be the only copy of a committed config.
+    fn commit_interrupted(&self, inner: &mut Inner, started: ServiceState, version: ApprovalVersion) -> ApprovalEnd {
+        let state = self.recovery_needed(inner, started);
+        activation_failed(version, state, ActivationCause::CommitInterrupted);
+        ApprovalEnd::CommitInterrupted {
+            version: version.get(),
+            state,
+        }
+    }
+
+    /// Handles an uncertain commit that could not be settled, or whose result was lost: moves the service through Checking
+    /// to Unavailable needing recovery, from either start, and returns that state.
     fn recovery_needed(&self, inner: &mut Inner, started: ServiceState) -> ServiceState {
         if started != ServiceState::Ready {
             inner.open = None;
@@ -589,25 +729,6 @@ impl<F: StoreFs + Send + Sync + 'static> Settler<F> {
             }
         }
     }
-}
-
-/// Runs steps 2 to 4: reserve, sign and stage. The reservation is recorded before signing starts, so a signing failure,
-/// or a crash while the signer waits for the owner, follows it in the log.
-async fn reserve_and_sign<'s, F: StoreFs, S: ApprovalSigner + Send + 'static>(
-    storage: &ApprovalStorage<'_, F>,
-    pending: PendingConfig,
-    approval: &'s mut ApprovalState,
-    (approver, signer): (NamedApprover<'_>, S),
-) -> Result<PreparedApproval<'s>, ApprovalError> {
-    let reserved = pending.reserve(storage, approval).inspect_err(record_uncertain_writes)?;
-    VersionReserved {
-        version: reserved.version(),
-        digest: reserved.digest(),
-        approver,
-    }
-    .emit();
-    let presigned = Presigned::sign(signer, reserved.payload()).await;
-    reserved.sign(storage, presigned)
 }
 
 /// A signature made on the blocking pool, handed to step 3 as its signer.
@@ -685,17 +806,22 @@ fn not_committed(error: ApprovalError, digest: ConfigDigest) -> ApprovalEnd {
     }
 }
 
-/// Records that the committed `version` is not active: the service settled in `state`, for `cause`.
+/// Records that `version`, which was committed or may have been, is not active: the service settled in `state`, for `cause`.
 fn activation_failed(version: ApprovalVersion, state: ServiceState, cause: ActivationCause) {
     ActivationFailed { version, state, cause }.emit();
+}
+
+/// Ends an approval whose transaction's task ended without a result, or whose reservation or stage did.
+fn unfinished() -> ApprovalEnd {
+    unavailable("the approval did not finish; a version may be consumed or committed, and the service is Unavailable if it was checking")
 }
 
 fn unavailable(error: impl std::fmt::Display) -> ApprovalEnd {
     ApprovalEnd::Unavailable(error.to_string())
 }
 
-/// Builds the durable steps' storage over the context's locks and filesystem, for the review (step 1) and for the task
-/// that runs the rest.
+/// Builds the durable steps' storage over the context's locks and filesystem, for the review (step 1) and for the
+/// blocking tasks that run the rest.
 fn approval_storage<'s, F>(locks: &'s ServiceLocks, fs: &'s F, identity: &'s VaultIdentity) -> ApprovalStorage<'s, F> {
     ApprovalStorage {
         state_dir: &locks.state,

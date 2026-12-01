@@ -334,13 +334,15 @@ impl AuditEvent for ApprovalFailed<'_> {
     }
 }
 
-/// Why a committed approval is not active.
+/// Why an approval that was committed, or may have been, is not active.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActivationCause {
     /// The config check after the commit failed; its own `config.check-failed` record says why.
     CheckFailed,
     /// The commit's directory fsync failed and the write that settles it failed too.
     CommitUnsettled,
+    /// The task that commits and publishes ended without a result, so the version may not be committed.
+    CommitInterrupted,
 }
 
 impl ActivationCause {
@@ -348,14 +350,15 @@ impl ActivationCause {
         match self {
             Self::CheckFailed => "the config check after the commit failed; see config.check-failed",
             Self::CommitUnsettled => "the commit may not survive power loss and could not be settled",
+            Self::CommitInterrupted => "the commit did not finish, so the version may or may not be committed",
         }
     }
 }
 
-/// `config.activation-failed`: `version` is committed but not active; the service settled in `state`.
+/// `config.activation-failed`: `version` was committed, or may have been, but is not active; the service settled in `state`.
 #[derive(Debug, Clone, Copy)]
 pub struct ActivationFailed {
-    /// The committed version.
+    /// The version that was committed, or may have been.
     pub version: ApprovalVersion,
     /// The state the service settled in; its unavailable reason is recorded when it has one.
     pub state: ServiceState,
