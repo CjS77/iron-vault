@@ -2,8 +2,10 @@
 //! The `status` result: the status report and its field encoding
 //! ([admin protocol: `status`](../../../../../design/admin-protocol.md#status)).
 //!
-//! The report holds names, versions and fixed categories only. No type here can hold a secret value, a record digest or
-//! a permitted origin, so the response cannot leak one however it is built.
+//! No type here can hold a secret value or a record digest, so the response cannot leak one however it is built. In
+//! memory, the service's report does hold each loaded record's
+//! [`summary`](crate::standing::CredentialStanding::summary), with its permitted origins and any OAuth details. The
+//! encoded report leaves the summaries out, so a decoded report has none.
 
 use std::str::FromStr;
 

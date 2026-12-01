@@ -21,8 +21,9 @@ pub struct CredentialStanding {
     pub standing: Standing,
     /// The routes that cannot serve because of it, in name order; never a route unavailable only through a route fault.
     pub unavailable_routes: Vec<RouteName>,
-    /// The record's kind and permitted origins. `None` for a damaged record, whose origins cannot be trusted, and in a
-    /// status report, whose wire form leaves them out. A record that needs login or is unusable loaded, so it has them.
+    /// The record's kind, permitted origins and any OAuth details. `None` for a damaged record, whose origins cannot be
+    /// trusted, and in a status report decoded from its wire form, which leaves the summary out. The status report the
+    /// service holds in memory keeps it. A record that needs login or is unusable loaded, so it has one.
     pub summary: Option<RecordSummary>,
 }
 
