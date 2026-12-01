@@ -80,7 +80,10 @@ impl CredentialMaterial {
     pub fn check_origins(&self, origins: &BTreeSet<(Host, Port)>) -> Result<(), KindError> {
         match self {
             CredentialMaterial::OAuthClient(client) if client.provider().endpoint_origins() != *origins => Err(KindError::ClientOrigins),
-            _ => Ok(()),
+            CredentialMaterial::Static { .. }
+            | CredentialMaterial::Basic { .. }
+            | CredentialMaterial::OAuthClient(_)
+            | CredentialMaterial::OAuthAccount(_) => Ok(()),
         }
     }
 
