@@ -6,13 +6,14 @@ use secrecy::{ExposeSecret, SecretString};
 
 use super::*;
 use crate::fault_fs::{FaultFs, FsCall, FsOp};
+use crate::initialization::tests::assert_marker_durable_before_step_2;
 use crate::test_dir::TestDir;
 use crate::vault::tests::capture_logs;
 use crate::{
     ConfigDigest, OsFs, RecoveryKeySecret, StanzaKind, StateFileName, read_passphrase_envelope, recover_approval, stanza_kinds,
     unlock_with_passphrase,
 };
-use crate::{UnfinishedKind, durable_replace};
+use crate::{UnfinishedKind, WriteStep, durable_replace};
 
 /// The passphrase work factor the tests seal at, so a run does not spend seconds in scrypt.
 const TEST_WORK_FACTOR: u8 = 2;
@@ -391,10 +392,70 @@ fn a_step_failing_after_a_discard_still_names_the_discarded_files() {
     fail_finish_unlink(&dirs, &fs);
     assert!(dirs.init(&fs).unwrap_err().discarded().is_none());
     let expected = discarded(&dirs, &fs);
-    fs.fail_first(FsOp::Rename, io::ErrorKind::Other);
+    fs.fail_call(fs.trace().len() + identity_rename_after_discard(&dirs), io::ErrorKind::Other);
     let error = dirs.init(&fs).unwrap_err();
     assert_eq!(error.step(), InitStep::IdentityEnvelope);
     assert_eq!(error.discarded().map(|d| &d.files), Some(&expected));
+}
+
+/// Returns the call, counted from the start of an initialization that discards one that failed only at its commit point,
+/// that renames `identity.age` into place. The discard's marker write renames a file first.
+fn identity_rename_after_discard(dirs: &Dirs) -> usize {
+    let probe = dirs.fault_fs();
+    fail_finish_unlink(dirs, &probe);
+    dirs.init(&probe).unwrap_err();
+    let base = probe.trace().len();
+    dirs.init(&probe).unwrap();
+    probe.trace()[base..]
+        .iter()
+        .position(|call| matches!(call, FsCall::Rename { to, .. } if to.ends_with("identity.age")))
+        .unwrap()
+}
+
+/// The first marker's rename lands but its directory fsync fails, so the retry finds the marker and nothing to remove.
+#[test]
+fn a_retry_after_a_failed_marker_fsync_makes_the_marker_durable_before_step_2() {
+    let dirs = Dirs::new("init-marker-fsync");
+    let fs = dirs.fault_fs();
+    fs.fail_first(FsOp::SyncDir, io::ErrorKind::Other);
+    let error = dirs.init(&fs).unwrap_err();
+    assert_eq!(error.step(), InitStep::Begin);
+    assert_eq!(error.cause(), &marker_failure(WriteStep::SyncDir));
+    assert_eq!(dirs.read(&fs), InitializationState::Unfinished(UnfinishedKind::Initialization));
+    let base = fs.trace().len();
+    let initialized = dirs.init(&fs).unwrap();
+    assert!(initialized.discarded.is_some_and(|d| d.files.is_empty()));
+    let retry = fs.succeeded_since(base);
+    assert_marker_durable_before_step_2(&retry, dirs.state_dir.path(), UnfinishedKind::Initialization, ".identity.age");
+}
+
+/// The old marker stays, the discard's files are named, and the next initialization finishes.
+#[test]
+fn a_failed_marker_rewrite_fails_the_discard_step() {
+    let dirs = Dirs::new("init-marker-rewrite");
+    let fs = dirs.fault_fs();
+    durable_replace(&dirs.state, &fs, &StateFileName::unfinished_initialization(), b"").unwrap();
+    durable_replace(&dirs.state, &fs, &StateFileName::identity_envelope(), b"half written").unwrap();
+    fs.fail_first(FsOp::Rename, io::ErrorKind::Other);
+    let error = dirs.init(&fs).unwrap_err();
+    assert_eq!(error.step(), InitStep::Discard);
+    assert_eq!(error.cause(), &marker_failure(WriteStep::Rename));
+    assert_eq!(
+        error.discarded().map(|d| d.files.as_slice()),
+        Some(&["identity.age".to_owned()][..])
+    );
+    assert_eq!(fs.list_dir(dirs.state_dir.path()).unwrap(), ["init.unfinished", "lock"]);
+    assert_eq!(dirs.read(&fs), InitializationState::Unfinished(UnfinishedKind::Initialization));
+    let (result, secrets) = dirs.init_keeping(&fs);
+    assert_initialized(&dirs, &fs, &result.unwrap(), &secrets);
+}
+
+fn marker_failure(step: WriteStep) -> InitFailure {
+    InitFailure::State(InitStateError::State(WriteError::Io {
+        step,
+        file: StateFileName::unfinished_initialization(),
+        kind: io::ErrorKind::Other,
+    }))
 }
 
 /// The store reports the first approval to the service, which records its events; the store logs none of them.

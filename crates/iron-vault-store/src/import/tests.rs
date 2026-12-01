@@ -8,9 +8,10 @@ use super::*;
 use crate::export_snapshot::tests::Fixture;
 use crate::fault_fs::{FaultFs, FsCall, FsOp};
 use crate::import_check::tests::{Parts, verify_encoded};
+use crate::initialization::tests::assert_marker_durable_before_step_2;
 use crate::test_dir::TestDir;
 use crate::{
-    OsFs, RecipientSet, StanzaKind, UnfinishedKind, Vault, read_identity_envelope, read_recipient_inventory, stanza_kinds,
+    OsFs, RecipientSet, StanzaKind, UnfinishedKind, Vault, WriteStep, read_identity_envelope, read_recipient_inventory, stanza_kinds,
     unlock_with_passphrase, unwrap_identity, write_owner_lock,
 };
 
@@ -302,6 +303,54 @@ fn an_unfinished_import_is_discarded_first() {
     // config.toml, the three records, the two approver keys, and the five fixed state files an import writes.
     assert_eq!(discarded.files.len(), 1 + 3 + 2 + 5, "{discarded:?}");
     assert_opens(&dirs, &fs, &run, imported);
+}
+
+/// The first marker's rename lands but its directory fsync fails, so the retry finds the marker and nothing to remove.
+#[test]
+fn a_retry_after_a_failed_marker_fsync_makes_the_marker_durable_before_step_2() {
+    let (_fixture, encoded) = source();
+    let dirs = Dirs::new("import-marker-fsync");
+    let fs = dirs.fault_fs();
+    fs.fail_first(FsOp::SyncDir, io::ErrorKind::Other);
+    let error = dirs.import(&fs, &encoded).unwrap_err();
+    assert_eq!(error.step(), ImportStep::Begin);
+    assert_eq!(error.cause(), &marker_failure(WriteStep::SyncDir));
+    assert_eq!(dirs.read(&fs), InitializationState::Unfinished(UnfinishedKind::Import));
+    let base = fs.trace().len();
+    let imported = dirs.import(&fs, &encoded).unwrap();
+    assert!(imported.discarded.is_some_and(|d| d.files.is_empty()));
+    let retry = fs.succeeded_since(base);
+    assert_marker_durable_before_step_2(&retry, dirs.state_dir.path(), UnfinishedKind::Import, ".record-");
+}
+
+/// The old marker stays, the discard's files are named, and the next import finishes.
+#[test]
+fn a_failed_marker_rewrite_fails_the_discard_step() {
+    let (_fixture, encoded) = source();
+    let dirs = Dirs::new("import-marker-rewrite");
+    let fs = dirs.fault_fs();
+    durable_replace(&dirs.state, &fs, &StateFileName::unfinished_import(), b"").unwrap();
+    durable_replace(&dirs.state, &fs, &StateFileName::identity_envelope(), b"half written").unwrap();
+    fs.fail_first(FsOp::Rename, io::ErrorKind::Other);
+    let error = dirs.import(&fs, &encoded).unwrap_err();
+    assert_eq!(error.step(), ImportStep::Discard);
+    assert_eq!(error.cause(), &marker_failure(WriteStep::Rename));
+    assert_eq!(
+        error.discarded().map(|d| d.files.as_slice()),
+        Some(&["identity.age".to_owned()][..])
+    );
+    assert_eq!(dirs.names(&fs, dirs.state_dir.path()), ["import.unfinished", "lock"]);
+    assert_eq!(dirs.read(&fs), InitializationState::Unfinished(UnfinishedKind::Import));
+    let run = dirs.import_with(&fs, &encoded, None);
+    assert_opens(&dirs, &fs, &run, run.result.as_ref().unwrap());
+}
+
+fn marker_failure(step: WriteStep) -> ImportFailure {
+    ImportFailure::State(InitStateError::State(WriteError::Io {
+        step,
+        file: StateFileName::unfinished_import(),
+        kind: io::ErrorKind::Other,
+    }))
 }
 
 /// Power lost after step 5 created `.config.toml.tmp` and before its rename leaves that temp file behind, which the

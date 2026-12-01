@@ -13,8 +13,10 @@
 //! ```text
 //! step  InitStep            durable change
 //! ────  ──────────────────  ──────────────────────────────────────────────────────────────────────────────
-//!   -   Discard             an unfinished run's files; a leftover recovery.toml and locked-by-owner
-//!   1   Begin               init.unfinished                       a refusal here changes nothing
+//!   -   Discard             an unfinished run's files, then init.unfinished; or a leftover recovery.toml and
+//!                           locked-by-owner
+//!   1   Begin               init.unfinished, unless the discard   a refusal here changes nothing
+//!                           wrote it
 //!   2   IdentityEnvelope    identity.age, then recipients.age     each recipient must unwrap the vault identity
 //!   3   PassphraseEnvelope  operational.age
 //!   4   ApproverKey         approver-<approver ID>.age
@@ -59,10 +61,10 @@ pub use passphrases::{InitPassphrases, InitPassphrasesError, MIN_PASSPHRASE_CHAR
 /// Names one step of the write order, or the discard of an unfinished initialization that comes before step 1.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InitStep {
-    /// Removing the files an unfinished initialization wrote, or a leftover `recovery.toml` or `locked-by-owner` from an
-    /// Uninitialized directory.
+    /// Removing the files an unfinished initialization wrote, then writing `init.unfinished`; or removing a leftover
+    /// `recovery.toml` or `locked-by-owner` from an Uninitialized directory.
     Discard,
-    /// Step 1: writing `init.unfinished`, or refusing a directory `init` must not write to.
+    /// Step 1: writing `init.unfinished` in an Uninitialized directory, or refusing a directory `init` must not write to.
     Begin,
     /// Step 2: writing `identity.age`, proving each recipient unwraps it, and writing `recipients.age`.
     IdentityEnvelope,
@@ -355,7 +357,8 @@ fn begin(state: &StateDirLock, config: &ConfigDirLock, fs: &impl StoreFs) -> Res
         InitializationState::Unfinished(_)
     );
     begin_initialization(state, config, fs).map_err(|BeginError { cause, discarded }| InitError {
-        // Removing a leftover recovery check record or owner-lock file is part of the discard; a failed marker write is `Begin`.
+        // Removing a leftover recovery check record or owner-lock file is part of the discard, and so is the marker write after
+        // an unfinished run's files are removed. A marker write that fails from Uninitialized is `Begin`.
         step: if unfinished
             || matches!(
                 cause,

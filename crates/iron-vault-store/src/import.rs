@@ -85,10 +85,10 @@ impl fmt::Debug for ImportKeys {
 /// One step of the write order, or the discard of an unfinished vault that comes before step 1.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ImportStep {
-    /// Removing the files an unfinished initialization or import wrote, or a leftover `recovery.toml` or
-    /// `locked-by-owner` from an Uninitialized directory.
+    /// Removing the files an unfinished initialization or import wrote, then writing `import.unfinished`; or removing a
+    /// leftover `recovery.toml` or `locked-by-owner` from an Uninitialized directory.
     Discard,
-    /// Step 1: writing `import.unfinished`, or refusing a directory import must not write to.
+    /// Step 1: writing `import.unfinished` in an Uninitialized directory, or refusing a directory import must not write to.
     Begin,
     /// Step 2: writing every record file.
     Records,
@@ -302,7 +302,8 @@ fn begin(state: &StateDirLock, config: &ConfigDirLock, fs: &impl StoreFs) -> Res
         InitializationState::Unfinished(_)
     );
     begin_import(state, config, fs).map_err(|BeginError { cause, discarded }| {
-        // Removing a leftover recovery check record or owner-lock file is part of the discard; a failed marker write is `Begin`.
+        // Removing a leftover recovery check record or owner-lock file is part of the discard, and so is the marker write after
+        // an unfinished run's files are removed. A marker write that fails from Uninitialized is `Begin`.
         let leftover = matches!(
             cause,
             InitStateError::LeftoverRecoveryCheck(_) | InitStateError::LeftoverOwnerLock(_)

@@ -124,6 +124,40 @@ impl Dirs {
     }
 }
 
+/// Asserts that `calls`, one run's successful calls, write `kind`'s marker exactly once and fsync the state directory
+/// `dir` after its rename and before creating the next file, step 2's first, whose temp file's name starts with `step_2`.
+pub(crate) fn assert_marker_durable_before_step_2(calls: &[FsCall], dir: &Path, kind: UnfinishedKind, step_2: &str) {
+    let (temp, marker) = (dir.join(kind.marker().temp_name()), dir.join(kind.marker().as_str()));
+    let renames: Vec<_> = (0..calls.len())
+        .filter(|&i| matches!(&calls[i], FsCall::Rename { to, .. } if *to == marker))
+        .collect();
+    let [renamed] = renames[..] else {
+        panic!("{} renames to {}: {calls:?}", renames.len(), marker.display())
+    };
+    assert_eq!(
+        calls[renamed],
+        FsCall::Rename {
+            from: temp.clone(),
+            to: marker
+        }
+    );
+    let (first_write, created) = calls
+        .iter()
+        .enumerate()
+        .find_map(|(i, call)| match call {
+            FsCall::CreatePrivate(path) if *path != temp => Some((i, path)),
+            _ => None,
+        })
+        .unwrap();
+    assert!(
+        created.file_name().unwrap().to_string_lossy().starts_with(step_2),
+        "{}",
+        created.display()
+    );
+    let synced = renamed < first_write && calls[renamed..first_write].contains(&FsCall::SyncDir(dir.to_path_buf()));
+    assert!(synced, "no directory fsync between {renamed} and {first_write}: {calls:?}");
+}
+
 const PUBLISHED: usize = 8;
 const ONLY_CONFIG_PUBLISHED: usize = 9;
 const ONLY_SIGNATURE_PUBLISHED: usize = 10;

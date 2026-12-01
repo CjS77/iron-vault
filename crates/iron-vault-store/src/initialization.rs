@@ -236,10 +236,10 @@ pub fn ensure_initializable(
 /// - On Uninitialized, it durably removes a leftover `recovery.toml`, so the new vault does not inherit the old vault's
 ///   `last_checked`, and a stale owner-lock file, so the new vault can host-unlock. Then it durably writes an empty
 ///   `init.unfinished` and returns `None`. These removals are not audit events, so they are not reported.
-/// - On Unfinished, it durably removes every file the unfinished run wrote, in an order that never leaves a signature
-///   alone, and returns them for the `vault.init-discarded` or `migration.import-discarded` audit event. A discard
-///   that fails part-way names them on its error. An unfinished import's marker is removed last and `init.unfinished`
-///   written, so the caller always holds its own marker.
+/// - On Unfinished, it durably removes every file of the unfinished run that it finds, in an order that never leaves a
+///   signature alone, and returns them for the `vault.init-discarded` or `migration.import-discarded` audit event. A
+///   discard that fails part-way names them on its error. An unfinished import's marker is removed last. Then
+///   `init.unfinished` is durably written, even when it is already there.
 /// - On Initialized, Unfinished reset and Unrecognized, it refuses and changes nothing.
 pub fn begin_initialization(state: &StateDirLock, config: &ConfigDirLock, fs: &impl StoreFs) -> Result<Option<Discarded>, BeginError> {
     begin(state, config, fs, UnfinishedKind::Initialization)
@@ -632,9 +632,12 @@ fn removals(state: &StateDirLock, fs: &impl StoreFs, found: UnfinishedKind) -> R
 
 /// Removes what an unfinished `found` wrote, config files first, and stops at the first failure.
 ///
-/// The marker stays, so a crash part-way reads Unfinished again and the next run discards again. When `own`, the
-/// command's kind, differs from `found`, the discard ends by durably removing the other command's marker, which reads
-/// Uninitialized, and writing `own`'s. A crash between the two leaves Uninitialized, which either command starts from.
+/// The marker stays while the files are removed, so a discard that stops at one of them reads Unfinished and the next
+/// run discards again. When `own`, the command's kind, differs from `found`, the other command's marker is durably
+/// removed after the files. A process that ends then leaves Uninitialized, which either command starts from.
+///
+/// Once every removal has succeeded, `own`'s marker is durably written. It is written even when `found` is `own`: the
+/// run that left it may have failed at its directory fsync, and step 2 must not write a file until the marker is durable.
 ///
 /// Every file unlinked is named, on success and on failure alike. A failed directory fsync comes after its unlink, so
 /// that file is named too: it is gone now, though power loss may bring it back.
@@ -655,7 +658,7 @@ fn discard(
             }
             result
         });
-    let outcome = outcome.and_then(|()| if found == own { Ok(()) } else { write_marker(state, fs, own) });
+    let outcome = outcome.and_then(|()| write_marker(state, fs, own));
     let discarded = Discarded { kind: found, files };
     match outcome {
         Ok(()) => Ok(discarded),
@@ -706,4 +709,4 @@ fn state_removal(removed: Result<(), WriteError>) -> (bool, Result<(), InitState
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
