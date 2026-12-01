@@ -158,7 +158,7 @@ impl AuditEvent for ForgetChecked<'_> {
                 recipient = recipient.as_str(),
                 forget_outcome = "forgotten",
                 independence = "holds",
-                recovery = "verified",
+                recovery_path = "verified",
                 "retired machine's recipient is not enrolled",
             ),
             ForgetOutcome::Forgotten {
@@ -170,7 +170,7 @@ impl AuditEvent for ForgetChecked<'_> {
                 recipient = recipient.as_str(),
                 forget_outcome = "forgotten",
                 independence = if independence_holds { "holds" } else { "broken" },
-                recovery = if recovery_verified { "verified" } else { "unverified" },
+                recovery_path = if recovery_verified { "verified" } else { "unverified" },
                 "retired machine's recipient is not enrolled, with a warning",
             ),
         }

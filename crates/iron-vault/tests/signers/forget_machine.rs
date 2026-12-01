@@ -161,7 +161,7 @@ async fn a_removed_key_with_a_healthy_recovery_path_is_forgotten() {
             ours["level"].as_str(),
             ours["forget_outcome"].as_str(),
             ours["independence"].as_str(),
-            ours["recovery"].as_str()
+            ours["recovery_path"].as_str()
         ),
         (Some("INFO"), Some("forgotten"), Some("holds"), Some("verified"))
     );
@@ -193,7 +193,7 @@ fn assert_unverified_warning(logs: &common::approval_harness::Captured, key: &Re
         .find(|record| record["recipient"] == key.to_string().as_str())
         .unwrap();
     assert_eq!(
-        (ours["level"].as_str(), ours["recovery"].as_str()),
+        (ours["level"].as_str(), ours["recovery_path"].as_str()),
         (Some("WARN"), Some("unverified")),
         "{ours}"
     );

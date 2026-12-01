@@ -785,6 +785,29 @@ fn every_event_that_names_a_recipient_role_uses_its_snake_case_label() {
 }
 
 #[test]
+fn a_forgotten_key_records_whether_the_recovery_path_is_verified() {
+    let (_, key) = iron_vault_store::RecoveryKey::generate();
+    [
+        (true, true, "INFO", "verified"),
+        (false, true, "WARN", "verified"),
+        (true, false, "WARN", "unverified"),
+    ]
+    .into_iter()
+    .for_each(|(independence_holds, recovery_verified, level, label)| {
+        let checked = ForgetChecked {
+            recipient: &key,
+            outcome: ForgetOutcome::Forgotten {
+                independence_holds,
+                recovery_verified,
+            },
+        };
+        let record = record_of(checked, level, &["recipient", "forget_outcome", "independence", "recovery_path"]);
+        assert_eq!(record["recovery_path"], label, "{record}");
+        assert!(record.get("recovery").is_none(), "{record}");
+    });
+}
+
+#[test]
 fn a_removed_recipients_label_is_escaped() {
     let (_, key) = iron_vault_store::RecoveryKey::generate();
     let label = RecipientLabel::new("caf\u{e9} laptop").unwrap();
