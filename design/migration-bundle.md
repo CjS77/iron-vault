@@ -392,15 +392,15 @@ Notes on the steps:
   them are. The marker alone decides the state, so this order is for the reader of a crashed directory, not for
   correctness.
 - **Step 9 proves** every file the commit depends on is on disk and reads back as the bundle held it.
-- **If step 10's unlink fails and `import.unfinished` is not there,** the
-  [outcome is unknown](vault-initialization.md#failing-after-the-reveal).
+- **After any failure at step 10,** import ends with `import-failed` naming step 10, with the
+  [unknown-outcome advice](vault-initialization.md#failing-after-the-reveal), worded for `import`. If the unlink fails
+  and `import.unfinished` is not there, the vault can read Initialized.
 - **Step 10's failed directory fsync** comes after the unlink, as `init`'s does: the vault reads Initialized now and may
-  read Unfinished after a power loss. Import ends with `import-failed` naming step 10, with the
-  [unknown-outcome advice](vault-initialization.md#failing-after-the-reveal), worded for `import`. A marker that comes
-  back loses nothing. The vault holds only what the bundle holds, and the bundle and the source still exist, so the
-  owner runs `import` again, which discards and redoes it with a new recovery key. Once the owner has approved a config
-  on the destination, the marker cannot come back at all: `config approve` replaces `approval.age` durably, and that
-  fsync of the state directory makes the earlier unlink durable too.
+  read Unfinished after a power loss. A marker that comes back loses nothing. The vault holds only what the bundle
+  holds, and the bundle and the source still exist, so the owner runs `import` again, which discards and redoes it with
+  a new recovery key. Once the owner has approved a config on the destination, the marker cannot come back at all:
+  `config approve` replaces `approval.age` durably, and that fsync of the state directory makes the earlier unlink
+  durable too.
 
 ### Crash table
 
@@ -534,7 +534,7 @@ Four codes join the [admin protocol's table](admin-protocol.md#admin-response-er
 | `45` | `export-failed` | `export`: the snapshot checks found damage before any prompt; or the snapshot or the transfer failed after the authorization was consumed, a transfer deadline passed, or a `lock` cancelled it between frames; the message names the step and, for a file, its name and the error kind; no bundle was completed |
 | `46` | `bundle-invalid` | `import`: the bytes are not a migration bundle this version reads, exceed `MAX_BUNDLE_LEN`, or fail a check with the vault identity; the message names the rule or check, never a byte of the bundle; nothing was written |
 | `47` | `import-denied` | `import`: the export passphrase does not open the exported identity envelope; nothing was written |
-| `48` | `import-failed` | `import`: the host unlock flag was set and the service has no host unlock identity to enrol, raised before any prompt, so nothing was written; or the initialization state or the service clock could not be read, or the check of the bundle did not finish, and nothing was written; or a write failed, and the message names the step, says to run `import` again, which discards the vault only if it is Unfinished, and says to discard the recovery key shown. If step 10's unlink lands but its directory fsync fails, or the write's task ends without a result, the outcome is unknown, and the message says to keep the key. If step 10's unlink fails and `import.unfinished` is not there, the outcome is also unknown: the message says to discard the key, but the owner keeps it ([Failing after the reveal](vault-initialization.md#failing-after-the-reveal)) |
+| `48` | `import-failed` | `import`: the host unlock flag was set and the service has no host unlock identity to enrol, raised before any prompt, so nothing was written; or the initialization state or the service clock could not be read, or the check of the bundle did not finish, and nothing was written; or a write failed, and the message names the step, says to run `import` again, which first discards an unfinished vault if there is one, and says to discard the recovery key shown. After any failure at step 10, or if the write's task ends without a result, the outcome is unknown, and the message says to keep the key and run `import` again ([Failing after the reveal](vault-initialization.md#failing-after-the-reveal)) |
 
 Existing codes widen to the new commands: `busy` (6) and `wrong-state` (13) to both; `passphrase-rejected` (18) to
 both; `approver-set-invalid` (42) to `export`; `declined` (8), `already-initialized` (17) and `memory-unprotected` (27) to

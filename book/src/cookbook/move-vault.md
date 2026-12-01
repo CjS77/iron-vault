@@ -129,14 +129,18 @@ recovery key still open it. If it had TPM unlock, follow
   rule it failed. Nothing was written; export again from the source.
 - **`import-failed`.** The message names the cause or the failed step, or says that the write ended without a result.
   If a recovery key was shown, first read
-  [whether to keep it](../reference/errors.md#recovery-key-after-a-failed-init-or-import):
-  in one case you must keep it although the message says to discard it. Then fix the cause and run `import` again. It
-  discards an unfinished vault first, if there is one. If it answers `already-initialized`, nothing was changed.
+  [whether to keep it](../reference/errors.md#recovery-key-after-a-failed-init-or-import). Then fix the cause and run
+  `import` again. It discards an unfinished vault first, if there is one. If it answers `already-initialized`, nothing
+  was changed.
 - **`import` was killed or cancelled, or lost its connection.** If you had given `yes` (typed or on stdin),
   [keep the new recovery key](../reference/errors.md#recovery-key-after-a-failed-init-or-import) until you know whether
-  it works. If you hadn't, discard any new key it showed: that key opens nothing. Then run `iron-vault status`.
-    - If it shows `not initialized` or `import unfinished`, remove `vault.bundle.config.toml` if it is there, and run
-      `import` again. If that answers `busy`, the first `import` may still be writing: wait a few seconds and try again.
+  it works. If you hadn't, discard any new key it showed: that key opens nothing. If you can't tell, and no message says
+  to discard the key, keep it. Then run `iron-vault status`.
+    - If it shows `not initialized`, `initialization unfinished` or `import unfinished` (whichever command it names),
+      remove `vault.bundle.config.toml` if it is there, and run `import` again. If that answers `busy`, the first
+      `import` may still be writing: wait a few seconds and try again. If it answers `already-initialized`, run
+      `iron-vault status` again. If that shows `vault: locked`, follow the next steps with the key from the **first**
+      run. If the refused run showed its own new key, that key opens nothing.
     - If it shows `vault: locked`, there may be a vault, so run `iron-vault recovery check` with the new key before you
       rely on it:
         - **It passes:** if the service is Locked, unlock the vault as in step 4. Then run `iron-vault status`. If it
@@ -148,7 +152,9 @@ recovery key still open it. If it had TPM unlock, follow
           [service states](../reference/states.md#what-each-state-means). Run the check again once the service is Locked
           or Ready.
         - **Any other error:** follow
-          [the steps for a key you kept](../reference/errors.md#recovery-key-after-a-failed-init-or-import).
+          [the steps for a key you kept](../reference/errors.md#recovery-key-after-a-failed-init-or-import). If `import`
+          then says that `vault.bundle.config.toml` already exists, move it aside rather than deleting it, because it
+          may be the whole config.
     - Delete any `.iron-vault-import.*.partial` beside the bundle, and never approve one: it may be partial.
 - **No config copy was kept.** The import worked, and the warning says why there is no copy. Compare the BLAKE2b-256 of
   your own copy of the source's config with the digest that `import` printed, then approve that copy. If the warning
