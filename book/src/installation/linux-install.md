@@ -488,8 +488,11 @@ A release may also refuse a config that an earlier one approved. Then, once the 
 ## Uninstall and purge
 
 `sudo apt remove iron-vault` stops the service, stops and disables the listener instances, and removes the program. It
-keeps `/etc/iron-vault`, `/var/lib/iron-vault`, `/var/log/iron-vault`, the listener drop-ins and the `iron-vault` account,
-so a later install opens the same vault and starts Locked. Enable each listener socket unit again after reinstalling.
+keeps `/etc/iron-vault`, `/etc/iron-vault-host` (with any host unlock blob), `/var/lib/iron-vault`,
+`/var/log/iron-vault`, the listener drop-ins and the `iron-vault` and `iron-vault-tpm` accounts, so a later install
+finds the same vault. If TPM unlock is set up, a host unlock can open that vault when the service starts. Otherwise, or
+if the host unlock doesn't succeed, the service goes to Locked. Enable each listener socket unit again after
+reinstalling.
 
 Removing the package releases the listener ports, and the caller tokens stay valid for the reinstall. Stop your callers
 before `apt remove`. If any kept sending to a TCP listener while the package was removed, rotate their tokens as under
