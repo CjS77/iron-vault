@@ -98,9 +98,13 @@ the authorization value the helper uses.
   `PrivateTmp=yes`, `PrivateNetwork=yes`, `NoNewPrivileges=yes`, empty `CapabilityBoundingSet=`,
   `RestrictAddressFamilies=AF_UNIX`, `SystemCallFilter=@system-service`, `MemoryDenyWriteExecute=yes`, `LimitCORE=0`,
   `UMask=0077`, no writable path. It clears `PR_SET_DUMPABLE` and zeroizes the authorization value on drop.
-- **Deadlines.** The helper drops a connection whose request has not arrived within 5 seconds, and
-  `RuntimeMaxSec=30` ends an instance stuck in the TPM. The service waits at most 30 seconds for an answer and treats
-  silence as the helper being unavailable.
+- **Deadlines.** The helper drops a connection whose request has not arrived within 5 seconds. Once connected, the
+  service waits at most 30 seconds in each read or write on the socket, and treats a timeout as the helper being
+  unavailable. This does not limit the whole call to 30 seconds: sending the request takes at least one write, and
+  reading the answer's frame takes at least two reads, one for its length and one for its body. In a packaged install,
+  `RuntimeMaxSec=30` in the helper's unit ends a slow instance, such as one stuck in the TPM. A
+  [Compose host](docker-compose.md#the-helper-on-the-host) installs the same unit. Neither the service nor its container
+  sets that limit, so it does not apply to a helper started any other way.
 - **Test seam.** `--tcti <spec>` selects the TPM, default `device:/dev/tpmrm0`; the tests point it at `swtpm`
   ([Testing](#testing)). The unit never passes it.
 

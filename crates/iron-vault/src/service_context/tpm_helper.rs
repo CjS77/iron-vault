@@ -2,7 +2,7 @@
 //! Talks to the TPM signing helper
 //! ([TPM approval signer: Helper protocol](../../../../design/tpm-approval-signer.md#helper-protocol)), the separate
 //! process that reaches the TPM, so the service never does: one connection per request, one framed request and one
-//! framed response, with the helper's 30-second deadline.
+//! framed response. Each read or write on the socket has a 30-second timeout; the whole call does not.
 //!
 //! A [`HelperSession`] holds the owner's PIN until the first request derives the authorization value from it, then only
 //! the value, so the PIN is cleared as soon as the value exists.
@@ -29,7 +29,11 @@ pub(super) fn offered_socket(profile: DeploymentProfile) -> Option<PathBuf> {
     matches!(profile, DeploymentProfile::Protected | DeploymentProfile::Container).then(|| PathBuf::from(SIGNER_SOCKET))
 }
 
-/// How long the service waits for the helper before it reads silence as the helper being unavailable.
+/// How long the service waits in each read or write on the helper's socket before it treats the helper as unavailable.
+///
+/// It does not limit the whole call. Sending the request takes at least one write, and [`read_frame`] takes at least
+/// two reads, one for the length and one for the body, each with this timeout of its own. The connect comes before the
+/// timeouts are set. Where systemd starts the helper from its packaged unit, `RuntimeMaxSec=30` ends a slow instance.
 const DEADLINE: Duration = Duration::from_secs(30);
 
 /// The helper's answer, or the lack of one, named for the audit log's `tpm_status` field. Never owner input.
@@ -123,8 +127,8 @@ fn ask(socket: &Path, request: &Request) -> Result<Response, HelperError> {
 
 /// Has the helper at `socket` sign `message` with the key in `blob` under `auth`.
 ///
-/// Blocks until the helper answers or the deadline passes, so an async caller runs it on the blocking pool; the
-/// approval transaction's step 3 calls it directly, a moment after step 2 proved the same value.
+/// Blocks until the helper answers or the call fails, so an async caller runs it on the blocking pool. [`DEADLINE`]
+/// limits each read and write, so the whole call can take longer than that.
 pub(super) fn sign_message(
     socket: &Path,
     (auth, blob, pinned_key): (&TpmAuthValue, &TpmKeyBlob, &[u8; PUBLIC_KEY_LEN]),
