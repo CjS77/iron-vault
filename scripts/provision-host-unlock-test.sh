@@ -241,6 +241,10 @@ for release in debian-12 ubuntu-22.04; do
     out=$(run "$release" --server --accept-physical-access); rc=$?
     check "$release stops, naming the supported and allowed releases" 1 $rc "$out" no \
         "supported on Ubuntu 26.04 LTS and allowed on Ubuntu 24.04 LTS"
+    grep -q "Nothing was changed: a host unlock set up earlier may still open the vault when the service starts." <<<"$out" \
+        || { echo "FAIL $release: the helper does not say an earlier host unlock may still work: $out"; status=1; }
+    grep -q "If the service is Locked, run 'iron-vault unlock', or 'iron-vault unlock --recovery' with the recovery key." <<<"$out" \
+        || { echo "FAIL $release: the helper does not say how to unlock: $out"; status=1; }
     [ ! -e "$work/host" ] || { echo "FAIL $release: the helper created its directory"; status=1; }
 done
 

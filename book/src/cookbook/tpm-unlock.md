@@ -27,7 +27,8 @@ Before you start:
   Locked. Unlock with the passphrase, then provision again (see
   [before a Secure Boot key or firmware update](../installation/linux-install.md#before-a-secure-boot-key-or-firmware-update)).
 - **Ubuntu 26.04 LTS; also runs on 24.04.** On 24.04 the provisioning helper notes that no release check runs there.
-  Elsewhere the helper stops and the service starts Locked.
+  Elsewhere the helper stops and changes nothing. A host unlock set up earlier may still open the vault when the
+  service starts. If the service is Locked, run `unlock`, or `unlock --recovery` with the recovery key.
 
 ## Prerequisites
 

@@ -87,7 +87,9 @@ check_release() {
     local found
     found=$(os_release_field PRETTY_NAME)
     die "TPM unlock is supported on $SUPPORTED_NAME and allowed on $ALLOWED_NAME;" \
-        "this machine runs ${found:-an unknown release}. The service still starts Locked and waits for 'iron-vault unlock'."
+        "this machine runs ${found:-an unknown release}. Nothing was changed: a host unlock set up earlier may still open the vault" \
+        "when the service starts. If the service is Locked, run 'iron-vault unlock', or 'iron-vault unlock --recovery' with the" \
+        "recovery key."
 }
 
 check_host() {

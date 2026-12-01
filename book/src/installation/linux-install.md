@@ -268,7 +268,8 @@ keys failed in the script because of files left by earlier checks, then passed b
 
 **What it needs.** Ubuntu 26.04 LTS, the supported release, where its release checks run. It also runs on Ubuntu 24.04 LTS:
 there the provisioning helper goes ahead after a notice that no release check runs on 24.04. On any other release the helper
-stops, and the service starts Locked and waits for `iron-vault unlock`, as it does without TPM unlock. It also needs a TPM 2.0,
+stops and changes nothing. A host unlock set up earlier may still open the vault when the service starts. If the service is
+Locked, run `iron-vault unlock`, or `iron-vault unlock --recovery` with the recovery key. TPM unlock also needs a TPM 2.0,
 Secure Boot on (the seal is bound to PCR 7, which records the Secure Boot policy) and `age-keygen` (Ubuntu package `age`). **TPM
 unlock has no PIN in v0** (the [TPM approver](#tpm-approval-signer) has one). A laptop gets its second secret from full-disk
 encryption instead, as below.

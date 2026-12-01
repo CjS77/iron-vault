@@ -111,8 +111,9 @@ A separate oneshot unit fails on its own. The service still starts, and with no 
   it. Ubuntu 26.04 LTS is the supported release.` No release check runs on it; the v255 analysis in this document is
   its basis.
 
-On any other release the helper stops, naming 26.04 as supported and 24.04 as allowed, so the machine waits Locked for
-passphrase `unlock` as before. Debian 12 ships systemd 252, which handles the storage root key differently, and has no
+On any other release the helper stops, naming 26.04 as supported and 24.04 as allowed, and changes nothing. A host
+unlock set up earlier may still open the vault when the service starts. If the service is Locked, the owner runs
+`unlock` or `unlock --recovery`. Debian 12 ships systemd 252, which handles the storage root key differently, and has no
 evidence. The 2026-11-11 decision supported 24.04 alone; the Compose host unlock check passing on Ubuntu 26.04.1 with
 systemd 259 ([evidence](evidence/compose-unlock-check-2026-11-26.md)) moved support to 26.04.
 
