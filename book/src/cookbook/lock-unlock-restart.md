@@ -146,14 +146,17 @@ HTTP/1.1 200 OK
 
 ## A lock survives a restart
 
-After `lock`, a restart, crash or reboot leaves the service Locked until a passphrase `unlock` or `unlock --recovery`,
-even with a host unlock (Docker Compose, or [TPM unlock](tpm-unlock.md)). The log has
-`vault.host-unlock` with `host_unlock_outcome` `owner_locked`. The [owner-lock file](../reference/files.md#the-state-directory) holds this state.
+`lock` writes the [owner-lock file](../reference/files.md#the-state-directory). While the file is there, a service that
+starts after a restart, crash or reboot goes to Locked, even with a host unlock (Docker Compose, or [TPM
+unlock](tpm-unlock.md)) set up. The log then has `vault.host-unlock` with `host_unlock_outcome` `owner_locked`, except
+in development mode, which tries no host unlock. Once a passphrase `unlock` or `unlock --recovery` opens the vault, it
+tries to remove the file, and warns if that fails.
 
 ## In a protected install
 
-Run the commands through `sudo`, and restart with `sudo systemctl restart iron-vault`. After every restart or package
-upgrade, run `sudo iron-vault unlock`, unless [TPM unlock](tpm-unlock.md) is set up.
+Run the commands through `sudo`, and restart with `sudo systemctl restart iron-vault`. After a restart or package
+upgrade, run `sudo iron-vault unlock` if the service is Locked. With [TPM unlock](tpm-unlock.md) set up, a host unlock
+usually opens the vault instead.
 
 ## What can go wrong
 

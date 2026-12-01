@@ -95,11 +95,13 @@ Build the new package, then:
 
 ```sh
 sudo apt install ./target/debian/iron-vault_*.deb
-sudo iron-vault unlock
+sudo iron-vault unlock                                     # if the service is Locked
 ```
 
-The service restarts Locked; requests get `503` with reason `locked` until you unlock. See [Upgrade](../installation/linux-install.md#upgrade), and [Uninstall and purge](../installation/linux-install.md#uninstall-and-purge)
-for removing it.
+The upgrade restarts the service. Unless a host unlock ([TPM unlock](tpm-unlock.md)) opens the vault, it goes to Locked,
+and requests get `503` with reason `locked` until you unlock it. See
+[Upgrade](../installation/linux-install.md#upgrade), and [Uninstall and
+purge](../installation/linux-install.md#uninstall-and-purge) for removing it.
 
 ## What can go wrong
 

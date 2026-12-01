@@ -5,7 +5,7 @@ output is shown. Every command comes from the [TPM unlock section](../installati
 Linux install guide.*
 
 Make a protected Linux install reach Ready after a reboot with no `iron-vault unlock`, from a key that `systemd-creds`
-seals to the machine's TPM. The vault passphrase and recovery key still work.
+seals to the machine's TPM. It replaces neither the vault passphrase nor the recovery key.
 
 TPM unlock's release check was recorded as met on 2026-11-27, using a TPM emulator ([script
 run](../../../design/evidence/tpm-unlock-check-2026-11-26.md), then [lockout recovery and power
@@ -23,7 +23,8 @@ Before you start:
 
 - **There is no TPM PIN.** Anyone who can boot the machine into a trusted image can start the vault. On a laptop, use
   `--portable` with a disk encrypted under a pre-boot secret.
-- **A Secure Boot update ends it.** The service starts Locked; unlock with the passphrase, then provision again (see
+- **A Secure Boot update ends it.** If the update changes PCR 7, the next boot's unseal fails and the service goes to
+  Locked. Unlock with the passphrase, then provision again (see
   [before a Secure Boot key or firmware update](../installation/linux-install.md#before-a-secure-boot-key-or-firmware-update)).
 - **Ubuntu 26.04 LTS; also runs on 24.04.** On 24.04 the provisioning helper notes that no release check runs there.
   Elsewhere the helper stops and the service starts Locked.
@@ -91,14 +92,17 @@ host unlock: unlocked
 
 ## What can go wrong
 
-- **`host unlock: unseal_failed`.** The TPM would not unseal the key, as after a Secure Boot or firmware update. Type the
-  passphrase with `sudo iron-vault unlock`, then follow
-  [After the update](../installation/linux-install.md#after-the-update). If the handoff unit's journal
-  (`journalctl -b -u iron-vault-host-unlock.service`) shows `ErrorCode (0x00000921)` and `No locks available` instead,
-  the TPM is in lockout: don't provision again, see
-  [A TPM in lockout](../installation/linux-install.md#other-things-to-know).
-- **`host unlock: absent`.** No blob, or the handoff unit did not run. Check `systemctl status iron-vault-host-unlock.service`
-  and that `/etc/iron-vault-host/host-unlock.cred` exists.
+- **`host unlock: unseal_failed`.** The handoff unit failed, so there was no handoff. Its journal
+  (`journalctl -b -u iron-vault-host-unlock.service`) usually says why:
+    - The TPM would not unseal the key, as after a Secure Boot or firmware update: open the vault with
+      `sudo iron-vault unlock`, or with `sudo iron-vault unlock --recovery` if you forgot the vault passphrase. Then
+      follow [After the update](../installation/linux-install.md#after-the-update).
+    - `ErrorCode (0x00000921)` and `No locks available`: the TPM is in lockout. Don't provision again, see
+      [A TPM in lockout](../installation/linux-install.md#other-things-to-know).
+    - Anything else, such as a failed mount: fix it, then restart the service, which starts the failed unit again.
+- **`host unlock: absent`.** The service found neither a handoff nor the unseal-failure file. For example, there is no
+  blob, or the handoff unit did not run or was stopped. Check `systemctl status iron-vault-host-unlock.service` and that
+  `/etc/iron-vault-host/host-unlock.cred` exists.
 - **`host unlock: refused`.** The host unlock did not open the vault. The `vault.host-unlock` record in the
   [audit log](../reference/audit-log.md#service-and-lock-state) has the `refusal`, and
   [files and locations](../reference/files.md#host-unlock-handoff) says what each one means. Fix the cause and restart
@@ -106,8 +110,8 @@ host unlock: unlocked
   `not_initialized`, when it would be refused. `untrusted` can also mean the handoff changed while
   the service was opening it, as when the handoff unit is restarted by hand while the service starts. If so, let the
   unit finish before you restart the service.
-- **`host unlock: owner_locked`.** An earlier `lock`, or a `reset` that stopped early, left the owner-lock file. A
-  passphrase `unlock` or `unlock --recovery` removes it
+- **`host unlock: owner_locked`.** An earlier `lock`, or a `reset` that stopped early, left the owner-lock file, or the
+  service couldn't check for it. A passphrase `unlock` or `unlock --recovery` removes the file
   ([lock, unlock and restart](lock-unlock-restart.md#a-lock-survives-a-restart)). If `status` shows `reset unfinished`,
   both are refused: [run `reset` again](reset-vault.md#what-can-go-wrong).
 - **The helper fails with an error from `systemd-creds`.** Another operating system may have set the TPM's owner password.

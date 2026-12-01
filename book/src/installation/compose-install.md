@@ -174,7 +174,8 @@ findmnt /run/iron-vault-unlock        # a ramfs
 ```
 
 The unit mounts a ramfs on `/run/iron-vault-unlock` and installs the identity there for the service account. It runs
-before Docker at every boot. If it fails, Docker still starts and the service waits Locked.
+before Docker at every boot. If it fails, Docker still starts, and the service usually finds no handoff and goes to
+Locked.
 
 ### 6. Make the certificates
 
@@ -441,14 +442,14 @@ only root can open it. Even a login that got through would be refused, because t
 
 ## Restarts and reboots
 
-- **A restart of the service container**, by hand or after a crash (`restart: unless-stopped`), reads the handoff
-  again, and the service comes back Ready with no one present.
+- **A restart of the service container**, by hand or after a crash (`restart: unless-stopped`), tries another host
+  unlock. The unlock unit's handoff is usually still there, so the service comes back Ready with no one present.
 - **A reboot of the host** runs the unlock unit before Docker starts, then Docker starts the stack, and the service
-  reads the handoff. Check with `sudo iron-vault status` once it is up.
-- **`lock`** holds until a passphrase `sudo iron-vault unlock` or `sudo iron-vault unlock --recovery`, across a crash, a
-  restart of the container and a reboot: it leaves an empty file, `locked-by-owner`, in the state volume, and a service that
-  finds it does not read the handoff. Whoever controls the runtime can still delete that file, so this protects your lock from a crash, not from
-  the runtime's administrator.
+  tries a host unlock. Check with `sudo iron-vault status` once it is up.
+- **`lock`** writes an empty file, `locked-by-owner`, in the state volume. While it is there, a service that starts
+  after a crash, a restart of the container or a reboot does not read the handoff and goes to Locked. A passphrase
+  `sudo iron-vault unlock` or `sudo iron-vault unlock --recovery` removes the file. Whoever controls the runtime can
+  still delete that file, so this protects your lock from a crash, not from the runtime's administrator.
 - **If the handoff is missing or refused**, the service goes to Locked. `sudo iron-vault unlock` with the vault
   passphrase is still offered when the vault is initialized, memory is locked and the passphrase attempt limit allows
   it. A failed host unlock does not count toward that limit. The outcome is in the `vault.host-unlock` record of the
@@ -459,7 +460,8 @@ only root can open it. Even a login that got through would be refused, because t
 ## A lost TPM, or a cleared credential
 
 The host unlock identity lives only sealed to this host's TPM. It is lost with the TPM, the motherboard, a TPM clear, or
-a change to Secure Boot's policy (PCR 7). Then the stack starts Locked, and the vault is intact.
+a change to Secure Boot's policy (PCR 7). The next unseal then fails, and the service usually starts with no handoff and
+goes to Locked. The vault passphrase and recovery key don't depend on the TPM.
 
 A TPM approver on the same TPM is lost with a clear or a new board too, though not with a Secure Boot change. Replace it
 through your software approver, as [Approve with a TPM PIN](#enrol-and-use-it) says.
@@ -545,7 +547,8 @@ sudo docker compose -f /etc/iron-vault-host/compose.yaml down
 ```
 
 To retire the host unlock, stop and disable the handoff unit, remove the credential, then remove its recipient with
-`recipient remove` while the stack still runs. The service keeps working through the passphrase.
+`recipient remove` while the stack still runs. From its next start, the service goes to Locked until `unlock` or
+`unlock --recovery` opens the vault.
 
 To retire a TPM approver, `approver remove` it while the stack runs, then remove the helper:
 

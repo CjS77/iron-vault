@@ -106,7 +106,7 @@ Run the `sudo` commands from `alice`'s terminal.
 
 Follow [linux-install.md](linux-install.md#before-you-install) to harden `sudo` and check that swap is encrypted, then
 install the `.deb`. The package creates the `iron-vault` account and its private directories, and installs Iron Vault as
-a system service that starts at boot, Locked:
+a system service that starts at boot:
 
 | Path                         | Owner        | Who else can get in                                |
 |------------------------------|--------------|----------------------------------------------------|
@@ -122,7 +122,8 @@ sudo iron-vault init
 
 This creates the encryption keys, asks you to choose a vault passphrase and an approval passphrase, and shows you a
 **recovery key** once. Write the recovery key down or store it in your password manager: it is how you get back in if you
-forget the vault passphrase. Then unlock the vault, which you do again after every restart or upgrade:
+forget the vault passphrase. Then unlock the vault. Unlock it again whenever a restart or upgrade leaves the
+service Locked:
 
 ```sh
 sudo iron-vault unlock

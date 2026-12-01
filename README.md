@@ -68,8 +68,8 @@ Done in v0:
   warns when the recovery path is not verified, and prints the steps to delete the machine's sealed unlock credential and
   clear its TPM only if nothing else uses it. It runs nothing itself. See the [recipe](book/src/cookbook/forget-machine.md).
 - **TPM unlock (Ubuntu 26.04; also runs on 24.04):** a protected Linux install can open its vault at boot from an identity that
-  `systemd-creds` seals to the machine's TPM and Secure Boot policy, with the vault passphrase and recovery key still
-  working. v0 has no TPM PIN: a laptop relies on a full-disk-encryption pre-boot secret that the provisioning helper
+  `systemd-creds` seals to the machine's TPM and Secure Boot policy, without replacing the vault passphrase or recovery
+  key. v0 has no TPM PIN: a laptop relies on a full-disk-encryption pre-boot secret that the provisioning helper
   checks once, and a Secure Boot update ends unattended unlock until you provision again. TPM unlock's release check was
   recorded as met on 2026-11-27, using a TPM emulator ([script run](design/evidence/tpm-unlock-check-2026-11-26.md),
   then [lockout recovery and power loss](design/evidence/tpm-unlock-check-2026-11-27-swtpm.md)) and [one Ubuntu 26.04.1
@@ -170,8 +170,8 @@ sudo iron-vault unlock
 
 The [installation guide](book/src/installation/linux-install.md) covers what the protection depends on: `sudo` credential caching and a
 second factor, encrypted swap and hibernation storage. It also covers adding a TCP listener, upgrading (the service
-restarts Locked, so run `unlock` again, unless TPM unlock is set up), and uninstalling and purging (the vault is kept unless you say otherwise). The
-[multi-user guide](book/src/installation/multiuser-linux.md) shows a complete setup.
+restarts, so run `unlock` if it is Locked afterwards), and uninstalling and purging (the vault is kept unless you say
+otherwise). The [multi-user guide](book/src/installation/multiuser-linux.md) shows a complete setup.
 
 ## Quickstart
 

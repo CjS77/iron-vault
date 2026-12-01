@@ -197,7 +197,7 @@ non-loopback address also needs `tls_certificate` and `tls_key` in the config.
    sudo systemctl stop 'iron-vault-listener@*.socket' iron-vault.service
    sudo systemctl start iron-vault-listener@loopback.socket   # one line for each socket the list showed, the new one included
    sudo systemctl start iron-vault
-   sudo iron-vault unlock
+   sudo iron-vault unlock                                     # if the service is Locked
    ```
 
    List before you stop: a stopped instance may be unloaded, and a glob passed to `start` then matches nothing. A
@@ -226,9 +226,9 @@ sending, rotate their tokens as under [Stop the service](#stop-the-service).
 ## Stop the service
 
 `sudo systemctl stop iron-vault` stops the service only until a caller connects. systemd keeps listening on each
-listener socket and starts the service again on the next connection. It comes back Locked, so no credential is exposed,
-but it is running. If you stop it during an incident, for example because you suspect a caller was compromised, stop
-the listener sockets with it:
+listener socket and starts the service again on the next connection. It goes to Locked unless a host unlock ([TPM
+unlock](#tpm-unlock)) opens the vault. If one does, the service can reach Ready and serve requests again. If you stop it
+during an incident, for example because you suspect a caller was compromised, stop the listener sockets with it:
 
 ```sh
 sudo systemctl stop 'iron-vault-listener@*.socket' iron-vault.service
@@ -240,19 +240,20 @@ sending while the ports were free, issue new caller tokens for the callers on TC
 [`iron-vault caller-token`](../reference/cli.md#iron-vault-caller-token) and approve a config with their new
 `token_hash` lines.
 
-To start it again, start each listener socket, then the service, and unlock it:
+To start it again, start each listener socket, then the service, and unlock it if it is Locked:
 
 ```sh
 sudo systemctl start iron-vault-listener@loopback.socket
 sudo systemctl start iron-vault
-sudo iron-vault unlock
+sudo iron-vault unlock                                     # if the service is Locked
 ```
 
 ## TPM unlock
 
-TPM unlock lets the service open the vault at boot with no one typing a passphrase. The vault passphrase and the offline
-recovery key keep working: TPM unlock adds a way in and replaces none. It is optional. For a walk-through that ends in a reboot
-that reaches Ready, see the [recipe](../cookbook/tpm-unlock.md). The design is [tpm-unlock.md](../../../design/tpm-unlock.md).
+TPM unlock lets the service open the vault at boot with no one typing a passphrase. It adds a way in, and replaces
+neither the vault passphrase nor the offline recovery key. It is optional. For a walk-through that ends in a reboot that
+reaches Ready, see the [recipe](../cookbook/tpm-unlock.md). The design is
+[tpm-unlock.md](../../../design/tpm-unlock.md).
 
 TPM unlock's release check was recorded as met on 2026-11-27, using a TPM emulator ([script
 run](../../../design/evidence/tpm-unlock-check-2026-11-26.md), then [lockout recovery and power
@@ -344,29 +345,32 @@ sudo systemctl restart iron-vault
 sudo iron-vault status        # service: ready, host unlock: unlocked
 ```
 
-`lock` still wins: a service its owner locked stays Locked across a crash, a restart and a reboot until a passphrase
-`unlock` or `unlock --recovery` ([lock, unlock and restart](../cookbook/lock-unlock-restart.md#a-lock-survives-a-restart)).
+`lock` still wins while the owner-lock file it leaves is there: after a crash, a restart or a reboot, the service skips
+host unlock and goes to Locked. A passphrase `unlock` or `unlock --recovery` removes the file
+([lock, unlock and restart](../cookbook/lock-unlock-restart.md#a-lock-survives-a-restart)).
 
 ### Before a Secure Boot key or firmware update
 
-These change PCR 7, and the blob no longer unseals: a change to the Secure Boot keys or databases (PK, KEK, `db`, `dbx`),
-turning Secure Boot on or off, a change to the certificate that verifies the boot chain, shim's `MokSBState` or SBAT level,
-and an option ROM the firmware verifies against a different `db` entry. Treat a firmware update as one unless the
-vendor says it leaves the Secure Boot variables alone. `dbx` and KEK updates arrive routinely through `fwupd` and
-distribution updates. **Unattended unlock does not survive them**, and a server that applies them unattended needs someone
-to type the passphrase afterwards, or should hold them for a maintenance window. The vault is not stranded: the service
-starts Locked and `unlock` and the recovery key work as before.
+These change PCR 7, and the blob no longer unseals: a change to the Secure Boot keys or databases (PK, KEK, `db`,
+`dbx`), turning Secure Boot on or off, a change to the certificate that verifies the boot chain, shim's `MokSBState` or
+SBAT level, and an option ROM the firmware verifies against a different `db` entry. Treat a firmware update as one
+unless the vendor says it leaves the Secure Boot variables alone. `dbx` and KEK updates arrive routinely through `fwupd`
+and distribution updates. **Unattended unlock does not survive them**, and a server that applies them unattended needs
+someone to unlock the vault afterwards, or should hold them for a maintenance window. The vault is not stranded: the
+vault passphrase and recovery key don't depend on the TPM. The service goes to Locked, where `unlock` or
+`unlock --recovery` can open the vault, within [their usual limits](../reference/files.md#host-unlock-handoff).
 
 Before the update:
 
 1. Run `sudo iron-vault recovery check` with the offline recovery key, to prove a way in that does not need the TPM.
 2. Confirm that whoever holds the vault passphrase can reach the machine after the reboot.
-3. Schedule it for a window in which callers can do without the vault until the passphrase is typed.
+3. Schedule it for a window in which callers can do without the vault until it is unlocked.
 
 ### After the update
 
-After the reboot the service is Locked, `sudo iron-vault status` says `host unlock: unseal_failed`, and the audit log has
-`vault.host-unlock` with `host_unlock_outcome` `unseal_failed`.
+If the update changed PCR 7, the service is Locked after the reboot. Usually `sudo iron-vault status` says
+`host unlock: unseal_failed`, and the audit log has `vault.host-unlock` with `host_unlock_outcome` `unseal_failed`. For
+any other outcome, see [what can go wrong](../cookbook/tpm-unlock.md#what-can-go-wrong) first.
 
 1. `sudo iron-vault unlock` with the vault passphrase.
 2. Move the old blob aside and provision a new identity (see [Replace the identity](#replace-the-identity)). The helper
@@ -395,32 +399,32 @@ recipient whose identity the handoff currently holds, so if it refuses, you name
 1. `sudo systemctl stop iron-vault-host-unlock.service`
 2. `sudo rm /etc/iron-vault-host/host-unlock.cred`
 3. `sudo iron-vault recipient remove <age1…>` for the `host-unlock` recipient.
-4. `sudo systemctl restart iron-vault`: the service starts Locked, with `host unlock: absent`.
+4. `sudo systemctl restart iron-vault`: the service goes to Locked, usually with `host unlock: absent`.
 
 A copy of the blob in a backup still opens on this TPM at this PCR 7. To retire the whole machine, see
 [Retire a machine](../cookbook/forget-machine.md).
 
 ### Other things to know
 
-- **A distribution upgrade.** `systemd-creds` changes how it binds to the TPM between releases, and whether a blob sealed on
-  one release unseals after an upgrade to the next has not been checked. Have the vault passphrase at hand: a failure reads
-  `unseal_failed`, and the steps above replace the identity.
+- **A distribution upgrade.** `systemd-creds` changes how it binds to the TPM between releases, and whether a blob
+  sealed on one release unseals after an upgrade to the next has not been checked. Have the vault passphrase at hand: a
+  failure usually shows as `unseal_failed`, and the steps above replace the identity.
 - **A TPM in lockout.** The TPM counts wrong PINs and passwords from every program that uses it, and by the TPM
   specification also an unclean power loss after the boot's unseal. When the count reaches its limit the TPM is in
-  lockout, and it then refuses this unseal too: the service starts Locked with `unseal_failed`, and
+  lockout, and it then refuses this unseal too: the service goes to Locked, usually with `unseal_failed`, and
   `journalctl -b -u iron-vault-host-unlock.service` shows `ErrorCode (0x00000921)` and
-  `Failed to unseal secret using TPM2: No locks available`. Nothing needs
-  provisioning again. Type the passphrase with `sudo iron-vault unlock` if callers can't wait. The TPM forgets one
-  try per lockout interval while the machine is on (`tpm2_getcap properties-variable` shows `inLockout` and the
-  count); once it is out of lockout, `sudo systemctl restart iron-vault` unseals again. A machine that loses power
-  often, or runs other TPM software that takes PINs, is more likely to meet this.
+  `Failed to unseal secret using TPM2: No locks available`. Nothing needs provisioning again. Type the passphrase with
+  `sudo iron-vault unlock` if callers can't wait. The TPM forgets one try per lockout interval while the machine is on
+  (`tpm2_getcap properties-variable` shows `inLockout` and the count); once it is out of lockout,
+  `sudo systemctl restart iron-vault` tries the unseal again. A machine that loses power often, or runs other TPM
+  software that takes PINs, is more likely to meet this.
 - **An owner password set by another OS.** `systemd-creds` seals under the TPM's owner hierarchy, whose password is empty on
   Linux by default. If another operating system set one, the helper fails with `systemd-creds`'s error. Iron Vault never sets,
   clears or reads it.
 - **Hibernation.** The unsealed identity is in RAM, so hibernation writes it into the hibernation image. Swap and hibernation
   storage must be encrypted ([above](#encrypt-swap-and-hibernation-storage)); this matters most on a laptop.
-- **Who can interfere.** A member of the `tss` group can open `/dev/tpmrm0` and clear the TPM or set an owner password. That
-  ends unattended unlock until you provision again; the vault waits Locked, not stranded.
+- **Who can interfere.** A member of the `tss` group can open `/dev/tpmrm0` and clear the TPM or set an owner password.
+  That ends unattended unlock until you provision again. The vault passphrase and recovery key don't depend on the TPM.
 - **Uninstall and purge.** `apt remove` stops the handoff unit and keeps `/etc/iron-vault-host`. `apt purge` deletes it only
   when you also let it delete the vault, because that identity opens only that vault.
 
@@ -468,12 +472,13 @@ Build the new package as under [Install](#install), then:
 
 ```sh
 sudo apt install ./target/debian/iron-vault_*.deb
-sudo iron-vault unlock
+sudo iron-vault unlock                                     # if the service is Locked
 ```
 
-The upgrade restarts `iron-vault.service`, and it comes back Locked unless TPM unlock is set up: requests get `503` with
-reason `locked` until you unlock it ([§15](../../../design/iron-vault-specification.md#15-service-states-and-errors)). Listener socket units are not restarted, so
-they keep their ports through the upgrade. The vault and config are not touched.
+The upgrade restarts `iron-vault.service`. Unless a host unlock opens the vault, which needs TPM unlock set up, the
+service goes to Locked: requests get `503` with reason `locked` until you unlock it
+([§15](../../../design/iron-vault-specification.md#15-service-states-and-errors)). Listener socket units are not
+restarted, so they keep their ports through the upgrade. The vault and config are not touched.
 
 Read the release's **Breaking changes** in the changelog first. A pre-release may change a vault file format without
 reading the old one: the upgrade from 0.3.0-alpha to 0.4.0-alpha does. Then `unlock` ends with `unlocked-unavailable`

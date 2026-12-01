@@ -358,10 +358,10 @@ Host unlocks, in the Protected and Container profiles. Each start writes one `va
 
 - `unlocked`, at `INFO`;
 - `absent` (no unlock handoff), at `INFO`;
-- `owner_locked` (an earlier `lock`, or a `reset` that stopped early, left the owner-lock file, so the service skipped
-  the handoff), at `INFO`;
-- `unseal_failed` (no unlock handoff because the host's TPM unseal failed, as after a firmware `dbx` or KEK update), at
-  `WARN`;
+- `owner_locked` (an earlier `lock`, or a `reset` that stopped early, left the owner-lock file, or the service couldn't
+  check for it, so the service skipped the handoff), at `INFO`;
+- `unseal_failed` (no unlock handoff, and the host's handoff unit had failed, as when the TPM can't unseal the key after
+  a firmware `dbx` or KEK update), at `WARN`;
 - `refused`, at `WARN`, with its `refusal`, such as `untrusted` or `not_a_recipient`.
 
 Every outcome but `unlocked` leaves the service Locked. After that, a passphrase `unlock`, `unlock --recovery` or a

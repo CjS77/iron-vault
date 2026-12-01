@@ -28,9 +28,9 @@ The diagram is the one in the specification. The table below says the same in wo
 
 | From | To | When |
 |---|---|---|
-| Starting | Locked | The vault needs an interactive unlock: every Development start, and a Protected or Container start whose host unlock handoff was absent or refused. |
+| Starting | Locked | The startup did not open the vault: every Development start, and a Protected or Container start with any [host unlock outcome](files.md#host-unlock-handoff) but `unlocked`. |
 | Starting | Checking | A host unlock succeeded: in the Protected and Container profiles, the unlock handoff opened the vault at startup. On a protected install the host's handoff unit unseals that identity from the TPM ([TPM unlock](../installation/linux-install.md#tpm-unlock)). |
-| Locked | Checking | `iron-vault unlock` succeeded. |
+| Locked | Checking | `iron-vault unlock` or `iron-vault unlock --recovery` opened the vault. |
 | Checking | Ready | The config check passed: storage and the current approval verify. |
 | Checking | Unavailable | The config check failed: the policy is invalid, or shared state is damaged. |
 | Ready | Checking | A reload (SIGHUP), a `config approve` about to commit, or a committed `replace` or `rm`. |
@@ -47,7 +47,7 @@ from Ready; it is not one of the five states.
 | State | Vault identity in memory | Requests get | What to do |
 |---|---|---|---|
 | Starting | no | `503` `locked` | Wait; it lasts a moment. |
-| Locked | no | `503` `locked` | `iron-vault unlock`, or `iron-vault init` if there is no vault yet. |
+| Locked | no | `503` `locked` | `iron-vault unlock`, or `iron-vault unlock --recovery` if you forgot the vault passphrase. If there is no vault yet, or an `init`, `import` or `reset` is unfinished, run what `status` says. If a Protected or Container install's memory is `NOT protected`, [fix that first](errors.md#unlock). |
 | Checking | yes | `503` `checking` | Wait for the check to finish. |
 | Ready | yes | served | Nothing. |
 | Unavailable | yes, but no policy or records | `503` `policy invalid` or `503` `recovery needed` | Read `status` and the log's `config.check-failed` or `config.activation-failed`. For `policy invalid`, approve a good config. |
@@ -139,7 +139,7 @@ listener loopback: http://127.0.0.1:7878
 | `approval committed` | a number, `none`, or `unknown while the vault is locked` | The approval version of the active config. |
 | `approval highest reserved` | a number, or `unknown while the vault is locked` | The highest version ever reserved. Higher than the committed version after an approval that failed once it had reserved one. |
 | `memory protection` | `locked against swap`, `NOT protected, swap protection unavailable (<why>)` | Whether the service's memory is kept out of swap. Only `locked against swap` means it is. |
-| `host unlock` | `unlocked`, `absent`, `unseal_failed`, `owner_locked`, `refused` | How the startup host unlock came out; the line is absent in the development profile, which tries none. `unseal_failed` means the host's TPM unseal failed, as after a firmware `dbx` or KEK update. That start left the service Locked; a passphrase `unlock`, `unlock --recovery` or a later start whose host unlock succeeds can open an initialized vault. |
+| `host unlock` | `unlocked`, `absent`, `unseal_failed`, `owner_locked`, `refused` | How the startup host unlock came out; the line is absent in the development profile, which tries none. `unseal_failed` means there was no handoff and the host's handoff unit had failed, as when the TPM can't unseal the key after a firmware `dbx` or KEK update. That start left the service Locked; a passphrase `unlock`, `unlock --recovery` or a later start whose host unlock succeeds can open an initialized vault. |
 | `recovery last checked` | see below | When `recovery check` last proved the recovery key opens this vault. |
 | `credential <name>` | `healthy`, or `damaged (<damage>); unavailable routes: <routes>`, or `needs login (<cause>); unavailable routes: <routes>`, or `unusable (<cause>); unavailable routes: <routes>` | One line per credential, in name order. The damage is `missing`, `substituted` or `unreadable`. A needs-login cause is `refused` or `uncertain`. An unusable OAuth account record loaded but cannot serve: its cause is `client missing`, `client damaged`, `not a client record` (the record it names as its client is another kind), or `origin outside resource hosts` (it may reach a host its client's provider definition does not list). |
 | `credentials` | `none`, `unknown while the vault is locked` | Printed instead of the credential lines when there are none, or they are unknown. |
@@ -196,8 +196,8 @@ development mode. Each profile is named in `status`, in `ping`, and as `deployme
 | Built with | no feature (the `.deb`) | `--features dev-mode` | `--features container` |
 | Runs as | the `iron-vault` system account | you | the `iron-vault` account in the image |
 | Admin principals | root, so you use `sudo` | you | root only |
-| Unlock at startup | from the host unlock handoff when one is there ([files](files.md#container)); otherwise Locked, `unlock` with the vault passphrase | none: starts Locked | from the host unlock handoff when one is there ([files](files.md#container)); otherwise Locked, as protected |
-| Memory not locked against swap | stays Locked: `unlock`, `init` and `import` are refused with `memory-unprotected` | unlocks anyway; `status` says `NOT protected` | as protected |
+| Unlock at startup | when the [host unlock handoff](files.md#host-unlock-handoff) opens the vault; otherwise the service goes to Locked, for `unlock` or `unlock --recovery` | none: starts Locked | as protected |
+| Memory not locked against swap | goes to Locked: once their earlier checks pass, `unlock`, `unlock --recovery`, `init` and `import` are refused with `memory-unprotected` | unlocks anyway; `status` says `NOT protected` | as protected |
 | Callers | peer account, token or listener | token or listener only: a peer caller may never be the service's own account, and in development that is you | see [docker-compose.md](../../../design/docker-compose.md) |
 | TCP listeners | from systemd socket units | bound by the service | bound by the service |
 | Files | [system paths](files.md#protected-install) | [your XDG directories](files.md#development-mode) | the protected paths, inside the container |
@@ -208,4 +208,4 @@ responses are still scrubbed, the vault is still encrypted and configs still nee
 
 A protected install's memory rule is why it can sit in Locked with nothing wrong in its config: the service has not
 failed, so systemd does not restart it. Fix the limit (`LimitMEMLOCK=infinity` on the unit), restart the service and
-unlock. After any restart or upgrade a passphrase install starts Locked again and needs `unlock`.
+unlock. After a restart or upgrade the service goes to Locked and needs an unlock, unless a host unlock opens the vault.

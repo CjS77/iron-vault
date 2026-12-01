@@ -133,7 +133,7 @@ locked, both are refused with `memory-unprotected` until an administrator fixes 
 When the handoff file is missing, the service also looks for the **unseal-failure file**,
 `/run/iron-vault-unlock/unseal-failed`: an empty file that the host's handoff unit leaves when it fails, such as when a
 firmware update changes PCR 7. It counts only as a regular file owned by root, not a symlink. If it is there, the record
-says `unseal_failed` instead of `absent`. Either way the service stays Locked, so the file is a diagnostic only. The
+says `unseal_failed` instead of `absent`. Either way the service goes to Locked, so the file is a diagnostic only. The
 service does not look for it when the handoff file is there. The host side, which unseals the identity from the TPM onto
 a ramfs, is in [docker-compose.md](../../../design/docker-compose.md#host-unlock).
 
@@ -171,7 +171,7 @@ writes its own copy.
 | `recovery.toml` | When `recovery check` last proved the recovery key. Holds no secret. |
 | `init.unfinished` | An empty marker of an `init` that has not finished. `init` run again discards it. |
 | `import.unfinished` | An empty marker of an `import` that has not finished. While it is there `unlock` refuses; `import` or `init` run again discards it. |
-| `locked-by-owner` | An empty file that `lock` and `reset` write, and a passphrase `unlock` or `unlock --recovery` removes. While it is there, a starting service skips host unlock and stays Locked, so a lock survives a restart. `init`, `import` and `reset` remove it too. |
+| `locked-by-owner` | An empty file that `lock` and `reset` write, and a passphrase `unlock` or `unlock --recovery` removes. While it is there, a Protected or Container service that starts, even after a crash or a reboot, skips host unlock and goes to Locked. `init`, `import` and `reset` remove it too. |
 | `lock` | The lock that keeps one writer at a time. |
 | `.<name>.tmp` | A temporary file a durable write uses before its rename. |
 

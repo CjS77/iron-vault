@@ -10,8 +10,8 @@ Iron Vault encrypts with [`age`](https://age-encryption.org). This section needs
 ### One vault identity opens everything
 
 Each vault has one secret key, its **vault identity**. Every stored credential is locked with it, along with the
-vault's list of which credentials exist. When the service starts, it unlocks the vault identity once and keeps it in
-memory. It never needs a key per credential.
+vault's list of which credentials exist. A successful unlock opens the vault identity once, and the service
+keeps it in memory. It never needs a key per credential.
 
 ### Several people or devices can unlock the vault identity
 
