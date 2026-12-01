@@ -5,18 +5,20 @@
 //!
 //! ```text
 //!   Serving::start ──▶ accept loop ──▶ Connections ──▶ ProxyHandler ──▶ SnapshotHolder::load
-//!   Serving::rebuild:  halt the loop (connections keep running) ──▶ RequestListeners::rebuild
+//!   Serving::rebuild:  halt the loop (connections keep running) ──▶ RequestListeners::rebuild, on the blocking pool
 //!                      ──▶ close the connections of changed and closed listeners, or all of them on new limits
 //!                      ──▶ accept again
 //! ```
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use iron_vault_policy::{Limits, ListenerConfig, ListenerName};
+use tokio::runtime::Handle;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
+use super::log_task_crash;
 use crate::library_error::LibraryError;
 use crate::logging::LogFailure;
 use crate::proxy_handler::ProxyHandler;
@@ -92,26 +94,35 @@ impl Serving {
 
     /// Runs the listener rebuild against the verified `listeners` and `limits`, adopting from `passed` where it can.
     ///
-    /// Accepting pauses while the set is rebuilt; a connection that arrives meanwhile waits in its socket's backlog.
+    /// Accepting pauses while the set is rebuilt; a connection that arrives meanwhile waits in its socket's backlog. The
+    /// connections already open keep running, so a request on one is answered by the holder's refusal.
+    ///
     /// The connections of every listener the rebuild closes, or keeps only as a socket for a changed configuration, are
     /// closed before this returns, so the next snapshot is never served through them. A TLS session or plaintext
     /// connection opened under the old settings goes with them. The rest stay open, so a request admitted on the old
     /// snapshot finishes on it. New limits close every connection, since the old ones were admitted under the old limits
     /// and hold the old server's connection permits.
+    ///
+    /// Returns `None` when the task that rebuilds the set ended without a result. Every listener, every connection and
+    /// every socket in `passed` is then closed, which is logged.
     pub(super) async fn rebuild(
         self,
         listeners: &BTreeMap<ListenerName, ListenerConfig>,
         limits: Limits,
         paths: &ServicePaths,
         passed: &mut PassedSockets,
-    ) -> (Self, Vec<OpenError>) {
+    ) -> Option<(Self, Vec<OpenError>)> {
         let (server, holder, log_failure) = (Arc::clone(&self.server), Arc::clone(&self.holder), self.log_failure.clone());
         let (current, mut connections) = self.halt().await;
-        let Rebuilt {
+        let Some(Rebuilt {
             listeners: rebuilt,
             unchanged,
             failures,
-        } = current.rebuild(listeners, paths, passed);
+        }) = rebuild_set(current, listeners.clone(), paths.clone(), passed).await
+        else {
+            connections.close_all().await;
+            return None;
+        };
         let server = if *server.limits() == limits {
             connections.close_except(&unchanged).await;
             server
@@ -119,7 +130,7 @@ impl Serving {
             connections.close_all().await;
             Self::server(limits, &holder, &log_failure)
         };
-        (Self::accept(rebuilt, connections, server, holder, log_failure), failures)
+        Some((Self::accept(rebuilt, connections, server, holder, log_failure), failures))
     }
 
     /// Stops accepting, closes every connection being served and waits for each to end, then closes the listeners,
@@ -139,5 +150,50 @@ impl Serving {
             tracing::error!(error_kind = %error.kind_label(), "the request listener task failed");
             (RequestListeners::empty(), Connections::default())
         })
+    }
+}
+
+/// Runs [`RequestListeners::rebuild`] on the blocking pool, since it reads TLS files and binds sockets. The task owns
+/// `current` and the sockets in `passed`, and hands those it did not adopt back through `passed`.
+///
+/// Returns `None` when the task ends without a result, which closes every socket it owned. systemd passes its sockets
+/// only at startup, so each one closed is logged by its listener's name.
+async fn rebuild_set(
+    current: RequestListeners,
+    listeners: BTreeMap<ListenerName, ListenerConfig>,
+    paths: ServicePaths,
+    passed: &mut PassedSockets,
+) -> Option<Rebuilt> {
+    let from_systemd: BTreeSet<_> = current.adopted().chain(passed.names()).map(ToString::to_string).collect();
+    let mut owned = std::mem::take(passed);
+    let runtime = Handle::current();
+    let rebuilding = tokio::task::spawn_blocking(move || {
+        // Each socket opened registers with this runtime.
+        let _runtime = runtime.enter();
+        let rebuilt = current.rebuild(&listeners, &paths, &mut owned);
+        (rebuilt, owned)
+    });
+    match rebuilding.await {
+        Ok((rebuilt, kept)) => {
+            *passed = kept;
+            Some(rebuilt)
+        }
+        Err(crashed) => {
+            log_task_crash("the listener rebuild", &crashed);
+            log_closed(&from_systemd);
+            None
+        }
+    }
+}
+
+/// Logs that a crashed rebuild closed every request listener, and which sockets `from_systemd` went with them.
+fn log_closed(from_systemd: &BTreeSet<String>) {
+    if from_systemd.is_empty() {
+        tracing::error!("every request listener is closed; lock and unlock to open them again");
+    } else {
+        let names = from_systemd.iter().map(String::as_str).collect::<Vec<_>>().join(", ");
+        tracing::error!(
+            "every request listener is closed, with the sockets systemd passed for {names}; restart the service to open them again"
+        );
     }
 }

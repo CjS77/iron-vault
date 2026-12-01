@@ -23,8 +23,9 @@
 //! without a new unlock, and an Unavailable service holds the one key and none of the decrypted credential records.
 //!
 //! Every change takes one async mutex and goes through [`next`], so no two changes interleave and none makes a
-//! transition the diagram lacks. Scrypt and the config check run on the blocking pool with the mutex held, so the
-//! runtime thread stays free to answer requests with `503`, serve other admin commands and handle signals. An
+//! transition the diagram lacks. Scrypt, the config check and the listener rebuild run on the blocking pool with the
+//! mutex held, so the runtime thread stays free to answer requests with `503`, serve other admin commands and handle
+//! signals. During the rebuild only connections already open are answered; new ones wait in their socket's backlog. An
 //! approval's step 1, and the check of which approvers can be asked, run there without the mutex while their command
 //! holds the service-wide lock, so `status` is answered too. Requests never take that mutex.
 //!
@@ -87,7 +88,7 @@ use crate::clock::{SystemClock, WallClock};
 use crate::config_check::{CheckFailure, Checked, UpstreamSettings, open_and_check, parse_detail};
 use crate::deployment::PasswdSource;
 use crate::hardening::{HardeningReport, MemoryProtection};
-use crate::listener_failure::{self, ListenerFailure};
+use crate::listener_failure::{self, ListenerFailure, ListenerFailureReason};
 use crate::logging::{LogSwitch, OpenedLog};
 use crate::migration_authorization::PendingMigration;
 use crate::request_listeners::RequestListeners;
@@ -358,7 +359,8 @@ struct Inner {
     /// What the context keeps of the open vault, which itself is in the served snapshot. `None` unless the vault is
     /// open.
     open: Option<OpenVault>,
-    /// The request listeners and the task serving them; `None` only while they are being rebuilt or once stopped.
+    /// The request listeners and the task serving them; `None` only while they are being rebuilt, after a rebuild that
+    /// ended without a result, or once stopped.
     serving: Option<Serving>,
     /// The listeners the last open or rebuild left out, which `status` reports; replaced whole on each rebuild so a
     /// fixed or removed listener drops off.
@@ -1009,7 +1011,7 @@ impl<F: StoreFs + Send + Sync + 'static> Settler<F> {
         committed: Option<ApprovalVersion>,
     ) -> Result<ServiceState, IllegalTransition> {
         inner.checks = inner.checks.wrapping_add(1);
-        match self.run_check(identity).await {
+        let failure = match self.run_check(identity).await {
             Ok((
                 Checked {
                     snapshot,
@@ -1026,31 +1028,36 @@ impl<F: StoreFs + Send + Sync + 'static> Settler<F> {
                     record_ids,
                     route_faults,
                 };
-                self.enter_ready(inner, snapshot, open, log).await
-            }
-            Err(failure) => {
-                if event == ServiceEvent::Reload {
-                    ReloadFailed {
-                        committed,
-                        failure: &failure,
-                    }
-                    .emit();
+                match self.enter_ready(inner, snapshot, open, log).await? {
+                    Ok(ready) => return Ok(ready),
+                    Err(failure) => failure,
                 }
-                apply(&self.holder, inner, ServiceEvent::CheckFailed(failure.failure()))
             }
+            Err(failure) => failure,
+        };
+        if event == ServiceEvent::Reload {
+            ReloadFailed {
+                committed,
+                failure: &failure,
+            }
+            .emit();
         }
+        apply(&self.holder, inner, ServiceEvent::CheckFailed(failure.failure()))
     }
 
     /// Checking to Ready: the log switch when the check opened a new destination, the listener rebuild, then the
     /// snapshot, then the state. The switch comes first, so every record of the activation is in the new destination.
     /// A refresh writes account records with the kept identity, the one the check opened the vault with.
+    ///
+    /// Returns a [`CheckFailure`], with the service still in Checking and nothing served, when the listener rebuild ended
+    /// without a result. Every listener is then closed, so `status` reports each verified one as not open.
     async fn enter_ready(
         &self,
         inner: &mut Inner,
         snapshot: ServingSnapshot,
         open: OpenVault,
         log: Option<OpenedLog>,
-    ) -> Result<ServiceState, IllegalTransition> {
+    ) -> Result<Result<ServiceState, CheckFailure>, IllegalTransition> {
         let ready = next(inner.state, ServiceEvent::CheckPassed)?;
         // A passed check verified the committed config, so a committed version is always there.
         if let Some((opened, (version, _))) = log.zip(open.approval.committed()) {
@@ -1069,9 +1076,13 @@ impl<F: StoreFs + Send + Sync + 'static> Settler<F> {
                 self.setup.log.failure().clone(),
             )
         });
-        let (serving, failures) = current
+        let rebuilt = current
             .rebuild(config.listeners(), limits, &self.setup.paths, &mut inner.passed)
             .await;
+        let Some((serving, failures)) = rebuilt else {
+            inner.listener_failures = listener_failure::all_failed(ListenerFailureReason::BindRefused, config.listeners().keys());
+            return Ok(Err(CheckFailure::interrupted()));
+        };
         failures
             .iter()
             .for_each(|error| tracing::warn!("approved request listener not open: {error}"));
@@ -1084,7 +1095,7 @@ impl<F: StoreFs + Send + Sync + 'static> Settler<F> {
         }
         inner.open = Some(open);
         inner.state = ready;
-        Ok(ready)
+        Ok(Ok(ready))
     }
 
     /// The writer a refresh stores account records through, into the vault `identity` opens.

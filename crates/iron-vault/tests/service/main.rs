@@ -12,6 +12,7 @@ mod adopted_listener;
 mod cli;
 mod deployment_profile;
 mod hardening;
+mod listener_rebuild_held;
 mod package_account_check;
 mod package_units;
 mod reference_docs;

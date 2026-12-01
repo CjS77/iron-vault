@@ -271,6 +271,11 @@ impl RequestListeners {
         self.open.iter().map(|open| &open.name)
     }
 
+    /// The name of each open listener on a socket systemd passed, in name order.
+    pub(crate) fn adopted(&self) -> impl Iterator<Item = &ListenerName> {
+        self.open.iter().filter(|open| open.adopted).map(|open| &open.name)
+    }
+
     fn of(open: Vec<OpenListener>) -> Self {
         Self {
             open,

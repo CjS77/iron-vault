@@ -224,12 +224,7 @@ fn adopt_listener(error: &AdoptError) -> Option<&ListenerName> {
 /// every listener in `configured` unopened, so it is reported for each.
 pub fn failures<'a>(errors: &[OpenError], configured: impl Iterator<Item = &'a ListenerName>) -> Vec<ListenerFailure> {
     let mut failures: Vec<_> = match errors.iter().find(|error| listener_of(error).is_none()) {
-        Some(error) => configured
-            .map(|name| ListenerFailure {
-                name: name.clone(),
-                reason: ListenerFailureReason::of(error),
-            })
-            .collect(),
+        Some(error) => all_failed(ListenerFailureReason::of(error), configured),
         None => errors
             .iter()
             .filter_map(|error| listener_of(error).map(|name| (name, ListenerFailureReason::of(error))))
@@ -241,6 +236,16 @@ pub fn failures<'a>(errors: &[OpenError], configured: impl Iterator<Item = &'a L
     };
     failures.sort_by(|a, b| a.name.cmp(&b.name));
     failures
+}
+
+/// Returns every listener in `configured` as not open for `reason`, in the order given.
+pub(crate) fn all_failed<'a>(reason: ListenerFailureReason, configured: impl Iterator<Item = &'a ListenerName>) -> Vec<ListenerFailure> {
+    configured
+        .map(|name| ListenerFailure {
+            name: name.clone(),
+            reason,
+        })
+        .collect()
 }
 
 #[cfg(test)]

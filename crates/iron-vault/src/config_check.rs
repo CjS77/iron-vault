@@ -168,7 +168,7 @@ pub enum CheckFailure {
     Config(InvalidConfig),
     /// The check's task ended without a result: it panicked, or the runtime is shutting down. Nothing was checked, so
     /// the service fails closed. The status says the check crashed, so the owner retries it instead of recovering a
-    /// vault that may be sound.
+    /// vault that may be sound. A listener rebuild that ends without a result after a passed check fails it the same way.
     #[error("recovery needed: config check crashed; lock and unlock to check again")]
     Interrupted,
 }
