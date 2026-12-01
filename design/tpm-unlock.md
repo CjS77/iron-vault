@@ -334,7 +334,7 @@ get `EXEC_SETENV_RESULT`. A decrypt that fails for an absolute path is not skipp
 
 When the handoff is missing, the service looks for the file: a regular file owned by root, not a symlink, means
 `unseal_failed`; anything else means `absent`. It is a diagnostic only and never changes what the service does: both
-outcomes leave it Locked for passphrase `unlock`. Any failure of the handoff unit writes it, not only a failed decrypt;
+outcomes leave it Locked. Any failure of the handoff unit writes it, not only a failed decrypt;
 the unit's journal and `systemctl --failed` say which. A unit skipped by `ConditionPathExists=` never ran, so writes
 nothing.
 

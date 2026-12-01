@@ -637,10 +637,10 @@ failed core-dump setting carries is not logged, since it is an OS error's text. 
 `deployment_profile` as a constant field, so the startup event needs no profile field of its own. The state labels are
 fixed strings, never `ServiceState`'s `Debug` output, which writes `Unavailable(PolicyInvalid)`.
 `service.lock-transition` is the struct `audit::LockTransition`. `vault.host-unlock` is `audit::vault::HostUnlock`; it
-never holds the handoff's bytes or its recipient key. `owner_locked` is INFO with no `refusal`: the owner locked the
-service, and the startup read the [owner-lock file](tpm-unlock.md#lock-across-restarts) before the memory guard and
-before it opened the handoff. A failed write or removal of that file is a plain WARN line carrying only the error kind,
-not an audit event. A `memory_unprotected` refusal also writes the
+never holds the handoff's bytes or its recipient key. `owner_locked` is INFO with no `refusal`: an earlier `lock`, or a
+`reset` that stopped early, left the [owner-lock file](tpm-unlock.md#lock-across-restarts), which the startup reads
+before the memory guard and before it opens the handoff. A failed write or removal of that file is a plain WARN line
+carrying only the error kind, not an audit event. A `memory_unprotected` refusal also writes the
 `vault.unlock-refused` record every unlock path's memory guard writes
 ([docker-compose.md](docker-compose.md#in-the-container)).
 

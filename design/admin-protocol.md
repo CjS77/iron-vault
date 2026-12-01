@@ -281,8 +281,9 @@ message gives the seconds left, rounded up. The service stays Locked, and the re
    to the attempt count and an opened vault clears it; an envelope that cannot be read adds nothing. There is no second try
    in the same exchange.
 3. Once the vault identity has unwrapped, and before the answer, the service durably removes the
-   [owner-lock file](tpm-unlock.md#lock-across-restarts), which an earlier `lock` may have left, so the next start
-   host-unlocks again. A failed removal does not fail the unlock; it is logged at WARN with the error kind only.
+   [owner-lock file](tpm-unlock.md#lock-across-restarts), which an earlier `lock`, or a `reset` that stopped before its
+   commit point, may have left, so the next start can host-unlock again. A failed removal does not fail the unlock; it
+   is logged at WARN with the error kind only.
 4. The service moves to Checking and runs the config check. Ready answers with a success whose result is the flag below.
    Unavailable answers `unlocked-unavailable`, and the message names the redacted reason (`policy invalid` or
    `recovery needed`), never the check's detail, which goes to the log at WARN; when the owner-lock file could not be

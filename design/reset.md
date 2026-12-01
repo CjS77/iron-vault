@@ -160,7 +160,7 @@ service state gate, and `admin_allows` offers it in those three states.
 Reset also reads the initialization state, without the vault identity. A **vault file** here is a store-owned file in
 the state directory other than the recovery check record, the owner-lock file and stale temp files. None of them alone
 is a vault: `recovery.toml` is the record of a vault already gone, and `init` removes it
-([recovery.md](recovery.md#initialization)); the owner-lock file says only that the owner locked; and a temp file is a
+([recovery.md](recovery.md#initialization)); the owner-lock file only stops host unlock at startup; and a temp file is a
 write that never landed, which check 3 already lets an Uninitialized directory hold. Reset proceeds on:
 
 | Initialization state | What reset does | Confirmation text |

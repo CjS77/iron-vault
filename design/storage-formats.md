@@ -563,8 +563,10 @@ Rust: `StateFileName::owner_lock`,
   Uninitialized. It is no vault file, so reset reads such a directory as `nothing-to-reset`. Reset's discard, `init` and
   `import` remove it.
 - **No MAC.** Forging it can only keep a service Locked, and only the service account can write the state directory.
-- **Temp file.** A crash during its durable replace can leave `.locked-by-owner.tmp`, a stale temp file that the
-  startup sweep removes like any other. Until then the next `lock` fails to write the file and says so.
+- **Temp file.** A crash during its durable replace can leave `.locked-by-owner.tmp`, a stale temp file. The startup
+  sweep removes it like any other, and so does a `reset` that succeeds. Until it is removed, `lock` still locks, but
+  fails to write the owner-lock file and says so. A `reset` that reaches the same write logs the failure at WARN and
+  continues.
 
 ## Recovery check record
 
