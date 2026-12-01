@@ -94,7 +94,9 @@ impl TokenBucket {
 
     /// Returns the whole tokens available at `now`, rounded down, without changing the bucket.
     ///
-    /// Intended for tests and the `status` report; enforcement goes through [`TokenBucket::try_take`].
+    /// Only tests call this and [`TokenBucket::try_take`]. The service enforces limits through
+    /// [`RateLimiter`](crate::RateLimiter), which calls `refill_and_check` on every bucket a request is charged to, and
+    /// `spend` on each only if none refuses.
     pub fn level_at(&self, now: Instant) -> u64 {
         u64::try_from(self.level_after(now) / self.token_units).unwrap_or(u64::MAX)
     }

@@ -7,8 +7,11 @@
 //! [`summarize`] diffs the pending validated config against the active one. It is a pure function of the two configs, so
 //! the same inputs always give the same text: every collection is walked in `BTreeMap` or `BTreeSet` order. The
 //! committed version, vault ID and digest are not known to this crate; the command that shows the summary writes that
-//! header and puts [`ApprovalSummary::render`] below it. A token hash is never rendered, and every configured value is
-//! escaped, so a hostile value cannot forge a summary line ([spec §18](../../../design/iron-vault-specification.md#18-logging)).
+//! header and puts [`ApprovalSummary::render`] below it. After that it adds the accounts section, which it reads from the
+//! vault: a line for each route of the pending config whose credential is an OAuth account record that loaded, or
+//! nothing when there is none. [`ApprovalSummary::headline`] does not count it. A token hash is never rendered, and every
+//! configured value is escaped, so a hostile value cannot forge a summary line
+//! ([spec §18](../../../design/iron-vault-specification.md#18-logging)).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Display;
@@ -26,8 +29,11 @@ use crate::route::RouteConfig;
 use crate::slot::Slot;
 use crate::validated::ValidatedConfig;
 
-/// The line printed when the bytes differ but no section has an entry: only whitespace or comments changed
-/// ([spec §12](../../../design/iron-vault-specification.md#12-configuration-approval-and-reload)).
+/// The line printed when the configs were diffed but no section of [`ApprovalSummary`] has an entry. For example, only
+/// whitespace, comments or the order of keys or of a route's methods changed, which still needs an approval
+/// ([spec §12](../../../design/iron-vault-specification.md#12-configuration-approval-and-reload)). With no active config,
+/// it follows [`NO_ACTIVE`] when the pending config shows no difference from the empty config, whether or not its
+/// bytes equal the committed config's.
 const TEXT_ONLY: &str = "no policy change; text changed";
 
 /// The line printed, with the committed version, when the pending config's bytes equal the active config's: the

@@ -6,10 +6,13 @@
 //! For example, on a route whose credential is `fx_key` and whose slot is `{ query = "access_key" }`:
 //!
 //! ```text
-//! caller sends    GET /fx/latest?access_key={iv:fx_key}&base=USD
+//! caller sends    GET /fx/latest?access_key=%7Biv:fx_key%7D&base=USD
 //! upstream gets   GET https://api.fx.example/latest?base=USD&access_key=<the stored key, query-encoded>
-//! caller sends    GET /fx/latest?access_key={iv:brave}   → refused, 400: the marker names another credential
+//! caller sends    GET /fx/latest?access_key=%7Biv:brave%7D   → refused, 400: the marker names another credential
 //! ```
+//!
+//! In a query slot, the caller percent-encodes the marker's braces: a request target with `{` or `}` in its query is
+//! refused.
 //!
 //! The slot is the only place a credential is written. Only the text the slot is about to replace is scanned for
 //! markers; the body, the path, other headers and other query parameters are never read, so a marker there stays
