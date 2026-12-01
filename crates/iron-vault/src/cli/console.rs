@@ -29,7 +29,7 @@ mod tty;
 use std::fs::File;
 use std::io::{self, IsTerminal, Read, Write};
 use std::os::fd::AsFd;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use iron_vault::admin::protocol::{MAX_BODY_LEN, OwnerInput, Prompt, PromptAnswer, RevealedSecret};
 use qrcode::render::unicode::Dense1x2;
@@ -109,16 +109,29 @@ pub trait OwnerConsole {
 
 /// What the owner must be told if a signal ends the command now, such as what to do with a recovery key already shown.
 /// Process-wide, because the signal watcher that ends the process is.
+///
+/// Once a signal arrives, the watcher takes this lock after the terminal's and holds it until the process exits. A thread
+/// must therefore hold neither of the terminal's locks, nor stderr's, while it waits for this one.
 static SIGNAL_ADVICE: Mutex<Option<String>> = Mutex::new(None);
 
+/// Locks the signal advice. The lock is held only to assign the advice, or by the watcher as it ends the process. Neither
+/// panics part-way, so a poisoned lock still holds whole advice.
+fn lock_signal_advice() -> MutexGuard<'static, Option<String>> {
+    SIGNAL_ADVICE.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// Sets what the signal watcher tells the owner on stderr if a signal ends the command from now on.
+///
+/// Once the watcher has chosen its advice, this waits until the process exits. A caller that sets the advice before it
+/// sends what would make the old advice wrong therefore never sends it.
 pub fn set_signal_advice(advice: Option<String>) {
-    *SIGNAL_ADVICE.lock().unwrap_or_else(PoisonError::into_inner) = advice;
+    *lock_signal_advice() = advice;
 }
 
 /// What the signal watcher tells the owner if a signal ends the command now.
+#[cfg(test)]
 pub(super) fn signal_advice() -> Option<String> {
-    SIGNAL_ADVICE.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    lock_signal_advice().clone()
 }
 
 /// Held by each test that sets or reads the signal advice, since cargo runs tests on parallel threads and the advice is

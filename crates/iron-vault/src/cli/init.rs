@@ -141,8 +141,9 @@ impl<C> RecoveryKeyWatch<C> {
         }
     }
 
-    /// Notes owner input collected for `prompt`. The input counts as sent once collected: if sending it fails, the
-    /// unknown outcome's advice is still safe.
+    /// Notes owner input collected for `prompt`, before it is returned to be sent. The input counts as sent once
+    /// collected: if sending it fails, the unknown outcome's advice is still safe. If the signal watcher chose its
+    /// advice first, moving to [`Stage::Confirmed`] never returns, so the confirming answer is not sent.
     fn collected(&mut self, prompt: &Prompt, input: &OwnerInput) {
         let confirms = match self.shower {
             Shower::Init | Shower::Import => input.expose_secret() == b"yes",
@@ -153,7 +154,8 @@ impl<C> RecoveryKeyWatch<C> {
         }
     }
 
-    /// Moves to `stage`, and has the signal watcher give the advice for it too.
+    /// Moves to `stage`, and has the signal watcher give the advice for it too. Once the watcher has chosen its advice,
+    /// this waits until the process exits.
     fn reach(&mut self, stage: Stage) {
         self.stage = stage;
         console::set_signal_advice(self.advice());
