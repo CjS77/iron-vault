@@ -392,6 +392,8 @@ Notes on the steps:
   them are. The marker alone decides the state, so this order is for the reader of a crashed directory, not for
   correctness.
 - **Step 9 proves** every file the commit depends on is on disk and reads back as the bundle held it.
+- **If step 10's unlink fails and `import.unfinished` is not there,** the
+  [outcome is unknown](vault-initialization.md#failing-after-the-reveal).
 - **Step 10's failed directory fsync** comes after the unlink, as `init`'s does: the vault reads Initialized now and may
   read Unfinished after a power loss. Import ends with `import-failed` naming step 10, with the
   [unknown-outcome advice](vault-initialization.md#failing-after-the-reveal), worded for `import`. A marker that comes
