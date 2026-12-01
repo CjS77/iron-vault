@@ -8,13 +8,13 @@ use crate::audit::{AUDIT_TARGET, AuditEvent, EventName, state_label};
 use crate::service_state::ServiceState;
 
 /// `vault.reset-confirmed`: the owner confirmed, and `reset.unfinished` is about to be written. It comes first, so a log
-/// write that fails and stops the service stops it with the vault intact.
+/// write that fails and stops the service stops it with no file removed.
 #[derive(Debug, Clone, Copy)]
 pub struct ResetConfirmed {
-    /// The vault ID when the state was Initialized.
+    /// The vault ID that was confirmed, or `None` when the confirmation was the state directory's path.
     pub vault_id: Option<VaultId>,
-    /// `true` if and only if the vault ID was checked against an open vault; `false` when it was read from the manifest's
-    /// clear header.
+    /// `true` if and only if the vault ID came from an open vault; `false` when it was read from the manifest's clear
+    /// header, or when there is none.
     pub verified: bool,
     /// The initialization state reset read.
     pub initialization: InitializationState,
@@ -44,7 +44,7 @@ impl AuditEvent for ResetConfirmed {
 /// `vault.reset`: the vault and the config are discarded and `reset.unfinished` is removed.
 #[derive(Debug, Clone, Copy)]
 pub struct VaultReset<'a> {
-    /// The vault ID when the state was Initialized.
+    /// The vault ID that was confirmed, or `None` when the confirmation was the state directory's path.
     pub vault_id: Option<VaultId>,
     /// The store-owned file names removed.
     pub files: &'a [String],

@@ -106,7 +106,7 @@ fn discarding(plan: &ResetPlan) -> String {
         }
         // The read's error is left out: an unknown version's names a byte of the manifest.
         (InitializationState::Initialized, None) => "an Initialized vault whose vault ID cannot be read from manifest.age: the file \
-             is damaged, or a newer release wrote it. The confirmation is the state directory's path instead"
+             is damaged, or another release wrote it. The confirmation is the state directory's path instead"
             .to_owned(),
         (InitializationState::Unfinished(UnfinishedKind::Initialization), _) => "the unfinished initialization".to_owned(),
         (InitializationState::Unfinished(UnfinishedKind::Import), _) => {

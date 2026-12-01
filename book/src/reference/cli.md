@@ -173,7 +173,7 @@ With --host-unlock, the vault also enrols the identity in the unlock handoff as 
 iron-vault reset [OPTIONS]
 ```
 
-Discard the vault and the config, so `init` can make a new vault: the way out when no passphrase, recovery key or approver works. It asks for no owner factor, only a confirmation typed at a terminal, which is the vault ID, or the state directory's path when no vault is Initialized. It refuses a pipe, a file or a missing `/dev/tty` with exit code 3 before it connects. The service locks first, then removes the store's files and the config, keeps any foreign file, and ends Locked. Nothing can be recovered afterwards: keep your own copy of the config.
+Discard the vault and the config, so `init` can make a new vault: the way out when no passphrase, recovery key or approver works. It asks for no owner factor, only a confirmation typed at a terminal, which is the vault ID, or the state directory's path when no vault is Initialized or its `manifest.age` holds no vault ID that can be read. It refuses a pipe, a file or a missing `/dev/tty` with exit code 3 before it connects. The service locks first, then removes the store's files and the config, keeps any foreign file, and ends Locked. Nothing can be recovered afterwards: keep your own copy of the config.
 
 ## `iron-vault export`
 
