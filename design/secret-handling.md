@@ -280,7 +280,9 @@ dropped. (The service's `ServingSnapshot` shares its vault through an `Arc`: the
 replaced the snapshot and the last request that loaded it has finished.) `secret_types_tests` checks this by scanning
 the store's sources, and asserts `Vault: Send + Sync`, which `Rc` would break.
 
-**Lock** (`ServiceContext::lock`, spec [§16](iron-vault-specification.md#16-administration-recovery-and-migration)) drops every owner of a secret in this order. Under the context's mutex,
+**Lock** (`ServiceContext::lock`, spec [§16](iron-vault-specification.md#16-administration-recovery-and-migration))
+drops the service's owners of the open vault's secrets in this order. A request can still hold some when the drain ends,
+and TLS listeners keep their signing keys (the `ListenerTls` rows). Under the context's mutex,
 the holder stops admitting requests and withdraws its snapshots, which cancels the requests running on them, and the
 approval state is dropped. The mutex is then released, and the service waits up to the *lock drain* for every
 `Arc<ServingSnapshot>` to go. A snapshot has three kinds of holder, and the drain waits for all of them: a request still

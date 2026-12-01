@@ -625,7 +625,7 @@ tickets that emit them.
 | `service.log-destination-changed` | INFO | an activated config moved the log destination; written to both destinations | `log_destination`, `previous_log_destination`, `version` |
 | `service.lock-transition` | INFO | a lock transition: Locked to Checking, or Starting to Checking on a host unlock, the outcome of the check that follows, and Ready or Unavailable to Locked | `from_state`, `to_state`; `unavailable_reason` when `to_state` is `unavailable` |
 | `vault.unlock-refused` | WARN | an unlock was refused, a recovery unlock was refused by a check it shares with `unlock` (state, initialization or memory), or `init` or the host unlock at startup was refused for unprotected memory (`memory_unprotected`) | `refusal`, such as `wrong_passphrase` or `rate_limited`; `memory_protection` when `refusal` is `memory_unprotected`, a protected install whose memory is not locked; `retry_after` (whole seconds) when `refusal` is `rate_limited`, the vault passphrase attempt limit |
-| `vault.host-unlock` | INFO, or WARN when `refused` or `unseal_failed` | a Protected or Container service tried the unlock handoff at startup, or skipped it because the owner-lock file is there (`owner_locked`); a Development service never writes it | `host_unlock_outcome`; `refusal` when refused: `memory_unprotected`, `untrusted`, `unreadable`, `not_an_identity`, `not_initialized` or `not_a_recipient` |
+| `vault.host-unlock` | INFO, or WARN when `refused` or `unseal_failed` | a Protected or Container service attempted a host unlock at startup, even if the owner-lock or memory check stopped it before the handoff; a Development service never writes it | `host_unlock_outcome`; `refusal` when refused: `memory_unprotected`, `untrusted`, `unreadable`, `not_an_identity`, `not_initialized` or `not_a_recipient` |
 | `vault.foreign-file` | WARN | `unlock` read an Initialized state directory holding a file not on the [lists](vault-initialization.md#initialization-state) | `file`, escaped with `display::escaped`, since the name is not one the service chose |
 | `vault.presence-refused` | WARN | owner presence for `replace`, `rm`, `recipient remove`, `approver add`, `approver remove`, or a `login` that moves a record to another account or client or widens its scopes or origins, was refused: the approval passphrase or TPM approval PIN was wrong, the key is not the asked approver's, the TPM was locked out, or the TPM signing helper refused, could not be reached or returned a bad signature; nothing was written | `refusal` (`wrong_passphrase`, `key_mismatch`, `wrong_pin` or `tpm_refused`), `tpm_status` (a TPM approver only: the helper's status, see [tpm-approval-signer.md](tpm-approval-signer.md#prompt-and-proof)), `approver_id`, `approver_label`; no `config_digest`, since no config is involved |
 | `vault.lock-incomplete` | WARN | a lock's drain ended with a serving snapshot or the vault identity still held | `snapshots_held`, `identity_held` |
@@ -638,9 +638,10 @@ failed core-dump setting carries is not logged, since it is an OS error's text. 
 fixed strings, never `ServiceState`'s `Debug` output, which writes `Unavailable(PolicyInvalid)`.
 `service.lock-transition` is the struct `audit::LockTransition`. `vault.host-unlock` is `audit::vault::HostUnlock`; it
 never holds the handoff's bytes or its recipient key. `owner_locked` is INFO with no `refusal`: an earlier `lock`, or a
-`reset` that stopped early, left the [owner-lock file](tpm-unlock.md#lock-across-restarts), which the startup reads
-before the memory guard and before it opens the handoff. A failed write or removal of that file is a plain WARN line
-carrying only the error kind, not an audit event. A `memory_unprotected` refusal also writes the
+`reset` that stopped early, left the [owner-lock file](tpm-unlock.md#lock-across-restarts), or the check for it
+failed. That check comes before the memory guard and before the handoff is opened. A failed write or
+removal of that file is a plain WARN line carrying only the error kind, not an audit event. A
+`memory_unprotected` refusal also writes the
 `vault.unlock-refused` record every unlock path's memory guard writes
 ([docker-compose.md](docker-compose.md#in-the-container)).
 
@@ -854,7 +855,7 @@ The fields that only one event uses, or that only audit events use:
 | `config_field` | string | The config key a fact is about, such as `ca_file` |
 | `matches` | number | Scrub pattern matches in one response |
 | `defect` | string | The label of the check a service defect failed |
-| `host_unlock_outcome` | string | `unlocked`, `absent` (no unlock handoff), `unseal_failed` (no handoff, and the handoff unit left the [unseal-failure file](tpm-unlock.md#reporting-a-failed-unseal)), `owner_locked` (the owner-lock file is there, so the handoff was not opened) or `refused` |
+| `host_unlock_outcome` | string | `unlocked`, `absent` (no unlock handoff, and no valid unseal-failure file), `unseal_failed` (no handoff, and the handoff unit left the [unseal-failure file](tpm-unlock.md#reporting-a-failed-unseal)), `owner_locked` (the owner-lock file is there, or the check for it failed, so the handoff was not opened) or `refused` |
 | `recovery_outcome` | string | `opened`, `failed` (the key does not open this vault), `invalid` (the text is not a recovery key) or `unavailable` (the check could not run) |
 | `recovery_failure` | string | Why a recovery key failed: `not_a_recipient` or `identity_unverified` |
 | `recorded` | boolean | Whether a successful recovery check's or recovery unlock's record was written |
@@ -1195,7 +1196,8 @@ audit record.
 A full disk keeps the service down. Each restart opens the file, fails its first write and stops again. The packaged
 unit has no start limit and restarts it once a second ([linux-package.md](linux-package.md#service-unit)), so that
 the listener sockets keep their ports. That is intended: the service never runs without its audit log, and the
-unit's status and stderr say why. Once space is freed, the next restart succeeds and the service starts Locked.
+unit's status and stderr say why. Once space is freed, the next restart succeeds, and the
+service goes to Locked unless a host unlock opens the vault.
 
 Both cases are explicit safe states ([§15](iron-vault-specification.md#15-service-states-and-errors)): the service
 never serves a request or accepts an admin change it cannot record. The alternative, falling back to stderr and

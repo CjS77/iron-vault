@@ -204,8 +204,8 @@ In Unfinished reset:
 - `status` reports, in tag 12 (initialization), a new value meaning "reset unfinished (run iron-vault reset again)";
   the value is 3 (command 21, error codes 49 `nothing-to-reset` and 50 `reset-failed`;
   see [admin-protocol.md](admin-protocol.md#reset)).
-- **Startup does not finish it.** The service starts Locked, as always, and waits for an admin principal to run
-  `reset` again ([decision 4](#owner-decisions)). A reset finished at startup would have no principal to record,
+- **Startup does not finish it.** The service goes to Locked, whatever the handoff, and waits for an admin principal to
+  run `reset` again ([decision 4](#owner-decisions)). A reset finished at startup would have no principal to record,
   and a service that deletes files on its own at boot is one wrong classification away from destroying a vault.
 
 ## The exchange
@@ -445,14 +445,13 @@ event carries a secret, a typed confirmation or any file's contents.
   the unlock handoff is on the ramfs at `/run/iron-vault-unlock/host-unlock`, a failed unseal leaves a root-owned file
   in `/run/iron-vault-unlock`, and the only persistent TPM handle is the storage root key that `systemd-creds` shares
   with every other credential on the machine. Reset leaves all of it alone. Startup over an Uninitialized directory
-  with a handoff refuses the handoff and stays Locked, and a new `init --host-unlock` or `import --host-unlock` enrols
+  goes to Locked, whatever the handoff, and a new `init --host-unlock` or `import --host-unlock` enrols
   the same host unlock identity again.
-- **The owner-lock file `locked-by-owner`**. `lock` writes it in the state directory so that a crash or reboot
-  does not undo an explicit lock: while it exists, host unlock at startup is skipped, and a passphrase unlock or a
-  recovery unlock clears it. It is store-owned and reset removes it with the other state files, so a new vault starts
-  without it. Reset's
-  withdrawal is `lock`'s, so it writes the file as `lock` does, in every state it runs from, and a reset that fails at
-  `begin` leaves the vault locked, with the file, as `lock` would.
+- **The owner-lock file `locked-by-owner`**. `lock` writes it in the state directory so that a crash or reboot does not
+  undo an explicit lock: while it exists, host unlock at startup is skipped, and a passphrase unlock or a recovery
+  unlock clears it. It is store-owned and reset removes it with the other state files, so a new vault starts without it.
+  Reset's withdrawal is `lock`'s, so it writes the file as `lock` does, in every state it runs from, and a reset that
+  fails at `begin` leaves the vault locked, with the file unless its write failed, as `lock` would.
 - **Linux package** ([linux-package.md](linux-package.md)). Purge still removes the directories by hand; reset is
   for keeping the installation and replacing the vault.
 

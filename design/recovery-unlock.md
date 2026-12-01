@@ -182,7 +182,7 @@ inventory, and `operational.age` is old or new, whole. Across steps:
 | none, or 1 | as before | recovery key, old passphrase | nothing to clear |
 | 2 | two `operational` recipients; `operational.age` old | recovery key, old passphrase. The new recipient's secret was in memory only, so it opens nothing | the next recovery unlock retires it |
 | 3 | two `operational` recipients; `operational.age` new | recovery key, new passphrase. The old recipient opens only with an old copy of `operational.age` and the forgotten passphrase | the next recovery unlock retires it |
-| 4 or 5 | one `operational` recipient; `operational.age` new | recovery key, new passphrase | nothing to clear; the owner-lock file may still be there, so the next start stays Locked |
+| 4 or 5 | one `operational` recipient; `operational.age` new | recovery key, new passphrase | nothing to clear; the owner-lock file may still be there, and a start that finds it goes to Locked |
 
 An `operational` recipient left by an interrupted run shows in `recipient list`. `recipient remove` never removes an
 `operational` recipient: it cannot tell which one `operational.age` holds without the passphrase. The next recovery unlock

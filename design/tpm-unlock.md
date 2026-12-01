@@ -98,7 +98,7 @@ systemd 259 too ([`exec-credential.c`](https://github.com/systemd/systemd/blob/v
   ([`exec-credential.c`](https://github.com/systemd/systemd/blob/v259/src/core/exec-credential.c)
   `device_nodes_restricted`, lines 761–779, and `maybe_decrypt_and_write_credential`, lines 433–495).
 
-A separate oneshot unit fails on its own, and the service then starts without a handoff and waits Locked.
+A separate oneshot unit fails on its own. The service still starts, and with no handoff it goes to Locked.
 
 ### Supported releases
 
@@ -251,7 +251,7 @@ The intermediate identity is cleared once the vault identity is unwrapped.
 
 | Outcome | Level | When |
 |---|---|---|
-| `owner_locked` | INFO | The owner-lock file is present; the handoff was not opened |
+| `owner_locked` | INFO | The owner-lock file is present, or the check for it failed; the handoff was not opened |
 | `unseal_failed` | WARN | No handoff, and the unseal-failure file is present |
 
 `status` gains a field with the startup's `host_unlock_outcome`, so an administrator sees `unseal_failed` without
@@ -277,7 +277,8 @@ package):
   before the discard begins then cannot let host unlock reopen the vault. If the write fails, `reset` logs the failure
   at WARN and continues. Its discard removes the file, but a reset that stops before that can leave it.
 - **Startup reads it first.** If anything is at that name, whatever its type, the service skips host unlock, records
-  `owner_locked` and stays Locked. A file it cannot inspect counts as present, so the check fails closed.
+  `owner_locked` and goes to Locked. The check lists the state directory and never opens the file. If it fails for any
+  reason but a missing state directory, the file counts as present, so the check fails closed.
 - **A passphrase `unlock` removes it**, with `durable_remove`, once the vault identity has unwrapped and before the
   answer. If the removal fails, the unlock still succeeds, the next start stays Locked, and the CLI says so.
 - **A [recovery unlock](recovery-unlock.md) removes it too**, the same way, once its last write step has finished: the
@@ -334,22 +335,23 @@ get `EXEC_SETENV_RESULT`. A decrypt that fails for an absolute path is not skipp
 
 When the handoff is missing, the service looks for the file: a regular file owned by root, not a symlink, means
 `unseal_failed`; anything else means `absent`. It is a diagnostic only and never changes what the service does: both
-outcomes leave it Locked. Any failure of the handoff unit writes it, not only a failed decrypt;
-the unit's journal and `systemctl --failed` say which. A unit skipped by `ConditionPathExists=` never ran, so writes
-nothing.
+outcomes take it to Locked. `absent` says only that no handoff and no such file were found, not that the machine was
+never provisioned. Any failure of the handoff unit writes it, not only a failed decrypt; the unit's journal and
+`systemctl --failed` say which. A unit skipped by `ConditionPathExists=` never ran, so writes nothing.
 
 ### Lifetime and failure
 
 These follow the Compose profile ([lifetime](docker-compose.md#lifetime), [failure](docker-compose.md#failure)):
 
-- The handoff stays on its ramfs until shutdown, so a crashed service restarts unattended, as §15 asks of a healthy
-  TPM service, unless the owner locked it.
-- After an explicit `lock` the service stays Locked until a passphrase unlock or a recovery unlock, across crashes,
-  restarts and reboots ([`lock` across restarts](#lock-across-restarts)).
+- The handoff usually stays on its ramfs until shutdown, so a service that restarts after a crash can host-unlock
+  again, as §15 asks of a healthy TPM service, unless the owner-lock file is there.
+- While the owner-lock file is there, a service that starts, even after a crash or a reboot, goes to Locked
+  ([`lock` across restarts](#lock-across-restarts)).
 - A missing, unsafe or wrong handoff leaves the service Locked, and is not counted toward the
   [passphrase attempt limit](migration-authorization.md#passphrase-attempt-limit). Passphrase `unlock` is still offered
   when the vault is Initialized, memory is locked and that limit allows it.
-- A failed unseal leaves no handoff and an unseal-failure file, so the service records `unseal_failed`
+- A failed unseal usually leaves no handoff and an unseal-failure file. A service that then starts records
+  `unseal_failed`, unless the owner-lock or memory check stops host unlock first
   ([Reporting a failed unseal](#reporting-a-failed-unseal)).
 
 ### Enrolment and retirement
@@ -500,14 +502,14 @@ unless the vendor says otherwise.
 ([fwupd `uefi-db`](https://github.com/fwupd/fwupd/blob/main/docs/uefi-db.md)). Each changes PCR 7 at the next boot.
 **Unattended unlock does not survive them.**
 
-**The vault is not stranded.** After a PCR 7 change the handoff unit fails, the service waits Locked with
-`unseal_failed`, and passphrase `unlock` and the recovery key work as before.
+**The vault is not stranded.** After a PCR 7 change the handoff unit fails, and the service goes to Locked, usually with
+`unseal_failed`. The vault passphrase and recovery key don't depend on the TPM.
 
 **Before a Secure Boot key or firmware update**, the owner:
 
 1. runs `sudo iron-vault recovery check` with the offline recovery key, to prove a way in that does not need the TPM;
 2. confirms that the vault passphrase holder can reach the machine after the reboot;
-3. schedules the update in a window when callers can do without the vault until the passphrase is typed.
+3. schedules the update in a window when callers can do without the vault until it is unlocked.
 
 **Afterwards**, restoring unattended unlock:
 
@@ -593,12 +595,12 @@ release check should expect Ready in lockout again.
 |---|---|---|
 | A compromised service unseals other secrets or exhausts the TPM's lockout counter | The service has no TPM device (`PrivateDevices=yes`, no `DeviceAllow=`); root unseals once per boot | None from the service |
 | An ordinary account reads the intermediate identity | The handoff is the service account's `0400` in a root `0711` ramfs; the blob is root `0600` in a root `0700` directory | A member of the `tss` group can open `/dev/tpmrm0` (`tss:tss 0660` on Ubuntu) but cannot read the sealed blob |
-| An account that can open the TPM denies unattended unlock | None: Linux leaves the owner and lockout authorizations empty, and the helper sets neither | A `tss` member can clear the TPM, or set an owner authorization so the primary key cannot be made again; either ends unattended unlock until re-provisioning. A `tss` member can also put the TPM in [lockout](#power-loss-and-dictionary-attack-state) with wrong authorizations, which stops the unseal until the counter decays. In every case the vault waits Locked, not stranded |
+| An account that can open the TPM denies unattended unlock | None: Linux leaves the owner and lockout authorizations empty, and the helper sets neither | A `tss` member can clear the TPM, or set an owner authorization so the primary key cannot be made again; either ends unattended unlock until re-provisioning. A `tss` member can also put the TPM in [lockout](#power-loss-and-dictionary-attack-state) with wrong authorizations, which stops the unseal until the counter decays. None of these strands the vault: the vault passphrase and recovery key don't depend on the TPM |
 | Repeated unclean power loss stops unattended unlock | None in v259: the unseal authorizes a key that is not `noDA` | Each unclean power loss after a boot's unseal can count one try; enough of them put the TPM in lockout until the counter decays. Credentials pinned to the SRK (systemd 262) would remove it |
-| A crash or reboot undoes an explicit `lock` | The [owner-lock file](#lock-across-restarts) keeps host unlock off until a passphrase unlock or a recovery unlock | The service account or root can delete it; the service account can already read the handoff |
+| A crash or reboot undoes an explicit `lock` | The [owner-lock file](#lock-across-restarts) keeps host unlock off while it is there | If its write failed, a restart can undo the lock. The service account or root can delete it; the service account can already read the handoff |
 | A thief boots a stolen server from a trusted image | None: §14 accepts it for a server | The administrator declares `--server`, and the [acceptance record](#the-acceptance-record) says so |
 | A thief boots a stolen laptop | The pre-boot secret protects the disk that holds the sealed blob | A laptop whose disk is unencrypted, or opened with no person present, after the administrator accepts `--portable`'s warning; a key slot added after provisioning, which the one-time check never sees |
-| A Secure Boot update ends unattended unlock | Passphrase `unlock` and the recovery key; `unseal_failed` in `status`; documented re-provisioning | A server waits Locked until someone comes |
+| A Secure Boot update ends unattended unlock | Passphrase `unlock` and the recovery key; `unseal_failed` in `status`; documented re-provisioning | A server usually goes to Locked, until someone unlocks it or a later host unlock succeeds |
 | The plaintext identity reaches disk | ramfs and the credentials directory, both unswappable; nothing in the environment or a persistent file | Hibernation writes the ramfs, like all RAM, into the hibernation image; §14 requires encrypted hibernation storage ([§14](iron-vault-specification.md#14-recipients-startup-and-memory), memory). This matters most on portable machines |
 | A backup copies the sealed blob | It opens only on this TPM, at this PCR 7 | A backup with the blob and access to this machine at the same PCR 7 unseals it, as the machine itself does |
 

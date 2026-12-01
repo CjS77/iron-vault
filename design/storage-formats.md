@@ -551,8 +551,8 @@ remain. See [reset.md](reset.md#removal-order). Rust: `StateFileName::unfinished
 
 The state-directory file `locked-by-owner` is empty: its presence is the whole of its meaning. `lock` and `reset`
 write it with a durable replace before they withdraw the serving snapshot. A passphrase unlock or a recovery unlock
-durably removes it. While anything is at that name a starting service skips host unlock and stays Locked, so an
-explicit lock survives a crash, a restart and a reboot. See [tpm-unlock.md](tpm-unlock.md#lock-across-restarts).
+durably removes it. While anything is at that name, a service that starts, even after a crash or a reboot, skips
+host unlock and goes to Locked. See [tpm-unlock.md](tpm-unlock.md#lock-across-restarts).
 Rust: `StateFileName::owner_lock`,
 `iron_vault_store::{write_owner_lock, remove_owner_lock, owner_lock_present}`.
 

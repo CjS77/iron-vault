@@ -412,7 +412,7 @@ What each command does after a crash, or any failure, following each step. `stat
 | 1 `import.unfinished` | Unfinished | `unlock-failed`: import unfinished or in progress | notice, discards (nothing yet), proceeds | notice, discards, removes `import.unfinished`, proceeds |
 | 2 to 8, any part | Unfinished | as row 1 | notice, discards whichever files exist, proceeds | as row 1, discarding whichever files exist |
 | 9 (no write) | Unfinished | as row 1 | as row "2 to 8" | as row "2 to 8" |
-| 10 `import.unfinished` removed | Initialized | prompts for the new vault passphrase; the config check ends Unavailable with `PolicyInvalid`, the committed config's signature missing. With `--host-unlock`, the next start reaches the same state from the handoff, with no `unlock` | `already-initialized` | `already-initialized` |
+| 10 `import.unfinished` removed | Initialized | prompts for the new vault passphrase; the config check ends Unavailable with `PolicyInvalid`, the committed config's signature missing. With `--host-unlock`, the next start can reach the same state from the handoff, with no `unlock` | `already-initialized` | `already-initialized` |
 | any step before 10, with a foreign file or a config file other than `config.toml` | Unrecognized | `unlock-failed`: names the first file | `already-initialized`: names the first file; nothing is changed | as `import` |
 | 10, with a foreign file | Initialized | as row 10, and logs the file's name at WARN (`vault.foreign-file`) | `already-initialized` | `already-initialized` |
 

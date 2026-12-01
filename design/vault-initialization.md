@@ -31,9 +31,9 @@ wording, is listed under [Open questions](#open-questions); the owner has accept
 
 ## State before and after
 
-A fresh service starts Locked (`ServiceContext::start`): v0 keeps the vault identity behind a passphrase only, so
-startup always waits for an interactive unlock. Before init the request interface answers `503` `locked`, as in any
-Locked service, and the provisional listener set is empty, because there is no `config.toml` to name listeners.
+A service with no vault goes to Locked at startup: host unlock opens only an Initialized vault
+([docker-compose.md](docker-compose.md#in-the-container)). Before init the request interface answers `503` `locked`, as
+in any Locked service, and the provisional listener set is empty, because there is no `config.toml` to name listeners.
 
 [§15](iron-vault-specification.md#15-service-states-and-errors) has no "uninitialized" state, and this design adds
 none, nor any edge ([open question 1](#open-questions)):
@@ -442,10 +442,10 @@ handled as a failed discard of an unfinished initialization: init ends with `ini
 next init tries the removal again.
 
 **A stale owner-lock file.** Likewise the directory may still hold `locked-by-owner`, left by a `lock` or a `reset` on a
-vault that is gone ([tpm-unlock.md](tpm-unlock.md#lock-across-restarts)). Init removes it in the same place, right
-after `recovery.toml`, so the new vault host-unlocks at the next start instead of staying Locked for an owner who never
-locked it. These two are the only files init (or `import`) removes from an Uninitialized directory. A failed removal is a failed
-discard, as for `recovery.toml`. Beside `init.unfinished` the discard of an unfinished initialization removes it too.
+vault that is gone ([tpm-unlock.md](tpm-unlock.md#lock-across-restarts)). Init removes it in the same place, right after
+`recovery.toml`, so it can't make the new vault's next start skip host unlock for an owner who never locked it. These
+two are the only files init (or `import`) removes from an Uninitialized directory. A failed removal is a failed discard,
+as for `recovery.toml`. Beside `init.unfinished` the discard of an unfinished initialization removes it too.
 
 ## Crash table
 

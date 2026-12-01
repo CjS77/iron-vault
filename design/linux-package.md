@@ -301,12 +301,12 @@ WantedBy=multi-user.target
 | Directive | Why |
 |---|---|
 | `StartLimitIntervalSec=0` (in `[Unit]`) | No start limit. When a socket-activated service hits its start limit, systemd fails every socket unit that names it (`service-start-limit-hit`), and a failed socket unit closes its port. Under the default limit, 5 starts in 10 s, a crash loop would free each TCP listener's port for another local process to bind and collect caller tokens ([§7](iron-vault-specification.md#7-caller-authentication-and-listeners)). A loop needs no crash bug: `serve` exits non-zero when an audit-log write fails, so an account that can fill the filesystem holding `/var/log` makes every start fail fast. With no limit, systemd keeps restarting the service and keeps the ports. |
-| `Wants=iron-vault-host-unlock.service`, `After=iron-vault-host-unlock.service` (in `[Unit]`) | Every start of the service pulls in the [handoff unit](tpm-unlock.md#at-boot) and waits for it, so a host unlock handoff is on its ramfs, and inside the service's mount namespace, before `serve` runs. `Wants=`, not `Requires=`: a failed unseal fails only the handoff unit, and the service still starts and waits Locked. On a machine with no host unlock blob, the handoff unit's `ConditionPathExists=` skips it. |
+| `Wants=iron-vault-host-unlock.service`, `After=iron-vault-host-unlock.service` (in `[Unit]`) | Every start of the service pulls in the [handoff unit](tpm-unlock.md#at-boot) and waits for it, so a host unlock handoff is on its ramfs, and inside the service's mount namespace, before `serve` runs. `Wants=`, not `Requires=`: a failed unseal fails only the handoff unit. The service still starts, and with no handoff it goes to Locked. On a machine with no host unlock blob, the handoff unit's `ConditionPathExists=` skips it. |
 | `Type=exec` | The service sends no readiness notification. `exec` makes a start fail when the binary cannot be executed, rather than reporting success. |
 | `ExecReload=` | The service reloads its published config on SIGHUP ([config-approval.md](config-approval.md#reload)), so `systemctl reload iron-vault` does that. |
 | `User=iron-vault`, `Group=iron-vault` | The service runs under its own account ([§4](iron-vault-specification.md#4-installation-and-ownership)), which is the expected owner the trusted-path checks look for. It is not an admin principal ([§5](iron-vault-specification.md#5-service-and-cli-separation-of-concerns)). |
 | `Restart=on-failure` | A crash restarts the service unattended ([§15](iron-vault-specification.md#15-service-states-and-errors)). A clean exit, and a service waiting Locked, are not failures, so neither is restarted. |
-| `RestartSec=1` | Paces a restart loop at about one start a second, since no start limit ends it; the default 100 ms would spin. A start that is refused, for example for an untrusted directory, repeats its journal line once a second until the cause is fixed, and the next start after the fix succeeds without an administrator, Locked. `RestartSteps=` and `RestartMaxDelaySec=` would back the loop off further, but they need systemd 254, newer than Debian 12's 252. |
+| `RestartSec=1` | Paces a restart loop at about one start a second, since no start limit ends it; the default 100 ms would spin. A start that is refused, for example for an untrusted directory, repeats its journal line once a second until the cause is fixed, and the next start after the fix succeeds without an administrator. `RestartSteps=` and `RestartMaxDelaySec=` would back the loop off further, but they need systemd 254, newer than Debian 12's 252. |
 | `LimitCORE=0` | No core dump can hold service memory ([§14](iron-vault-specification.md#14-recipients-startup-and-memory)). The service also sets `RLIMIT_CORE` to 0 and clears `PR_SET_DUMPABLE` itself. |
 | `LimitMEMLOCK=infinity` | `hardening.rs` calls `mlockall` only when the `RLIMIT_MEMLOCK` soft limit is unlimited, because locking future mappings under a finite limit makes allocations fail once the service grows past it. A protected install does not unlock without locked memory ([§14](iron-vault-specification.md#14-recipients-startup-and-memory)). Locking needs no capability once the limit allows it. |
 | `UMask=0077` | Any file the service creates without an explicit mode is its own alone. Files that need another mode set it explicitly: the log file `0640`, request sockets `0666`. |
@@ -458,9 +458,10 @@ Otherwise systemd keeps the port and passes a socket that nothing serves on.
 ### Stopping the service
 
 `sudo systemctl stop iron-vault` does not keep the service down. Each listener socket names
-`Service=iron-vault.service`, so systemd keeps listening and starts the service again on the next caller connection.
-It comes back Locked, so no credential is exposed, but an owner who stops it during an incident expects it to stay
-stopped. To stop it until the next boot, stop the sockets with it:
+`Service=iron-vault.service`, so systemd keeps listening and starts the service again on the next caller connection. It
+goes to Locked unless a host unlock opens the vault. If one does, the service can reach Ready and serve requests again.
+An owner who stops it during an incident expects it to stay stopped. To stop it until the next boot, stop the sockets
+with it:
 
 ```sh
 sudo systemctl stop 'iron-vault-listener@*.socket' iron-vault.service
@@ -511,14 +512,14 @@ enables no listener socket unit: the administrator creates those. It does enable
 ### Upgrade
 
 dpkg replaces the files, then `postinst configure` runs `systemd-sysusers` and `systemd-tmpfiles --create` again,
-reloads systemd and restarts `iron-vault.service`. The old service keeps running until that restart. The service
-comes back Locked, and an interactive-unlock profile waits for `sudo iron-vault unlock`. Listener socket units are
-not restarted, so they keep their ports through the upgrade.
+reloads systemd and restarts `iron-vault.service`. The old service keeps running until that restart. The restarted
+service goes to Locked unless a host unlock opens the vault. Listener socket units are not restarted, so they keep their
+ports through the upgrade.
 
 The handoff unit is not restarted either: no generated snippet names it, and `prerm` stops it on remove only. The
-service's restart finds it active, by `RemainAfterExit=yes`, so the TPM is not used again and the service reads the same
-handoff and reaches Ready with no `unlock`, unless the owner [locked it](tpm-unlock.md#lock-across-restarts). A handoff
-unit that failed earlier in the boot is started again by the service's `Wants=`, which retries the unseal.
+service's restart finds it active, by `RemainAfterExit=yes`, so the TPM is not used again and the service can open the
+vault with the same handoff, unless the [owner-lock file](tpm-unlock.md#lock-across-restarts) is there. A handoff unit
+that failed earlier in the boot is started again by the service's `Wants=`, which retries the unseal.
 
 ### Remove
 
@@ -548,15 +549,15 @@ dpkg then removes the binary, the helpers, the units and the `sysusers.d` and `t
 keeps:
 
 - `/etc/iron-vault`, `/var/lib/iron-vault` and `/var/log/iron-vault`;
-- `/etc/iron-vault-host` and the host unlock blob in it, which a reinstall needs to unlock the kept vault again;
+- `/etc/iron-vault-host` and the host unlock blob in it, which a reinstall needs to host-unlock the kept vault;
 - the listener drop-ins under `/etc/systemd/system`;
 - the `iron-vault` and `iron-vault-tpm` accounts.
 
-A later install finds the vault and its config where they were and starts Locked, or, on a machine provisioned for TPM
-unlock, unlocks it from the kept host unlock blob, as at boot. The administrator enables each
-listener socket unit again. The listeners' ports are free in between, and the caller tokens stay valid
-([When systemd releases a port](#when-systemd-releases-a-port)). `/run/iron-vault` is on a tmpfs and goes at the
-next boot.
+A later install finds the vault and its config where they were. On a machine provisioned for TPM unlock, a host unlock
+can open the vault from the kept host unlock blob, as at boot. Otherwise, or if the host unlock doesn't succeed, the
+service goes to Locked. The administrator enables each listener socket unit again. The listeners' ports are free in
+between, and the caller tokens stay valid ([When systemd releases a port](#when-systemd-releases-a-port)).
+`/run/iron-vault` is on a tmpfs and goes at the next boot.
 
 ### Purge
 
@@ -621,8 +622,8 @@ When `/var/lib/iron-vault` exists, `postrm purge` asks the question at priority 
 An answer preseeded with `debconf-set-selections` counts as an answer, as it does for `mariadb-server`, so an
 unattended purge deletes the vault only when an administrator said so in advance.
 
-A kept vault opens with a later install, but its published config and signature went with `/etc/iron-vault`. After
-`unlock` the service is Unavailable with an invalid policy, because the committed config is missing
+A kept vault opens with a later install, but its published config and signature went with `/etc/iron-vault`. Once it
+is open, the service is Unavailable with an invalid policy, because the committed config is missing
 ([config-approval.md](config-approval.md#recovery-table), row 7), until the owner approves a config again.
 
 ## Threats

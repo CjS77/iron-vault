@@ -42,12 +42,11 @@ already rejects container detection, which depends on each runtime's conventions
 `dev-mode`: a build with both fails to compile. `--version` lists `container`, and the Linux package's build check
 refuses it, so a `.deb` never carries the container build.
 
-The Container profile is `Protected` except in two places:
+The Container profile is `Protected` except for its TCP listeners:
 
 | | Protected | Container | Why |
 |---|---|---|---|
 | TCP listeners | from socket activation only | bound by the service | [TCP listeners](#tcp-listeners-without-socket-activation) |
-| Startup | always Locked | Checking when the unlock handoff opens the vault, else Locked | [Host unlock](#host-unlock) |
 
 Everything else is `Protected`'s:
 
@@ -55,8 +54,10 @@ Everything else is `Protected`'s:
 - the paths `/etc/iron-vault/config.toml`, `/var/lib/iron-vault` and `/run/iron-vault`;
 - the service account `iron-vault`, which the service must run as (`require_service_account`);
 - the trusted-path rules, with the service account as the expected owner;
-- unlock requires locked memory: without it the service stays Locked, attempts no host unlock, and refuses `unlock`
-  with `memory-unprotected` ([§14](iron-vault-specification.md#14-recipients-startup-and-memory)).
+- startup, which tries a [host unlock](#host-unlock);
+- unlock requires locked memory: without it host unlock doesn't open the handoff and the service goes to Locked. For an
+  Initialized vault, it then refuses `unlock` and `unlock --recovery` with `memory-unprotected`
+  ([§14](iron-vault-specification.md#14-recipients-startup-and-memory)).
 
 The `deployment_profile` log field and `status` show `container`.
 
@@ -347,8 +348,8 @@ identity:
 - **Part 2 keeps the operational identity beside it.** Enrolling a host unlock identity never makes the operational
   identity removable, so in v0 the vault passphrase stays an unlock method when the handoff fails.
 - **To retire host unlock,** the host administrator stops and disables the handoff unit and removes
-  `host-unlock.cred`, then runs `recipient remove`. Part 1 no longer applies to the identity, and the service keeps
-  working through the passphrase.
+  `host-unlock.cred`, then runs `recipient remove`. Part 1 no longer applies to the identity. A running service
+  is not affected. From its next start, it goes to Locked until `unlock` or `unlock --recovery` opens the vault.
 - **It never counts toward part 3.** Its secret lives on the host and dies with the machine, so a vault with one still
   needs its own `recovery` recipient. It does count toward part 4's floor of two and limit of 64.
 
@@ -426,7 +427,7 @@ WantedBy=docker.service
 ```
 
 - **`Before=docker.service`** and **`WantedBy=docker.service`**: the handoff is in place before any container starts,
-  and a failure of this unit does not stop Docker. The service then starts without a handoff and waits Locked.
+  and a failure of this unit does not stop Docker. If the service then starts without a handoff, it goes to Locked.
 - **`LoadCredentialEncrypted=`** decrypts the credential when the unit starts, and a decryption or authentication
   failure fails the unit. systemd places it in the unit's credentials directory, `%d`, in non-swappable memory where it
   can.
@@ -438,10 +439,9 @@ WantedBy=docker.service
 - **No sandboxing directives.** The unit has no `PrivateMounts=`, `ProtectSystem=` or other setting that gives it its
   own mount namespace, so its ramfs mount is visible to Docker. The [release check](#release-checks) confirms it with
   `findmnt` ([open question 2](#open-questions)).
-- **`ExecStopPost=`** runs after a stop and after a failed start, so a half-finished start leaves no plaintext. Its
-  last line, and the first `ExecStart=` line, keep the
-  [unseal-failure file](tpm-unlock.md#reporting-a-failed-unseal), which tells a failed unseal apart from a host never
-  provisioned.
+- **`ExecStopPost=`** runs after a stop and after a failed start, so a half-finished start leaves no plaintext. Its last
+  line, and the first `ExecStart=` line, keep the [unseal-failure file](tpm-unlock.md#reporting-a-failed-unseal), which
+  records that the unit failed.
 
 The handoff could instead be the credentials directory itself, bind-mounted into the container. That is
 [open question 2](#open-questions); the default is the unit's own ramfs, because systemd ties the credentials
@@ -489,14 +489,14 @@ writes the `vault.unlock-refused` record that every unlock path's memory guard w
 
 ### Lifetime
 
-The handoff stays on its ramfs for as long as the stack runs, so a crashed service restarts unattended (§15). It is
-never in an environment variable, an image layer, a named volume or any file that outlives the boot: the unit removes
-it when it stops, and the ramfs goes at shutdown. The service reads it only while Starting. After an explicit `lock`
-the service stays Locked until a passphrase unlock or a recovery unlock, across a crash, a restart of the container
-and a reboot: `lock` writes the [owner-lock file](tpm-unlock.md#lock-across-restarts) `locked-by-owner` in the
-state volume, and a starting service that finds it skips the handoff and records `owner_locked`. Whoever controls the runtime can still delete the
-file, or the volume, and so can restart the service into an unlocked state; the file protects the owner's lock from a
-crash, not from the runtime's administrator.
+The handoff usually stays on its ramfs for as long as the stack runs, so a service that restarts after a crash can
+host-unlock again (§15). It is never in an environment variable, an image layer, a named volume or any file that
+outlives the boot: the unit removes it when it stops, and the ramfs goes at shutdown. The service reads it only while
+Starting. `lock` writes the [owner-lock file](tpm-unlock.md#lock-across-restarts) `locked-by-owner` in the state volume.
+While it is there, a service that starts, even after a crash, a restart of the container or a reboot, skips the handoff,
+records `owner_locked` and goes to Locked. Whoever controls the runtime can still delete the file, or the volume, and so
+can restart the service into an unlocked state; the file protects the owner's lock from a crash, not from the runtime's
+administrator.
 
 ### Failure
 
@@ -615,11 +615,11 @@ container with those, as [Threats](#threats) says of anything running as the ser
 
 ### A forgotten PIN or a cleared host TPM
 
-As on a protected install, the TPM keeps no copy of the PIN and no way round it, and a cleared or replaced TPM loses
-the key ([tpm-approval-signer.md](tpm-approval-signer.md#forgotten-approval-pin-and-a-cleared-tpm)). The way out is
-another approver: keep a software approver enrolled beside the TPM one. A host TPM clear also ends host unlock, which is
-sealed to the same TPM ([A lost TPM](../book/src/installation/compose-install.md#a-lost-tpm-or-a-cleared-credential));
-the two fail together, and the vault passphrase and recovery key still open the vault.
+As on a protected install, the TPM keeps no copy of the PIN and no way round it, and a cleared or replaced TPM loses the
+key ([tpm-approval-signer.md](tpm-approval-signer.md#forgotten-approval-pin-and-a-cleared-tpm)). The way out is another
+approver: keep a software approver enrolled beside the TPM one. A host TPM clear also ends host unlock, which is sealed
+to the same TPM ([A lost TPM](../book/src/installation/compose-install.md#a-lost-tpm-or-a-cleared-credential)); the two
+fail together, but the vault passphrase and recovery key don't depend on the TPM.
 
 ## Threats
 
@@ -727,7 +727,7 @@ gets no container column.
    first version was not checked. *Default:* require a Docker Engine that supports it, recorded by the release check.
    Older engines could use `com.docker.network.bridge.inhibit_ipv4`, which also leaves the bridge without an address;
    that is not part of v0.
-7. **PCR 7.** *Default:* seal with `--tpm2-pcrs=7`, as §14 allows for unattended server unlock. A Secure Boot
-   policy update then makes the handoff fail; the service waits Locked, passphrase `unlock` works, and the
-   administrator provisions and enrols a new identity. Binding no PCR would survive such updates but would let any OS
-   booted on the machine unseal the credential.
+7. **PCR 7.** *Default:* seal with `--tpm2-pcrs=7`, as §14 allows for unattended server unlock. A Secure Boot policy
+   update then makes the handoff fail; the service usually goes to Locked, and the vault passphrase and recovery key
+   don't depend on the TPM. The administrator then provisions and enrols a new identity. Binding no PCR would survive
+   such updates but would let any OS booted on the machine unseal the credential.
