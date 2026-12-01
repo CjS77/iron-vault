@@ -345,7 +345,7 @@ identity:
   Whether a recipient can be removed depends on the host's handoff at the time of the command, never on how the
   service was last unlocked.
 - **Part 2 keeps the operational identity beside it.** Enrolling a host unlock identity never makes the operational
-  identity removable, so in v0 passphrase `unlock` is always there when the handoff fails.
+  identity removable, so in v0 the vault passphrase stays an unlock method when the handoff fails.
 - **To retire host unlock,** the host administrator stops and disables the handoff unit and removes
   `host-unlock.cred`, then runs `recipient remove`. Part 1 no longer applies to the identity, and the service keeps
   working through the passphrase.
@@ -430,10 +430,11 @@ WantedBy=docker.service
 - **`LoadCredentialEncrypted=`** decrypts the credential when the unit starts, and a decryption or authentication
   failure fails the unit. systemd places it in the unit's credentials directory, `%d`, in non-swappable memory where it
   can.
-- **ramfs**, not tmpfs: ramfs pages are never written to swap, and only root can write the mount
-  ([ramfs](https://docs.kernel.org/filesystems/ramfs-rootfs-initramfs.html)). The mount's root stays root's, `0711`:
-  the service account can open the one file it knows the name of, but cannot list, add or remove anything, or change
-  the directory's mode. That matters because a ramfs has no size limit. The handoff is the service account's, `0400`.
+- **ramfs**, not tmpfs: ramfs pages are never written to swap
+  ([ramfs](https://docs.kernel.org/filesystems/ramfs-rootfs-initramfs.html)), and only root can add, remove or rename
+  files on the mount. The mount's root stays root's, `0711`: the service account can open the one file it knows the name
+  of, but cannot list, add or remove anything, or change the directory's mode. That matters because a ramfs has no size
+  limit. The handoff is the service account's, `0400`.
 - **No sandboxing directives.** The unit has no `PrivateMounts=`, `ProtectSystem=` or other setting that gives it its
   own mount namespace, so its ramfs mount is visible to Docker. The [release check](#release-checks) confirms it with
   `findmnt` ([open question 2](#open-questions)).
@@ -499,11 +500,11 @@ crash, not from the runtime's administrator.
 
 ### Failure
 
-A missing, unsafe, changed or wrong handoff leaves the service Locked, with the reason in `vault.host-unlock`. Passphrase
-`unlock` still works, because the operational identity is still a recipient. A host unlock failure is not counted
-toward the [passphrase attempt limit](migration-authorization.md#passphrase-attempt-limit): it is not a guess, only
-root can change the file, and counting it would let a stale handoff lock the owner out of the fallback. Fixing the
-handoff takes effect at the next restart.
+A missing, unsafe, changed or wrong handoff leaves the service Locked, with the outcome in `vault.host-unlock`.
+Passphrase `unlock` is still offered when the vault is Initialized, memory is locked and the
+[passphrase attempt limit](migration-authorization.md#passphrase-attempt-limit) allows it, but it can still fail, as
+when `identity.age` is damaged. A host unlock failure is not counted toward that limit: it is not a guess. The service
+reads a fixed handoff at its next start, unless the owner-lock file is there or memory is not locked.
 
 A handoff replaced or changed between its check and its open is refused for that attempt only. The service doesn't
 retry, remove the file or exit. It stays Locked until the owner unlocks it, or until its next start reads the handoff

@@ -346,8 +346,9 @@ These follow the Compose profile ([lifetime](docker-compose.md#lifetime), [failu
   TPM service, unless the owner locked it.
 - After an explicit `lock` the service stays Locked until a passphrase unlock or a recovery unlock, across crashes,
   restarts and reboots ([`lock` across restarts](#lock-across-restarts)).
-- A missing, unsafe or wrong handoff leaves the service Locked with passphrase `unlock` working, and is not counted
-  toward the [passphrase attempt limit](migration-authorization.md#passphrase-attempt-limit).
+- A missing, unsafe or wrong handoff leaves the service Locked, and is not counted toward the
+  [passphrase attempt limit](migration-authorization.md#passphrase-attempt-limit). Passphrase `unlock` is still offered
+  when the vault is Initialized, memory is locked and that limit allows it.
 - A failed unseal leaves no handoff and an unseal-failure file, so the service records `unseal_failed`
   ([Reporting a failed unseal](#reporting-a-failed-unseal)).
 
