@@ -499,8 +499,11 @@ that follows.
 **Invariant.** No request is admitted under the old policy after the commit. Every admission under the old snapshot
 happened before the pause began, and the pause begins before the commit.
 
-**A request that arrives during the pause** gets `503` `checking` at once, as in every Checking state, and is never
-admitted. A bounded wait instead, and a `Retry-After` header, are options ([open question 5](#open-questions)).
+**A request that arrives during the pause**, on a connection already accepted, gets `503` `checking` at once, as in
+every Checking state, and is never admitted. The listener rebuild is part of the pause, but no listener accepts a new
+connection during it. A new connection waits in the backlog of a socket that is still open, and its requests are read
+only once accepting starts again; or it can be refused while its listener is closed and bound again. A bounded wait
+instead of the `503`, and a `Retry-After` header, are options ([open question 5](#open-questions)).
 
 **How long the pause lasts.** The pause covers the commit, publish, the config check and the listener rebuild on entry
 to Ready. That is milliseconds for the files and the signature check, and longer when the listener set changes or a

@@ -25,12 +25,14 @@
 //! Every change takes one async mutex and goes through [`next`], so no two changes interleave and none makes a
 //! transition the diagram lacks. Scrypt, the config check and the listener rebuild run on the blocking pool with the
 //! mutex held, so the runtime thread stays free to answer requests with `503`, serve other admin commands and handle
-//! signals. During the rebuild only connections already open are answered; new ones wait in their socket's backlog. An
-//! approval's step 1, and the check of which approvers can be asked, run there without the mutex while their command
-//! holds the service-wide lock, so `status` is answered too. Requests never take that mutex.
+//! signals. During the rebuild only connections already open are answered. A new one waits in the backlog of a socket
+//! that is still open, and can be refused while a listener is closed and bound again. An approval's step 1, and the
+//! check of which approvers can be asked, run there without the mutex while their command holds the service-wide lock,
+//! so `status` is answered too. Requests never take that mutex.
 //!
 //! Outside Ready the request listeners come from the unverified `config.toml` and answer only `503` with the holder's
 //! reason, before any caller is identified ([glossary: *Listener provenance*](../../../design/glossary.md#terms)).
+//! None is open after a rebuild that ended without a result, until the next rebuild or a restart.
 //! Entering Ready rebuilds them from the verified config before the snapshot is served, so a socket the verified
 //! config does not name is closed, with its connections, before the snapshot could serve through it. A listener that
 //! cannot be opened is left out and reported by `status` (see [`listener_failure`]). The connections of the listeners
@@ -877,8 +879,8 @@ fn refuse_unlock(refusal: UnlockRefusal) -> UnlockRefusal {
     refusal
 }
 
-/// Logs that `task`, a spawned settle or approval task, ended without a result, and says whether it panicked or was
-/// cancelled.
+/// Logs that `task`, a spawned task or one on the blocking pool, ended without a result, and says whether it panicked
+/// or was cancelled.
 fn log_task_crash(task: &str, crashed: &tokio::task::JoinError) {
     let ended = if crashed.is_panic() { "panicked" } else { "was cancelled" };
     tracing::error!("{task} {ended} before it gave a result");

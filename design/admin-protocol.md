@@ -1027,7 +1027,8 @@ The entry names no CA path, PEM bytes or load error; the owner's log names the r
 The listener failure list is one entry per listener that the config names and that is not open, in listener-name order.
 It is known in every state, and it is the set the last listener open or rebuild left out: the provisional listeners from
 the published config until the first Ready, then the approved ones, replaced whole on each approval or reload. A listener
-that is not open does not change the service state.
+that is not open does not change the service state. The exception is a rebuild that ended without a result: the list
+then holds every approved listener, each as `bind-refused`, and the service is Unavailable (recovery needed).
 
 | Size | Part |
 |---|---|

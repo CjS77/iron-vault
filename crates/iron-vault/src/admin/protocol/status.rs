@@ -51,7 +51,8 @@ pub struct StatusReport {
     /// What the startup host unlock came to; `None` in a profile that tries none (Development).
     pub host_unlock_outcome: Option<HostUnlockOutcome>,
     /// Each listener the config names that is not open, in name order, with a fixed reason; empty when all are open. The
-    /// service state is unchanged by one: the other listeners keep serving.
+    /// service state is unchanged by one: the other listeners keep serving. After a listener rebuild that ended without
+    /// a result, every one is listed and the service is Unavailable.
     pub listener_failures: Vec<ListenerFailure>,
 }
 

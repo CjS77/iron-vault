@@ -5,6 +5,9 @@
 //! it only from the log. The reason is one fixed category chosen from the open error, never the error's text: that text
 //! names paths and addresses, and no type here can hold a file's contents or a key.
 //!
+//! A listener rebuild that ends without a result closes every listener. Each one is then reported as
+//! [`BindRefused`](ListenerFailureReason::BindRefused), and the service is Unavailable.
+//!
 //! [status]: ../../../design/admin-protocol.md#status
 
 use std::io;

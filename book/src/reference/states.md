@@ -63,13 +63,23 @@ state does not change. `iron-vault status` lists it under `Listeners not open:` 
 address. Fix the cause and approve a config again to open it; the entry drops off when the listener opens or the config
 no longer names it.
 
+The exception is a crash while the service rebuilds its listeners on the way to Ready. It closes every listener, so
+callers get no `503`: their connections are refused, or get no answer on a port that systemd holds. `status` lists every
+approved listener as `bind-refused`, and the service is Unavailable with `recovery needed`, where `config approve` is
+refused. Find the log's `ERROR` record that says every request listener is closed:
+
+- if it names sockets that systemd passed, restart the service, then run `iron-vault unlock` if it is Locked;
+- otherwise, run `iron-vault lock`, then `iron-vault unlock`.
+
 Unavailable has two reasons:
 
 - **policy invalid**: the config or its approval did not verify, or a verified config would not activate. A hand edit
   of the published config is the usual cause ([Tamper detection and recovery](../cookbook/tamper-detection.md)).
   Approving a good config moves the service through Checking to Ready.
-- **recovery needed**: the vault's shared state is damaged, or a committed change could not be finished. The log's
-  `remediation` field says what to do.
+- **recovery needed**: the vault's shared state is damaged, a committed change could not be finished, or a step of
+  Checking crashed. The log's `remediation` field says what to do, except after a crash, when `config.check-failed` has
+  the `failure` `check_interrupted`. If the log says every request listener is closed, follow the steps above. Otherwise
+  restart the service, then run `iron-vault unlock` if it is Locked.
 
 A damaged credential record is not a state. Only the routes that use it answer `503`, and the rest keep working.
 `status` lists it. The same goes for an OAuth account record that needs login or is unusable.
