@@ -974,7 +974,8 @@ impl<F: StoreFs + Send + Sync + 'static> Settler<F> {
     /// Locked or Starting, both changes are logged as lock transitions.
     ///
     /// An event that does not lead to Checking is refused before the state, the snapshot or the kept identity changes.
-    /// Entering Checking withdraws any served snapshot, so the context drops what it kept of that vault with it.
+    /// Entering Checking refuses new requests but withdraws no snapshot, so requests already admitted keep running on
+    /// theirs. The context drops only its own open-vault state.
     async fn check_and_settle(
         &self,
         inner: &mut Inner,

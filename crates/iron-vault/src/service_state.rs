@@ -65,7 +65,7 @@ pub enum UnavailableReason {
     Locked,
     /// The configuration or its approval did not verify.
     PolicyInvalid,
-    /// A check is running and no policy is held until it passes.
+    /// A check is running, and no request is admitted until it passes.
     Checking,
     /// Shared state is damaged or a committed transaction is unfinished.
     RecoveryNeeded,
