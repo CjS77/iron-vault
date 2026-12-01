@@ -83,8 +83,8 @@ fn a_failed_discard_is_named_as_the_discard() {
     assert!(text.ends_with(DEAD_RECOVERY_KEY), "{text}");
 }
 
-/// Step 9's unlink landed but its directory fsync failed, so the vault may stand: the owner keeps the key until a re-run
-/// decides, and is never told it is dead.
+/// Step 9's unlink landed but its directory fsync failed, so the vault may stand: the owner is told to keep the
+/// key, never that it is dead.
 #[test]
 fn an_uncertain_commit_point_tells_the_owner_to_keep_the_key() {
     let cause = InitFailure::State(InitStateError::FinishUncertain {
