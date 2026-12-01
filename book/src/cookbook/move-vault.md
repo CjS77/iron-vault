@@ -127,12 +127,20 @@ recovery key still open it. If it had TPM unlock, follow
 - **`already-initialized`.** The new machine has a vault, or files in its state directory that are not a vault.
 - **`bundle-invalid`.** The file is not a bundle this version reads, or was damaged on the way. The message names the
   rule it failed. Nothing was written; export again from the source.
-- **`import-failed`.** A write failed. `status` shows `import unfinished (run iron-vault import again)`, and `unlock`
-  refuses. Run `import` again: it discards the unfinished import and starts over, with a new recovery key.
-- **`import` was killed.** Run `iron-vault status`.
-    - If it shows `not initialized` or `import unfinished`, remove `vault.bundle.config.toml` and run `import` again.
-    - If it shows the vault, approve `vault.bundle.config.toml` unless it is empty. If it is empty or missing, approve
-      your own copy of the source's config.
+- **`import-failed`.** The message names the cause or the failed step, or says that the write ended without a result.
+  If a recovery key was shown, first read
+  [whether to keep it](../reference/errors.md#recovery-key-after-a-failed-init-or-import):
+  in one case you must keep it although the message says to discard it. Then fix the cause and run `import` again. It
+  discards an unfinished vault first, if there is one. If it answers `already-initialized`, nothing was changed.
+- **`import` was killed or cancelled, or lost its connection.** If you had typed `yes`,
+  [keep the new recovery key](../reference/errors.md#recovery-key-after-a-failed-init-or-import) until you know
+  whether it works. If you hadn't, discard any new key it showed: that key opens nothing. Then run `iron-vault status`.
+    - If it shows `not initialized` or `import unfinished`, remove `vault.bundle.config.toml` if it is there, and run
+      `import` again. If that answers `busy`, the first `import` may still be writing: wait a few seconds and try again.
+    - If it shows `locked`, there may be a vault, so run `iron-vault recovery check` with the new key before you rely on
+      it. If it passes, approve `vault.bundle.config.toml` unless it is empty. If it is empty or missing, approve your
+      own copy of the source's config. If it doesn't pass, follow
+      [the steps for a key you kept](../reference/errors.md#recovery-key-after-a-failed-init-or-import).
     - Delete any `.iron-vault-import.*.partial` beside the bundle, and never approve one: it may be partial.
 - **No config copy was kept.** The import worked, and the warning says why there is no copy. Compare the BLAKE2b-256 of
   your own copy of the source's config with the digest that `import` printed, then approve that copy. If the warning

@@ -56,10 +56,39 @@ These can happen on any command.
 | Code | Name | Meaning | What to do |
 |---|---|---|---|
 | `8` | `declined` | You did not type `yes` when asked to confirm you saved the recovery key. Nothing was written. | Run `init` again when you are ready to store the key. |
-| `17` | `already-initialized` | The directories already hold a vault, an unfinished reset or files `init` did not write. Nothing was changed. | `init` never overwrites a vault. If you meant to start over, see [Start over in development mode](../cookbook/start-over.md). After an unfinished reset, run `iron-vault reset` again first. If the key was already shown, discard it: it opens nothing. |
+| `17` | `already-initialized` | The directories already hold a vault, an unfinished reset or files `init` did not write. Nothing was changed. | `init` never overwrites a vault. If you meant to start over, see [Start over in development mode](../cookbook/start-over.md). After an unfinished reset, run `iron-vault reset` again first. If this run had already shown a recovery key, discard that key: it opens nothing. If you kept a key from an earlier run, see [Recovery key after a failed `init` or `import`](#recovery-key-after-a-failed-init-or-import). |
 | `18` | `passphrase-rejected` | A passphrase broke a rule: it is under 12 characters, the two copies differ, or the vault and approval passphrases are the same. The message names the rule. | Choose a passphrase that meets the rule. |
-| `19` | `init-failed` | A write failed, and the message names the step; or the write ended without a result. Or nothing was written, and the message names the cause: the initialization state or the service clock could not be read, the keys could not be generated, or `--host-unlock` was given and the service has no host unlock identity to enrol. | Fix the cause the message names, then run `init` again: it discards an unfinished vault first. If a recovery key was shown, discard it, unless the message says to keep it until the re-run decides. |
+| `19` | `init-failed` | A write failed, and the message names the step; or the write ended without a result. Or nothing was written, and the message names the cause: the initialization state or the service clock could not be read, the keys could not be generated, or `--host-unlock` was given and the service has no host unlock identity to enrol. | If a recovery key was shown, first see [Recovery key after a failed `init` or `import`](#recovery-key-after-a-failed-init-or-import): in one case you must keep it although the message says to discard it. Then fix the cause the message names and run `init` again. It discards an unfinished vault first, if there is one. If it answers `already-initialized`, nothing was changed. |
 | `27` | `memory-unprotected` | A protected or container install's memory is not locked against swap, so `init` would put the new keys and passphrases in swappable memory. Nothing was written, and no prompt was shown. | Raise the memory-lock limit as for `unlock` (see [`unlock`](#unlock)), restart the service and run `init` again. |
+
+#### Recovery key after a failed `init` or `import`
+
+This is about the new recovery key that the failed run showed.
+
+- **Discard it** if the message says that it opens nothing, except in the next case.
+- **Keep it, even though the message says to discard it,** if `init` failed at step 9 or `import` at step 10 and
+  `init.unfinished` or `import.unfinished` is gone. The message then usually says
+  `cannot remove state file init.unfinished: it does not exist`, or the same for `import.unfinished`. A vault that this
+  key opens may exist.
+- **Keep it** if the message says to keep it, or if the command ended after you typed `yes` without saying whether it
+  worked.
+
+To find out whether a key you kept works, run the same command again:
+
+- **It finishes and has shown a new recovery key:** discard the kept key. Keep both keys until then, because a run that
+  has shown a new key can still be refused. If that run says that its recovery key opens nothing, it means its own new
+  key, not the kept one.
+- **`busy`:** another command is running, perhaps the first run. Wait a few seconds and try again.
+- **`already-initialized`, and the message says that the vault is Initialized:** a vault exists, but your key may not
+  open it. While the service is Locked or Ready, run `iron-vault recovery check`, and rely on the key only if it passes.
+  `recovery-check-failed` means that the key could not be shown to open this vault, which a damaged file can also
+  cause. After any other error the key was not judged, so keep it.
+- **`already-initialized`, and the message says Unrecognized:** nothing was changed and the key is not confirmed. Keep
+  it.
+- **Anything else** tells you nothing about the kept key. Keep it.
+
+The message may tell you to discard the key as soon as a new run starts over, or unless `recovery check` passes. Follow
+the steps above instead. Don't use `status` to decide: it also shows `locked` when there is no usable vault.
 
 ### `unlock`
 
@@ -244,7 +273,7 @@ under 12 characters or its two copies differ, and `wrong-state` outside Ready.
 | `45` | `export-failed` | `export`: the snapshot checks found damage before any prompt, or the snapshot or the transfer failed after you authorized it: a deadline passed, or a `lock` cancelled it between frames. The message names the step and, for a file, its name and the error kind. No bundle was completed. | Read the message, fix what it names, and run `export` again. |
 | `46` | `bundle-invalid` | `import`: the bytes are not a migration bundle this version reads, are larger than the limit, or fail a check with the vault identity. The message names the rule or check, never a byte of the bundle. Nothing was written. | Export the bundle again from the source with a matching version. |
 | `47` | `import-denied` | `import`: the export passphrase does not open the bundle's identity envelope. Nothing was written. | Run `import` again with the passphrase chosen at `export`. |
-| `48` | `import-failed` | `import`: `--host-unlock` was asked for and the service has no host unlock identity to enrol (a build or profile without host unlock, an absent handoff, or one that is not trusted), raised before any prompt; or the initialization state or the service clock could not be read, or the check of the bundle did not finish. In each of these cases nothing was written. Or a write failed, or ended without a result. The message names the reason or the step. | For a missing host unlock identity, provision the handoff and run `import` again, or run it without `--host-unlock` and enrol later with `recipient add --host-unlock`. For anything else, fix the cause the message names and run `import` again: it discards an unfinished import. Follow the message's advice about any recovery key shown. |
+| `48` | `import-failed` | `import`: `--host-unlock` was asked for and the service has no host unlock identity to enrol (a build or profile without host unlock, an absent handoff, or one that is not trusted), raised before any prompt; or the initialization state or the service clock could not be read, or the check of the bundle did not finish. In each of these cases nothing was written. Or a write failed, or ended without a result. The message names the reason or the step. | For a missing host unlock identity, provision the handoff and run `import` again, or run it without `--host-unlock` and enrol later with `recipient add --host-unlock`. For anything else, if a recovery key was shown, first see [Recovery key after a failed `init` or `import`](#recovery-key-after-a-failed-init-or-import): in one case you must keep it although the message says to discard it. Then fix the cause the message names and run `import` again. It discards an unfinished vault first, if there is one. If it answers `already-initialized`, nothing was changed. |
 
 ## Proxy refusals
 
