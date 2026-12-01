@@ -430,6 +430,10 @@ async fn an_unlock_refused_for_unlocked_memory_names_the_memory_lock_fix() {
         stderr.contains("LimitMEMLOCK=infinity") && stderr.contains("`ulimits: memlock: -1`"),
         "{stderr}"
     );
+    assert!(
+        stderr.ends_with(". Then restart the systemd service, or run `docker compose up -d` under Docker Compose.\n"),
+        "{stderr}"
+    );
 }
 
 #[tokio::test]
