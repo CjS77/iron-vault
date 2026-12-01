@@ -2,8 +2,9 @@
 
 *Checked with `iron-vault 0.2.0-alpha (features: dev-mode)`, built from `main` at `378d57d`.*
 
-Lock the service, see what callers get while it is Locked, unlock it, and restart it. `lock` clears every secret from
-the service's memory until someone unlocks it with the vault passphrase. See [service states](../reference/states.md).
+Lock the service, see what callers get while it is Locked, unlock it, and restart it. `lock` clears the vault identity
+and cached secrets from the service's memory, or warns that a request still holds some. To open the vault again, use the
+vault passphrase, or the recovery key (`unlock --recovery`). See [service states](../reference/states.md).
 
 ## Prerequisites
 

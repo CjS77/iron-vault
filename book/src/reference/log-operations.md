@@ -358,13 +358,23 @@ Host unlocks, in the Protected and Container profiles. Each start writes one `va
 
 - `unlocked`, at `INFO`;
 - `absent` (no unlock handoff), at `INFO`;
-- `owner_locked` (an earlier `lock` left the owner-lock file, so the service skipped the handoff), at `INFO`;
+- `owner_locked` (an earlier `lock`, or a `reset` that stopped early, left the owner-lock file, so the service skipped
+  the handoff), at `INFO`;
 - `unseal_failed` (no unlock handoff because the host's TPM unseal failed, as after a firmware `dbx` or KEK update), at
   `WARN`;
 - `refused`, at `WARN`, with its `refusal`, such as `untrusted` or `not_a_recipient`.
 
-Every outcome but `unlocked` leaves the service Locked until a passphrase `unlock`, so alert on `refused` and
-`unseal_failed`. `iron-vault status` shows the same outcome as `host unlock: <label>`:
+Every outcome but `unlocked` leaves the service Locked. After that, a passphrase `unlock`, `unlock --recovery` or a
+later start whose host unlock succeeds can open the vault, with these limits:
+
+- All three need an initialized vault and memory locked against swap. After `memory_unprotected`, fix memory locking and
+  restart the service.
+- After `unreadable`, all three can fail until the cause is fixed. If it was only the handoff, the two commands can
+  still work.
+- After `owner_locked`, later starts skip the handoff while the owner-lock file is there. Either command removes the
+  file when it opens the vault, or says that it couldn't.
+
+Alert on `refused` and `unseal_failed`. `iron-vault status` shows the same outcome as `host unlock: <label>`:
 
 ```sh
 docker compose logs --no-log-prefix iron-vault \
