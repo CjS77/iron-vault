@@ -344,9 +344,12 @@ The success result:
 
 `add` runs only while the service is Ready
 ([§15](iron-vault-specification.md#15-service-states-and-errors)); in any other state it answers `wrong-state`
-before any prompt. The name and the origins are checked before any prompt too, so the owner is never asked for material
-that cannot be stored. Once the material is in hand, the service takes the service-wide lock and answers `busy` while
-an approval, another vault write or a reload holds it. The write goes through a vault opened for it alone, not the one
+before any prompt. The rules for the name and the origins (for kind `3`, the name and the provider definition) are
+checked before any prompt too, so an argument that breaks one is refused before the owner types a secret. The other
+checks run after the prompts, so the owner may be asked for material that is not then stored. First, the material must
+follow its rules. Then the service takes the service-wide lock, answering `busy` while an approval, another vault write
+or a reload holds it, and checks that it is still Ready. A name already in the manifest and a failed write are found
+only then. The write goes through a vault opened for it alone, not the one
 serving requests, so the new credential takes effect from the next approval: no active route can name it before then.
 `status` lists it as healthy at once.
 

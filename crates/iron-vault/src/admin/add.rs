@@ -2,10 +2,12 @@
 //! `add`: enrols a new credential record under a name the manifest does not hold (spec [§6][s6], [§16][s16];
 //! [admin protocol: add](../../../../design/admin-protocol.md#add)).
 //!
-//! The state, the name and the origins are checked before any prompt, so the owner is never asked for a secret that
-//! cannot be stored. The service, not the CLI, decides what to prompt for, by kind, and the material never travels as
-//! an argument ([§5][s5]). The service-wide lock is taken only once the material is in hand, so a slow owner never
-//! blocks an approval.
+//! Before any prompt, the service checks its state and the rules for the name and the origins or, for an OAuth client
+//! record, the name and the provider definition. An argument that breaks a rule is refused before the owner types a
+//! secret. The material's own rules, a name already in use, a busy service and a failed write are found only after the
+//! prompts, so the owner may be asked for material that is not then stored. The service, not the CLI, decides what to
+//! prompt for, by kind, and the material never travels as an argument ([§5][s5]). The service-wide lock is taken only
+//! once the material is in hand, so a slow owner never blocks an approval.
 //!
 //! [s5]: ../../../../design/iron-vault-specification.md#5-service-and-cli-separation-of-concerns
 //! [s6]: ../../../../design/iron-vault-specification.md#6-credential-records-and-configuration
