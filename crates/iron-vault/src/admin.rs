@@ -86,22 +86,22 @@ pub fn unconfirmed_rotated_key(key: &impl std::fmt::Display) -> String {
 /// What the owner is told to do with a recovery key when `init` may or may not have written its vault. The service says
 /// it when the last step fails, whatever the cause, and when the write's task ended without a result. The CLI says it when
 /// the command ends after `yes` without an answer, or with one it did not expect.
-pub const UNCONFIRMED_RECOVERY_KEY: &str = "keep the recovery key and run `iron-vault init` again. If it shows a new \
-    recovery key, keep both keys until a new run succeeds: this key is then dead, so discard it. If a run says the recovery key it \
-    showed opens nothing, that means its own key, not this one. If it answers `busy`, another command is running, perhaps the \
-    first run: wait a few seconds and run it again. If it answers `already-initialized` and says the vault is Initialized, a vault \
-    stands, but it may not be the one this key opens: confirm the key with `iron-vault recovery check` while the service is Locked \
-    or Ready, and rely on it only if that passes; if the check answers `recovery-check-failed`, which damage can also cause, or \
-    could not judge the key, keep the key until another recovery key passes. If it says Unrecognized, files init did not write \
-    are present and the key is not confirmed either";
+pub const UNCONFIRMED_RECOVERY_KEY: &str = "keep the recovery key and run `iron-vault init` again. If it shows a new recovery key, keep \
+    both keys until a new run succeeds, then keep the key that run showed and discard this earlier key. If a run says the recovery key it \
+    showed opens nothing, that means its own key, not this one. If it answers `busy`, another command is running, perhaps the first run: \
+    wait a few seconds and run it again. If it answers `already-initialized` and says the vault is Initialized, a vault stands, but it may \
+    not be the one this key opens: confirm the key with `iron-vault recovery check` while the service is Locked or Ready, and rely on it \
+    only if that passes; if the check answers `recovery-check-failed`, which damage can also cause, or could not judge the key, keep the \
+    key until another recovery key passes. If it says Unrecognized, files init did not write are present and the key is not confirmed \
+    either";
 
 /// [`UNCONFIRMED_RECOVERY_KEY`] for `import`, said in the same cases: what the owner is told to do with a recovery key
 /// when `import` may or may not have written its vault.
-pub const UNCONFIRMED_IMPORT_KEY: &str = "keep the recovery key and run `iron-vault import` again. If it shows a new \
-    recovery key, keep both keys until a new run succeeds: this key is then dead, so discard it. If a run says the recovery key it \
-    showed opens nothing, that means its own key, not this one. If it answers `busy`, another command is running, perhaps the \
-    first run: wait a few seconds and run it again. If it answers `already-initialized` and says the vault is Initialized, a vault \
-    stands, but it may not be the one this key opens: confirm the key with `iron-vault recovery check` while the service is Locked \
-    or Ready, and rely on it only if that passes; if the check answers `recovery-check-failed`, which damage can also cause, or \
-    could not judge the key, keep the key until another recovery key passes. If it says Unrecognized, files import did not write \
-    are present and the key is not confirmed either";
+pub const UNCONFIRMED_IMPORT_KEY: &str = "keep the recovery key and run `iron-vault import` again. If it shows a new recovery key, keep \
+    both keys until a new run succeeds, then keep the key that run showed and discard this earlier key. If a run says the recovery key it \
+    showed opens nothing, that means its own key, not this one. If it answers `busy`, another command is running, perhaps the first run: \
+    wait a few seconds and run it again. If it answers `already-initialized` and says the vault is Initialized, a vault stands, but it may \
+    not be the one this key opens: confirm the key with `iron-vault recovery check` while the service is Locked or Ready, and rely on it \
+    only if that passes; if the check answers `recovery-check-failed`, which damage can also cause, or could not judge the key, keep the \
+    key until another recovery key passes. If it says Unrecognized, files import did not write are present and the key is not confirmed \
+    either";
