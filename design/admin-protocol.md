@@ -536,7 +536,7 @@ Errors specific to `init`:
 | `wrong-state` | the service is not Locked: at the request, before any prompt, or at the re-check under the lock after the reveal, when the message also says the recovery key shown opens nothing and is to be discarded |
 | `passphrase-rejected` | a passphrase broke a rule; the message names the rule |
 | `declined` | the owner did not answer the recovery key confirmation with `yes`; the message says the recovery key shown opens nothing and is to be discarded |
-| `init-failed` | the host unlock flag was set and the service has no host unlock identity to enrol: its profile is Development, the handoff is absent, or it was refused (untrusted path, replaced or changed after its path was checked, too long, not an `age` secret key, unreadable). Raised before any prompt, so the message says nothing was written. Otherwise a write failed; the message names the failed step (its number, or `discard`), says to run `iron-vault init` again, which discards the unfinished vault, and says to discard the recovery key shown, which opens nothing. A failure at step 9 leaves the outcome unknown, so the message says to keep the key and run `init` again: a start-over means the key is dead, and `already-initialized` with a vault that is Initialized means a vault stands, which the owner confirms with `iron-vault recovery check` before relying on the key, because a concurrent init may have finished first. A failure of the discard of an unfinished initialization names `discard` as its step |
+| `init-failed` | the host unlock flag was set and the service has no host unlock identity to enrol: its profile is Development, the handoff is absent, or it was refused (untrusted path, replaced or changed after its path was checked, too long, not an `age` secret key, unreadable). Raised before any prompt, so the message says nothing was written. Or the initialization state or the service clock could not be read, or the keys could not be generated; the message says nothing was written. Otherwise a write failed, or the write's task ended without a result. After a failed write, the message names the failed step (its number, or `discard`), says to run `iron-vault init` again, which discards the unfinished vault, and says to discard the recovery key shown, which opens nothing. A failure at step 9, or a task that ended without a result, leaves the outcome unknown, so the message says to keep the key and run `init` again: a start-over means the key is dead, and `already-initialized` with a vault that is Initialized means a vault stands, which the owner confirms with `iron-vault recovery check` before relying on the key, because a concurrent init may have finished first. A failure of the discard of an unfinished initialization names `discard` as its step |
 
 #### export
 
@@ -636,7 +636,7 @@ Errors specific to `reset`:
 | `wrong-state` | the service is Starting, Checking or Stopped, at the request or at step 4 |
 | `declined` | the confirmation does not match; or the initialization state, or the vault ID, changed between the summary and step 4, and nothing was removed |
 | `nothing-to-reset` | no vault file is there, at the request or at step 4; the message says to run `init`, or names the first file that is there and says to move it aside first |
-| `reset-failed` | the directories could not be read, writing `reset.unfinished` failed, or a removal failed; the message names the step and the file, and says whether the vault is intact (`begin`) or the next `reset` resumes (every later step) |
+| `reset-failed` | the directories or the vault ID could not be read, or the state directory's path is not UTF-8, so nothing was removed; or writing `reset.unfinished` or a removal failed, and the message names the step and the file, and says whether the vault is intact (`begin`) or the next `reset` resumes (every later step); or the task ended without a result, and the message says that the next `reset` resumes |
 
 #### recovery check
 
@@ -798,7 +798,7 @@ name or a fixed byte. Errors specific to `login`:
 
 | Code | When |
 |---|---|
-| `client-invalid` | the client record does not exist, is damaged or is not an OAuth client record, or changed between steps 1 and 4 |
+| `client-invalid` | the client name breaks its rule; or the client record does not exist, is damaged, is not an OAuth client record, could not be read, or changed between steps 1 and 4 |
 | `credential-invalid` | the name, a scope or an origin breaks its rule or the client's provider definition; scopes missing where the definition requires them; the message names the rule |
 | `name-taken` | the name holds a record that is damaged or is not an OAuth account record; a login replaces only a healthy account record; or a record appeared after step 4 under a name that was free then |
 | `credential-in-use` | a login over an account record: a route that uses the name would not activate with the requested origins |
