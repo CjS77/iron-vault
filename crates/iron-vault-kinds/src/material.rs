@@ -18,8 +18,11 @@ use crate::resolve::KindError;
 /// The decrypted secret fields of one credential record, one variant per kind.
 ///
 /// It is a closed enum, so a new kind is a new variant that every `match` in this crate must handle. The store maps a
-/// decrypted record into it. `Debug` shows the variant only: every field is a [`secrecy`] type whose own `Debug` is
-/// redacted.
+/// decrypted record into it. `Debug` names the variant and redacts the fields held in a [`secrecy`] type: the static key,
+/// the Basic username and password, the OAuth client secret and the refresh token. It shows the other OAuth fields,
+/// which [secret-handling.md](../../../design/secret-handling.md#inventory) lists as not secret: the client ID and
+/// provider definition of an [`OAuthClient`], and the client record ID, scopes, verified account and refresh marker of
+/// an [`OAuthAccount`].
 #[derive(Debug)]
 pub enum CredentialMaterial {
     /// A provider key sent as stored: the `static` kind.
@@ -43,10 +46,20 @@ pub enum CredentialMaterial {
 }
 
 impl CredentialMaterial {
-    /// Checks the material against its kind's rules, the same ones [`resolve`](crate::resolve()) applies.
+    /// Checks a static key or a Basic username and password against the rules that don't depend on the slot.
     ///
-    /// The store calls this when it reads a record, so a record that could never fill a slot fails when it is read,
-    /// not on its first request.
+    /// - `static`: the key is non-empty and has no control character.
+    /// - `basic`: the username is non-empty and has no `:`, and neither field has a control character.
+    /// - `oauth_client` and `oauth_refresh`: always `Ok`, since their fields were checked when they were built.
+    ///
+    /// `Ok` does not mean that the material can fill a given slot, or any slot. A static key that is not ASCII passes,
+    /// but cannot fill a header slot, and an OAuth client record's material passes, but fills no slot.
+    /// [`resolve`](crate::resolve()) and [`resolve_token`](crate::resolve_token()) check the slot. This sets no length
+    /// limit on a static key or a Basic username or password, and it doesn't check permitted origins
+    /// ([`check_origins`](Self::check_origins) does).
+    ///
+    /// The store calls this whenever it builds a record, including one it reads from disk, so material that breaks
+    /// these rules is refused then, not on its first request.
     pub fn validate(&self) -> Result<(), KindError> {
         match self {
             CredentialMaterial::Static { key } => Ok(SlotValue::validate(key.expose_secret())?),

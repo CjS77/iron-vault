@@ -60,7 +60,7 @@ its issuer, subject and display name in the account record.
 | Mechanism | Fields | What the service checks |
 |---|---|---|
 | `{ style = "id_token", issuers = ["…"] }` | `issuers`: the values the token's `iss` may take | The token response carries an OpenID Connect `id_token` whose `iss` is one of `issuers`, whose `aud` is the client ID, whose `exp` is in the future and whose `email_verified` is true. The subject is `sub` and the display name `email`. Add `openid` and `email` to `add_scopes` so the provider sends it. |
-| `{ style = "userinfo", url = "…", subject = "…", display = "…" }` | `url`: the account endpoint; `subject` and `display`: top-level fields of its JSON answer | One `GET` of `url` with the new access token. `subject` holds a stable identifier (a number is kept as its decimal text) and `display` the name `--account` must match. The issuer is the URL's origin. |
+| `{ style = "userinfo", url = "…", subject = "…", display = "…" }` | `url`: the account endpoint; `subject` and `display`: top-level fields of its JSON answer | One `GET` of `url` with the new access token. `subject` holds a stable identifier: a string, kept unchanged, or a whole number from 0 to 18446744073709551615 written in digits only, kept as its decimal text. A number with a sign, a decimal point or an exponent (such as `-1`, `1.0` or `1e3`), or a larger number, is refused. `display` holds the name `--account` must match, and must be a string. Each must be 1 to 512 bytes long, with no control characters. The issuer is the URL's origin. |
 
 ### Rotation
 

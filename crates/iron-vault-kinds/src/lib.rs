@@ -4,9 +4,10 @@
 //! This crate is the kinds bounded context. The store decrypts a credential record into [`CredentialMaterial`] and
 //! calls [`resolve()`]. The kind returns a [`Resolution`] holding the bare [`SlotValue`](iron_vault_policy::SlotValue)
 //! for the route's slot and the [`ScrubPatterns`] that response scrubbing must remove. v0 has two kinds, `static` and
-//! `basic`. v1 adds the OAuth material, [`OAuthClient`] and [`OAuthAccount`], and an account record's
-//! [`AccessToken`] resolves through [`resolve_token()`] ([oauth.md](../../../design/oauth.md)). The login and refresh wire
-//! formats are pure functions here too: the [`PkceVerifier`], [`LoginState`] and [`consent_url()`], the pasted address
+//! `basic`. v1 adds the OAuth material, [`OAuthClient`] and [`OAuthAccount`]. An account record holds a
+//! refresh token but never an access token: the service's token slot supplies the [`AccessToken`], which
+//! [`resolve_token()`] resolves ([oauth.md](../../../design/oauth.md)). The login and refresh wire formats are pure
+//! functions here too: the [`PkceVerifier`], [`LoginState`] and [`consent_url()`], the pasted address
 //! ([`AuthorizationCode::from_paste`]), the [`TokenResponse`], and the account proof ([`verify_id_token()`],
 //! [`read_userinfo()`]). Provider signatures arrive here as later kinds
 //! ([future spec §2.2](../../../design/future-specifications.md#22-credential-kinds)).

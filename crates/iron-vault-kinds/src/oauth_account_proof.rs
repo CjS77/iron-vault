@@ -59,7 +59,8 @@ pub enum AccountProofError {
     /// The account answer lacks a field the definition names.
     #[error("the account answer has no {0} field")]
     Missing(AccountField),
-    /// A field is of the wrong type: the subject must be a string or a non-negative integer, the display name a string.
+    /// A field is of the wrong type: the subject must be a string or a number that [`read_userinfo`] accepts, the
+    /// display name a string.
     #[error("the account answer's {0} field has the wrong type")]
     WrongType(AccountField),
     /// The issuer, subject or display name breaks the verified account's field rules.
@@ -155,8 +156,13 @@ fn unix_seconds(now: SystemTime) -> u64 {
     now.duration_since(UNIX_EPOCH).map_or(0, |since| since.as_secs())
 }
 
-/// Proves the account from the account endpoint's answer `body`: the subject is the top-level field `subject` names, a
-/// number kept as its decimal string; the display name is the field `display` names; the issuer is `url`'s origin.
+/// Proves the account from the account endpoint's answer `body`: the subject is the top-level field `subject` names,
+/// the display name is the top-level field `display` names, and the issuer is `url`'s origin.
+///
+/// The display name must be a string. The subject must be a string, kept unchanged, or a whole number from 0 to
+/// [`u64::MAX`] written in digits only, kept as its decimal string. A number with a sign (even `-0`), a fraction or an
+/// exponent (even `1.0` or `1e3`), or above [`u64::MAX`], is refused. The issuer, subject and display name must also
+/// pass the checks in [`VerifiedAccount::new`].
 pub fn read_userinfo(body: &[u8], url: &ProviderEndpoint, subject: &str, display: &str) -> Result<VerifiedAccount, AccountProofError> {
     if body.len() > MAX_RESPONSE_LEN {
         return Err(AccountProofError::TooLong);

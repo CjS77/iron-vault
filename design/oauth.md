@@ -317,7 +317,8 @@ sequenceDiagram
      ([OIDC Core §3.1.3.7](https://openid.net/specs/openid-connect-core-1_0.html#IDTokenValidation), item 6).
      The claims are never taken from anywhere else.
    - `userinfo`: one provider request to the definition's URL with the new access token. The subject and display name
-     are the named top-level fields; a numeric subject is kept as its decimal string.
+     are the named top-level fields. A subject may be a string, or a whole number from 0 to 2^64 - 1 written in digits
+     only, which is kept as its decimal string. Any other number is refused.
    - The display name must equal `--account`, ignoring ASCII case. A mismatch ends the exchange.
    - The granted scopes (the response's `scope` field, when present) must include every requested scope; Google lets the
      user untick some. Missing scopes end the exchange.

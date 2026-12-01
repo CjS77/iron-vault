@@ -33,7 +33,9 @@ pub enum KindError {
     /// The credential's kind cannot fill this kind of slot, such as a `static` key on a `basic` slot.
     #[error("a {kind} credential cannot fill a {slot} slot")]
     SlotMismatch {
-        /// The credential's kind: `static`, `basic` or `oauth_refresh`.
+        /// The credential's kind: `static`, `basic`, `oauth_client` or `oauth_refresh`. [`resolve`] refuses an
+        /// `oauth_client` record on every slot. `oauth_refresh` comes only from [`resolve_token`], for a query or
+        /// `basic` slot, since [`resolve`] refuses an account record with [`KindError::NeedsAccessToken`].
         kind: &'static str,
         /// The slot's kind: `header`, `query` or `basic`.
         slot: &'static str,

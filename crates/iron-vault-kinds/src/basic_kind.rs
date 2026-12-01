@@ -87,8 +87,12 @@ pub(crate) fn validate(username: &str, password: &str) -> Result<(), BasicCreden
     }
 }
 
-/// Lists every form of the credential an upstream may echo: the token, the complete `Authorization` header value, the
-/// `username:password` pair and the password.
+/// Builds the scrub patterns for a Basic credential:
+///
+/// - the token, which is the pair in standard base64 with padding, and the complete `Authorization` header value
+///   (`Basic <token>`), each only as sent;
+/// - the `username:password` pair, unencoded and URL-encoded in both hex cases;
+/// - the password, or the username when the password is empty, unencoded and URL-encoded in both hex cases.
 ///
 /// The username alone is scrubbed only when the password is empty. Then the username is the API key (Stripe's
 /// `sk_live_…:` is one), and an upstream error may echo it. Beside a password, the username is usually an email
