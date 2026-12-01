@@ -427,8 +427,9 @@ fn a_failed_directory_fsync_at_the_commit_point_names_step_10() {
     assert_eq!(dirs.read(&fs), InitializationState::Initialized);
 }
 
-/// The state a failure at `error`'s step must leave: Uninitialized or Unfinished before the marker is durable, and
-/// Unfinished after it.
+/// Checks the state that the injected failure in `error` leaves. It must be Uninitialized or Unfinished after a failed
+/// discard or step 1, and Initialized if step 10's unlink landed but its directory fsync failed. After any other
+/// failure it must be Unfinished.
 fn assert_left_by(dirs: &Dirs, fs: &FaultFs, error: &ImportError, call: usize) {
     let state = dirs.read(fs);
     let unfinished = InitializationState::Unfinished(UnfinishedKind::Import);

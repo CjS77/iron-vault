@@ -470,8 +470,10 @@ fn the_first_approval_is_reported_with_the_initial_config_digest_and_not_logged(
     assert!(events.is_empty(), "{events:?}");
 }
 
-/// Checks the state a failure at `error`'s step leaves: untouched before the marker is durable, Unfinished after it,
-/// and Initialized only once the marker's unlink has landed.
+/// Checks the state that the injected failure in `error` leaves. It must be Uninitialized if removing a leftover
+/// `recovery.toml` or `locked-by-owner` failed, Uninitialized or Unfinished after a failed step 1, and Initialized if
+/// step 9's unlink landed but its directory fsync failed. After any other failure, including one in the discard of an
+/// unfinished initialization, it must be Unfinished.
 fn assert_left_by(dirs: &Dirs, fs: &FaultFs, error: &InitError, call: usize) {
     let state = dirs.read(fs);
     let expected: &[InitializationState] = match (error.step(), error.cause()) {
