@@ -5,8 +5,10 @@
 use iron_vault::admin::protocol::{MemoryStatus, RecoveryStatus, StatusReport, UnlockedVault, VaultStatus};
 use iron_vault::deployment::{DeploymentProfile, no_isolation_warning};
 use iron_vault::listener_failure::ListenerFailure;
+use iron_vault::open_listener_entry::{BoundEndpoint, OpenListenerEntry};
 use iron_vault::service_state::{FailureReason, ServiceState, UnavailableReason};
 use iron_vault::standing::{CredentialStanding, RouteFault, Standing};
+use iron_vault_policy::escaped;
 use iron_vault_store::UtcSecond;
 
 /// What a value sealed behind the vault identity shows while the vault is locked.
@@ -27,8 +29,29 @@ pub fn render(report: &StatusReport, user: impl FnOnce() -> String) -> String {
     lines.push(recovery_line(&report.recovery));
     lines.extend(credential_lines(&report.vault));
     lines.extend(route_fault_lines(&report.vault));
+    lines.extend(open_listener_lines(&report.open_listeners));
     lines.extend(listener_failure_lines(&report.listener_failures));
     lines.iter().map(|line| format!("{line}\n")).collect()
+}
+
+/// One line per open listener, or `listeners: none open` when there is none.
+fn open_listener_lines(listeners: &[OpenListenerEntry]) -> Vec<String> {
+    match listeners {
+        [] => vec!["listeners: none open".to_owned()],
+        _ => listeners
+            .iter()
+            .map(|listener| format!("listener {}: {}", listener.name, endpoint_text(&listener.endpoint)))
+            .collect(),
+    }
+}
+
+/// The URL of a bound endpoint, or that its address is unknown. A socket path is escaped, so it cannot add a line.
+fn endpoint_text(endpoint: &BoundEndpoint) -> String {
+    let url = match endpoint {
+        BoundEndpoint::Tcp { address, tls } => address.map(|address| format!("{}://{address}", if *tls { "https" } else { "http" })),
+        BoundEndpoint::UnixSocket(path) => path.as_ref().map(|path| format!("unix:{}", escaped(&path.to_string()))),
+    };
+    url.unwrap_or_else(|| "address unknown".to_owned())
 }
 
 /// The "Listeners not open" section: empty when every listener opened, so a healthy report prints nothing for it.

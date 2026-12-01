@@ -50,6 +50,7 @@ mod forget_machine;
 mod host_unlock_status;
 mod list;
 mod login;
+mod open_listeners;
 mod recipient_add;
 mod recipient_list;
 mod recovery_status;

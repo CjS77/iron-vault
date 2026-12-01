@@ -265,6 +265,7 @@ impl AdminHandler for FixedStatus {
             },
             host_unlock_outcome: None,
             listener_failures: Vec::new(),
+            open_listeners: Vec::new(),
         };
         Box::pin(async move { Ok(AdminResponse::Status(Box::new(report))) })
     }

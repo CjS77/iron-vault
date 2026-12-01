@@ -22,11 +22,12 @@ use common::tls_dir::TlsDir;
 use iron_vault::admin::protocol::{AdminRequest, AdminResponse, Frame};
 use iron_vault::admin_file::read_hook;
 use iron_vault::listener_failure::{ListenerFailure, ListenerFailureReason};
+use iron_vault::open_listener_entry::{BoundEndpoint, OpenListenerEntry};
 use iron_vault::service_context::{LockOutcome, ServiceContext};
 use iron_vault::service_state::{FailureReason, IllegalTransition, ServiceEvent, ServiceState};
 use iron_vault::serving_snapshot::Admission;
 use iron_vault::socket_activation::{AdoptedSocket, PassedSockets};
-use iron_vault_policy::ChargeError;
+use iron_vault_policy::{ChargeError, ConfigPath};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpStream, UnixStream};
 use tokio::sync::oneshot;
@@ -264,6 +265,35 @@ async fn a_lock_during_the_rebuild_waits_for_it() {
     assert_eq!(get(&protected.fixture, "fx").await.body, "locked");
 }
 
+/// A `status` during the rebuild waits for it, so it never reports a half-rebuilt set. It then lists `wide`, which systemd
+/// passed, at its socket's own address.
+#[tokio::test]
+async fn a_status_during_the_rebuild_waits_for_it_and_lists_the_adopted_socket_s_address() {
+    let protected = Protected::new("held-status").await;
+    let (reloading, release) = protected.held_reload().await;
+    let mut asking = tokio::spawn({
+        let service = Arc::clone(&protected.service);
+        async move { service.status().await }
+    });
+    let early = tokio::time::timeout(Duration::from_millis(200), &mut asking).await;
+    assert!(early.is_err(), "status answered during the rebuild: {early:?}");
+
+    release_read(release);
+
+    let report = tokio::time::timeout(WAIT, asking).await.unwrap().unwrap();
+    let local = ConfigPath::try_from(protected.fixture.socket().to_str().unwrap()).unwrap();
+    let wide = BoundEndpoint::Tcp {
+        address: Some(protected.wide),
+        tls: true,
+    };
+    let open = [("local", BoundEndpoint::UnixSocket(Some(local))), ("wide", wide)].map(|(name, endpoint)| OpenListenerEntry {
+        name: name.parse().unwrap(),
+        endpoint,
+    });
+    assert_eq!((report.open_listeners, report.listener_failures), (open.to_vec(), Vec::new()));
+    reloading.await.unwrap().unwrap();
+}
+
 fn not_open(name: &str, reason: ListenerFailureReason) -> ListenerFailure {
     ListenerFailure {
         name: name.parse().unwrap(),
@@ -287,7 +317,8 @@ async fn a_crashed_rebuild_fails_closed_and_reports_the_lost_sockets() {
 
     assert_eq!(settled, Ok(ServiceState::Unavailable(FailureReason::RecoveryNeeded)));
     let refused = ["local", "wide"].map(|name| not_open(name, ListenerFailureReason::BindRefused));
-    assert_eq!(service.status().await.listener_failures, refused);
+    let report = service.status().await;
+    assert_eq!((report.listener_failures, report.open_listeners), (refused.to_vec(), Vec::new()));
     assert_eq!(service.listener_names().await, []);
     assert!(UnixStream::connect(protected.fixture.socket()).await.is_err());
     assert!(TcpStream::connect(protected.wide).await.is_err());

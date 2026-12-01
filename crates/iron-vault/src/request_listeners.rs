@@ -34,7 +34,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
-use iron_vault_policy::{Endpoint, ListenerConfig, ListenerName};
+use iron_vault_policy::{ConfigPath, Endpoint, ListenerConfig, ListenerName};
 use tokio::net::{TcpListener, TcpStream, UnixListener, UnixStream};
 use zeroize::Zeroizing;
 
@@ -42,6 +42,7 @@ use crate::admin::ADMIN_SOCKET_NAME;
 use crate::admin_file::{self, AdminFile, AdminFileError};
 use crate::library_error::LibraryError;
 use crate::listener_tls::{DEFAULT_HANDSHAKE_TIMEOUT, ListenerTls, ListenerTlsError};
+use crate::open_listener_entry::{BoundEndpoint, OpenListenerEntry};
 use crate::peer::peer_identity;
 use crate::request_socket::{RequestBindError, RequestSocket, SocketFile};
 use crate::socket_activation::{AdoptError, AdoptedSocket, NotActivated, PassedSockets, check_origin, verify};
@@ -271,6 +272,14 @@ impl RequestListeners {
         self.open.iter().map(|open| &open.name)
     }
 
+    /// Each open listener and where its socket is bound, in name order.
+    pub(crate) fn entries(&self) -> impl Iterator<Item = OpenListenerEntry> {
+        self.open.iter().map(|open| OpenListenerEntry {
+            name: open.name.clone(),
+            endpoint: open.bound(),
+        })
+    }
+
     /// The name of each open listener on a socket systemd passed, in name order.
     pub(crate) fn adopted(&self) -> impl Iterator<Item = &ListenerName> {
         self.open.iter().filter(|open| open.adopted).map(|open| &open.name)
@@ -331,6 +340,22 @@ impl RequestListeners {
 }
 
 impl OpenListener {
+    /// Where the socket is bound and whether TLS is served on it. The address has no fallback: the configured one could
+    /// be spelled differently, or be wrong.
+    fn bound(&self) -> BoundEndpoint {
+        match &self.socket {
+            Socket::Tcp(listener) => BoundEndpoint::Tcp {
+                address: listener.local_addr().ok(),
+                tls: self.tls.is_some(),
+            },
+            Socket::Unix(listener) => {
+                let address = listener.local_addr().ok();
+                let path = address.as_ref().and_then(|address| address.as_pathname()?.to_str());
+                BoundEndpoint::UnixSocket(path.and_then(|path| ConfigPath::try_from(path).ok()))
+            }
+        }
+    }
+
     /// Whether a rebuild keeps this listener's socket for the `verified` configuration of the same name.
     fn stays_open_for(&self, verified: &ListenerConfig) -> bool {
         self.config == *verified || (self.adopted && same_tcp_address(self.config.endpoint(), verified.endpoint()))

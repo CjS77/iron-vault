@@ -472,6 +472,7 @@ fn status_report() -> impl Strategy<Value = StatusReport> {
             recovery,
             host_unlock_outcome,
             listener_failures: Vec::new(),
+            open_listeners: Vec::new(),
         },
     )
 }
@@ -719,15 +720,19 @@ fn a_status_result_with_a_field_missing_or_extra_is_refused() {
         },
         host_unlock_outcome: None,
         listener_failures: Vec::new(),
+        open_listeners: Vec::new(),
     };
     let frame = Frame::Response(AdminResponse::Status(Box::new(report)));
     assert_round_trips(&frame);
     let mut full = encoded(&frame);
-    let extra = field(20, b"x");
+    let last = field(20, b"").len();
+    let older = &full[HEADER_LEN..full.len() - last];
+    assert_eq!(decode_err(&raw(1, 4, older)), FrameError::MissingField(20));
+    let extra = field(21, b"x");
     full.extend_from_slice(&extra);
     let length = u32::try_from(full.len() - HEADER_LEN).unwrap().to_be_bytes();
     full[3..HEADER_LEN].copy_from_slice(&length);
-    assert_eq!(decode_err(&full), FrameError::UnknownTag(20));
+    assert_eq!(decode_err(&full), FrameError::UnknownTag(21));
     assert_eq!(decode_err(&raw(1, 4, &field(1, &[0, 6]))), FrameError::MissingField(2));
 }
 

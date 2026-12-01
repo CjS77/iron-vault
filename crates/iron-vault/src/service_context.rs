@@ -95,6 +95,7 @@ use crate::hardening::{HardeningReport, MemoryProtection};
 use crate::listener_failure::{self, ListenerFailure, ListenerFailureReason};
 use crate::logging::{LogSwitch, OpenedLog};
 use crate::migration_authorization::PendingMigration;
+use crate::open_listener_entry::OpenListenerEntry;
 use crate::request_listeners::RequestListeners;
 use crate::service_state::{AdminOperation, IllegalTransition, RequestInterface, ServiceEvent, ServiceState, UnavailableReason, next};
 use crate::serving_snapshot::{Admission, ServingSnapshot, SnapshotHolder, Withdrawn};
@@ -383,6 +384,16 @@ struct Inner {
     /// The recovery key attempt limit, apart from the passphrase one so the passphrase guesses that usually come
     /// before a recovery unlock do not cool it down; `lock` leaves it alone too.
     recovery_attempts: AttemptLimiter,
+}
+
+impl Inner {
+    /// Returns the open listeners: none if the task that accepts connections has ended, none after a rebuild that ended
+    /// without a result, and none once stopped. A rebuild runs under this lock. With a result, it sets
+    /// `listener_failures` and then `serving`; without one, it sets only `listener_failures` and leaves `serving` `None`.
+    /// A panic after it takes `serving` and before it sets it again also leaves `None`, so no listener is in both lists.
+    fn open_listeners(&self) -> Vec<OpenListenerEntry> {
+        self.serving.as_ref().map(Serving::open).unwrap_or_default()
+    }
 }
 
 impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
@@ -677,7 +688,8 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
 
     /// Returns the names of the open request listeners, in name order.
     pub async fn listener_names(&self) -> Vec<ListenerName> {
-        self.inner.lock().await.serving.as_ref().map(Serving::names).unwrap_or_default()
+        let open = self.inner.lock().await.open_listeners();
+        open.into_iter().map(|listener| listener.name).collect()
     }
 
     /// Builds the status report from what the context holds right now, which is all `status` may say.
@@ -710,6 +722,7 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
             recovery,
             host_unlock_outcome: inner.host_unlock_outcome,
             listener_failures: inner.listener_failures.clone(),
+            open_listeners: inner.open_listeners(),
         }
     }
 

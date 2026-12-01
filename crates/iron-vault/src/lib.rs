@@ -20,6 +20,7 @@ pub mod listener_failure;
 pub mod listener_tls;
 pub mod logging;
 pub mod migration_authorization;
+pub mod open_listener_entry;
 pub mod path_metadata;
 pub mod peer;
 pub mod pipeline;

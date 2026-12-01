@@ -13,11 +13,13 @@ use iron_vault_store::{RecordDamage, VaultId};
 
 use super::fields::{self, exact, read_profile, read_text, read_u64};
 use super::host_unlock_status;
+use super::open_listeners::{self, TAG_OPEN_LISTENERS};
 use super::recovery_status::{self, RecoveryStatus};
 use super::{FrameError, body::TAG_COMMAND};
 use crate::deployment::DeploymentProfile;
 use crate::hardening::MemoryProtection;
 use crate::listener_failure::{ListenerFailure, ListenerFailureReason};
+use crate::open_listener_entry::OpenListenerEntry;
 use crate::service_context::HostUnlockOutcome;
 use crate::service_state::{FailureReason, ServiceState};
 use crate::standing::{CredentialStanding, NeedsLoginCause, RouteFault, RouteFaultKind, Standing, UnusableCause};
@@ -54,6 +56,9 @@ pub struct StatusReport {
     /// service state is unchanged by one: the other listeners keep serving. After a listener rebuild that ended without
     /// a result, every one is listed and the service is Unavailable.
     pub listener_failures: Vec<ListenerFailure>,
+    /// Each open listener, in name order, with where it is bound; empty when none is open. Known in every state, and a
+    /// listener here is never also in `listener_failures`.
+    pub open_listeners: Vec<OpenListenerEntry>,
 }
 
 /// The vault's lock state, and what is known only while it is unlocked.
@@ -154,6 +159,7 @@ pub(super) fn encode(command: u16, report: &StatusReport) -> Vec<u8> {
         TAG_LISTENER_FAILURES,
         &encode_listener_failures(&report.listener_failures),
     );
+    fields::put(&mut out, TAG_OPEN_LISTENERS, &open_listeners::encode(&report.open_listeners));
     out
 }
 
@@ -179,6 +185,7 @@ pub(super) fn decode(fields: &[fields::Field<'_>]) -> Result<StatusReport, Frame
         recovery_detail,
         host_unlock,
         listener_failures,
+        open_listeners,
     ] = exact(
         fields,
         [
@@ -201,6 +208,7 @@ pub(super) fn decode(fields: &[fields::Field<'_>]) -> Result<StatusReport, Frame
             recovery_status::TAG_DETAIL,
             host_unlock_status::TAG_OUTCOME,
             TAG_LISTENER_FAILURES,
+            TAG_OPEN_LISTENERS,
         ],
     )?;
     Ok(StatusReport {
@@ -223,6 +231,7 @@ pub(super) fn decode(fields: &[fields::Field<'_>]) -> Result<StatusReport, Frame
         })?,
         host_unlock_outcome: host_unlock_status::decode(host_unlock)?,
         listener_failures: decode_listener_failures(listener_failures)?,
+        open_listeners: open_listeners::decode(open_listeners)?,
     })
 }
 
@@ -448,9 +457,12 @@ fn take_listener_failure(rest: &mut &[u8]) -> Result<ListenerFailure, FrameError
 
 #[cfg(test)]
 mod tests {
+    use iron_vault_policy::{Endpoint, ParsedConfig};
     use iron_vault_store::UtcSecond;
 
+    use super::super::{MAX_BODY_LEN, MAX_CONFIG_LEN};
     use super::*;
+    use crate::open_listener_entry::BoundEndpoint;
 
     fn report(vault: VaultStatus) -> StatusReport {
         StatusReport {
@@ -465,6 +477,7 @@ mod tests {
             },
             host_unlock_outcome: Some(HostUnlockOutcome::UnsealFailed),
             listener_failures: Vec::new(),
+            open_listeners: Vec::new(),
         }
     }
 
@@ -738,5 +751,62 @@ mod tests {
             take_listener_failure(&mut body.as_slice()),
             Err(FrameError::InvalidValue(TAG_LISTENER_FAILURES))
         );
+    }
+
+    /// A config of the most bytes whose listeners take the most of them back in the list: long names, TOML with nothing
+    /// to spare, and an IPv4-mapped address, which prints longer than the hex form it is configured with. This leaves out
+    /// Unix sockets bound to a longer spelling of their configured path, which can take more bytes than their config.
+    fn fullest_config() -> String {
+        let header = "schema_version=1\n[listeners]\n".to_owned();
+        (10_000..65_535)
+            .map(|port| {
+                let name = format!("l{port}");
+                format!("{name:x<64}.address=\"[::ffff:ffff:ffff%4294967295]:{port}\"\n")
+            })
+            .scan(header.len(), |len, line| {
+                *len += line.len();
+                (*len <= MAX_CONFIG_LEN).then_some(line)
+            })
+            .fold(header, |config, line| config + &line)
+    }
+
+    #[test]
+    fn a_locked_report_of_the_listeners_the_fullest_config_names_fits_one_frame() {
+        let config = ParsedConfig::from_toml(fullest_config().as_bytes()).unwrap();
+        let mut open_listeners = config
+            .listeners()
+            .iter()
+            .map(|(name, listener)| {
+                let Endpoint::Tcp { address, .. } = listener.endpoint() else {
+                    panic!("{name} is not TCP")
+                };
+                let endpoint = BoundEndpoint::Tcp {
+                    address: Some(*address),
+                    tls: false,
+                };
+                OpenListenerEntry {
+                    name: name.clone(),
+                    endpoint,
+                }
+            })
+            .collect::<Vec<_>>();
+        assert!(open_listeners.len() > 500, "{}", open_listeners.len());
+        let failed = open_listeners.pop().unwrap().name;
+        let full = StatusReport {
+            memory: MemoryStatus::Unavailable("x".repeat(1024)),
+            recovery: RecoveryStatus::Unknown {
+                detail: "x".repeat(1024),
+                due: true,
+            },
+            listener_failures: vec![ListenerFailure {
+                name: failed,
+                reason: ListenerFailureReason::BindRefused,
+            }],
+            open_listeners,
+            ..report(VaultStatus::Locked)
+        };
+        let body = encode(6, &full);
+        assert!(body.len() <= MAX_BODY_LEN, "{}", body.len());
+        assert_eq!(decoded(&body), Ok(full));
     }
 }

@@ -960,3 +960,97 @@ async fn a_token_header_change_closes_an_adopted_unix_socket() {
         "the Unix socket is still open: {read:?}"
     );
 }
+
+fn entry(listener: &str, endpoint: BoundEndpoint) -> OpenListenerEntry {
+    OpenListenerEntry {
+        name: name(listener),
+        endpoint,
+    }
+}
+
+fn tcp_entry(listener: &str, address: SocketAddr, tls: bool) -> OpenListenerEntry {
+    let address = Some(address);
+    entry(listener, BoundEndpoint::Tcp { address, tls })
+}
+
+fn unix_entry(listener: &str, path: &Path) -> OpenListenerEntry {
+    let path = ConfigPath::try_from(path.to_str().unwrap()).unwrap();
+    entry(listener, BoundEndpoint::UnixSocket(Some(path)))
+}
+
+fn entries(listeners: &RequestListeners) -> Vec<OpenListenerEntry> {
+    listeners.entries().collect()
+}
+
+#[tokio::test]
+async fn adopted_listeners_report_the_address_and_path_their_sockets_are_bound_to() {
+    let Activated { dir, tcp, sockets, .. } = Activated::new();
+    let bound = dir.socket("activated.sock");
+    let toml = format!(
+        "schema_version = 1\n[listeners.local]\nunix_socket = \"{}//activated.sock\"\n[listeners.loopback]\naddress = \"{tcp}\"\n",
+        dir.0.display()
+    );
+    let config = ParsedConfig::from_toml(toml.as_bytes()).unwrap().listeners().clone();
+
+    let listeners = RequestListeners::open(&config, &dir.paths(DeploymentProfile::Protected), sockets.into()).unwrap();
+
+    assert_eq!(
+        entries(&listeners),
+        [unix_entry("local", &bound), tcp_entry("loopback", tcp, false)]
+    );
+}
+
+#[tokio::test]
+async fn adopted_ipv4_and_ipv6_wildcard_listeners_report_the_address_as_bound() {
+    let (files, ca) = (TrustedDir::new(), TestCa::new());
+    let lines = files.install("server", &ca);
+    // Not `[::1]`, which a host with IPv6 disabled cannot bind.
+    ["0.0.0.0:0", "[::]:0"].into_iter().for_each(|host_port| {
+        let wildcard = AdoptedWide::open_on(host_port, &lines);
+        assert!(wildcard.address.ip().is_unspecified() && wildcard.address.port() != 0);
+        assert_eq!(entries(&wildcard.listeners), [tcp_entry("wide", wildcard.address, true)]);
+    });
+}
+
+#[tokio::test]
+async fn a_kept_listener_reports_the_tls_it_now_serves_with() {
+    let (files, ca) = (TrustedDir::new(), TestCa::new());
+    let mut wide = AdoptedWide::open("");
+    assert_eq!(entries(&wide.listeners), [tcp_entry("wide", wide.address, false)]);
+
+    wide.change_to(&files.install("server", &ca));
+    assert_eq!(entries(&wide.listeners), [tcp_entry("wide", wide.address, true)]);
+
+    wide.change_to("");
+    assert_eq!(entries(&wide.listeners), [tcp_entry("wide", wide.address, false)]);
+}
+
+/// Neither kind of socket can be opened for a listener, so this makes the entries of both directly.
+#[tokio::test]
+async fn a_unix_socket_bound_to_no_utf8_path_reports_no_path_and_never_the_configured_one() {
+    use std::os::linux::net::SocketAddrExt;
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::net::{SocketAddr as UnixAddr, UnixListener as StdListener};
+
+    let dir = RuntimeDir::new();
+    let config = unix_listeners(&dir, &[("local", "configured.sock", "")]);
+    let abstract_name = UnixAddr::from_abstract_name(dir.0.as_os_str().as_bytes()).unwrap();
+    let not_utf8 = dir.0.join(std::ffi::OsStr::from_bytes(b"\xff.sock"));
+    [
+        StdListener::bind_addr(&abstract_name).unwrap(),
+        StdListener::bind(not_utf8).unwrap(),
+    ]
+    .into_iter()
+    .for_each(|socket| {
+        socket.set_nonblocking(true).unwrap();
+        let open = OpenListener {
+            name: name("local"),
+            config: config[&name("local")].clone(),
+            adopted: true,
+            socket: Socket::Unix(UnixListener::from_std(socket).unwrap()),
+            tls: None,
+            _file: None,
+        };
+        assert_eq!(open.bound(), BoundEndpoint::UnixSocket(None));
+    });
+}

@@ -17,6 +17,7 @@ mod common;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
+use std::net::SocketAddr;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
@@ -45,6 +46,7 @@ use iron_vault::deployment::{DeploymentProfile, PasswdSource};
 use iron_vault::hardening::{CoreDumps, HardeningReport, MemoryProtection};
 use iron_vault::listener_failure::{ListenerFailure, ListenerFailureReason};
 use iron_vault::migration_authorization::{MigrationOperation, MigrationRefusal};
+use iron_vault::open_listener_entry::{BoundEndpoint, OpenListenerEntry};
 use iron_vault::path_metadata::invoking_user;
 use iron_vault::service_context::{LockOutcome, LockResult, ServiceContext, ServiceLocks, ServiceSetup, StartError, UnlockRefusal};
 use iron_vault::service_state::{FailureReason, IllegalTransition, ListenerProvenance, ServiceEvent, ServiceState, UnavailableReason};
@@ -625,6 +627,31 @@ async fn a_listener_the_signed_config_lacks_is_closed_on_entering_ready() {
     let refused = TcpStream::connect(("127.0.0.1", port)).await.map(|_| ()).unwrap_err();
     assert_eq!(refused.kind(), std::io::ErrorKind::ConnectionRefused);
     assert_served(&get_unix(&fixture.socket(), true).await);
+}
+
+/// The TCP address of each TCP listener `status` lists as open, and the service state it gives.
+async fn open_tcp(service: &ServiceContext) -> (ServiceState, Vec<SocketAddr>) {
+    let report = service.status().await;
+    let addresses = report.open_listeners.into_iter().filter_map(|listener| match listener.endpoint {
+        BoundEndpoint::Tcp { address, .. } => address,
+        BoundEndpoint::UnixSocket(_) => None,
+    });
+    (report.state, addresses.collect())
+}
+
+#[tokio::test]
+async fn status_lists_the_provisional_listener_while_locked_and_the_verified_one_once_ready() {
+    let mut fixture = approved().await;
+    let (verified, provisional) = (next_free_port(), next_free_port());
+    let address = |port: u16| SocketAddr::from(([127, 0, 0, 1], port));
+    fixture.approve(&fixture.config(&tcp_listener("wide", verified)));
+    fixture.swap_config(&fixture.config(&tcp_listener("wide", provisional)));
+    let service = fixture.start().unwrap();
+    assert_eq!(open_tcp(&service).await, (ServiceState::Locked, vec![address(provisional)]));
+
+    assert_eq!(service.enter_checking(identity()).await, Ok(ServiceState::Ready));
+
+    assert_eq!(open_tcp(&service).await, (ServiceState::Ready, vec![address(verified)]));
 }
 
 #[tokio::test]
@@ -2074,7 +2101,8 @@ async fn get_path(socket: &Path, path: &str) -> Response {
     .await
 }
 
-/// Asserts the answers a safe state gives and that no path, version, secret or config byte leaks into them.
+/// Asserts the answers a safe state gives, and that `status` holds no secret and no path but the open Unix listener's, which
+/// it lists once, in that listener's entry.
 ///
 /// `connections` is how many connections the upstream has accepted so far: a safe state adds none.
 async fn assert_safe_state(
@@ -2091,10 +2119,16 @@ async fn assert_safe_state(
     let (bytes, report) = status(service).await;
     assert_eq!(report.state, expected);
     assert_eq!(report.vault, VaultStatus::Locked, "a safe state kept the vault in view");
-    let dir = fixture.dir.path().to_string_lossy().into_owned();
-    [SECRET, dir.as_str()]
+    let (dir, socket) = (fixture.dir.path().to_string_lossy(), fixture.socket());
+    let local = OpenListenerEntry {
+        name: listener("local"),
+        endpoint: BoundEndpoint::UnixSocket(Some(socket.to_str().unwrap().parse().unwrap())),
+    };
+    assert!(report.open_listeners.contains(&local), "{:?}", report.open_listeners);
+    let rest = String::from_utf8_lossy(&bytes).replacen(socket.to_str().unwrap(), "", 1);
+    [SECRET, &*dir]
         .iter()
-        .for_each(|leak| assert!(!String::from_utf8_lossy(&bytes).contains(leak), "status leaked {leak}"));
+        .for_each(|leak| assert!(!rest.contains(leak), "status leaked {leak}"));
     assert_response(&ping(service).await, &PONG);
 }
 

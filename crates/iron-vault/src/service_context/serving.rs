@@ -21,6 +21,7 @@ use tokio::task::JoinHandle;
 use super::log_task_crash;
 use crate::library_error::LibraryError;
 use crate::logging::LogFailure;
+use crate::open_listener_entry::OpenListenerEntry;
 use crate::proxy_handler::ProxyHandler;
 use crate::request_listeners::{OpenError, Rebuilt, RequestListeners};
 use crate::request_server::{Connections, RequestServer};
@@ -35,7 +36,8 @@ use crate::trusted_path_report::ServicePaths;
 /// can stop accepting without closing them.
 #[derive(Debug)]
 pub(super) struct Serving {
-    names: Vec<ListenerName>,
+    /// The listeners the task accepts on, read from them before it starts.
+    open: Vec<OpenListenerEntry>,
     server: Arc<RequestServer<ProxyHandler>>,
     /// The holder that a server built for new limits admits requests by.
     holder: Arc<SnapshotHolder>,
@@ -65,7 +67,7 @@ impl Serving {
         holder: Arc<SnapshotHolder>,
         log_failure: LogFailure,
     ) -> Self {
-        let names = listeners.names().cloned().collect();
+        let open = listeners.entries().collect();
         let (stop, stopped) = oneshot::channel();
         let accepting = Arc::clone(&server);
         let task = tokio::spawn(async move {
@@ -78,7 +80,7 @@ impl Serving {
             (listeners, connections)
         });
         Self {
-            names,
+            open,
             server,
             holder,
             log_failure,
@@ -87,9 +89,10 @@ impl Serving {
         }
     }
 
-    /// Returns the names of the listeners being served, in name order.
-    pub(super) fn names(&self) -> Vec<ListenerName> {
-        self.names.clone()
+    /// Returns the listeners being served and where each is bound, in name order. A task that has ended has dropped
+    /// its listeners, so it then returns none.
+    pub(super) fn open(&self) -> Vec<OpenListenerEntry> {
+        if self.task.is_finished() { Vec::new() } else { self.open.clone() }
     }
 
     /// Runs the listener rebuild against the verified `listeners` and `limits`, adopting from `passed` where it can.
@@ -195,5 +198,28 @@ fn log_closed(from_systemd: &BTreeSet<String>) {
         tracing::error!(
             "every request listener is closed, with the sockets systemd passed for {names}; restart the service to open them again"
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::open_listener_entry::BoundEndpoint;
+    use crate::service_state::UnavailableReason;
+
+    #[tokio::test]
+    async fn a_serving_task_that_has_ended_has_no_open_listeners() {
+        let holder = Arc::new(SnapshotHolder::refusing(UnavailableReason::Locked));
+        let mut serving = Serving::start(RequestListeners::empty(), Limits::default(), holder, LogFailure::default());
+        serving.open = vec![OpenListenerEntry {
+            name: "local".parse().unwrap(),
+            endpoint: BoundEndpoint::UnixSocket(None),
+        }];
+        assert_eq!(serving.open().len(), 1);
+
+        serving.task.abort();
+        assert!((&mut serving.task).await.unwrap_err().is_cancelled());
+
+        assert_eq!(serving.open(), []);
     }
 }

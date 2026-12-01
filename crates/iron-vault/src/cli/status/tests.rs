@@ -33,6 +33,7 @@ fn ready(credentials: Vec<CredentialStanding>) -> StatusReport {
         memory: MemoryStatus::Locked,
         host_unlock_outcome: None,
         listener_failures: Vec::new(),
+        open_listeners: Vec::new(),
         recovery: RecoveryStatus::Unknown {
             detail: "no check record yet".to_owned(),
             due: false,
@@ -101,7 +102,8 @@ fn a_ready_service_lists_each_credential_in_the_order_given() {
          credential fx: healthy\n\
          credential github: needs login (refused); unavailable routes: none\n\
          credential gmail: needs login (uncertain); unavailable routes: gmail\n\
-         credential venice: damaged (unreadable); unavailable routes: none\n"
+         credential venice: damaged (unreadable); unavailable routes: none\n\
+         listeners: none open\n"
     );
 }
 
@@ -117,7 +119,9 @@ fn an_unusable_account_record_prints_its_cause_and_unavailable_routes() {
         let report = ready(vec![credential("gmail", Standing::Unusable(cause), &["gmail"])]);
         let rendered = render(&report, alice);
         assert!(
-            rendered.ends_with(&format!("credential gmail: unusable ({text}); unavailable routes: gmail\n")),
+            rendered.ends_with(&format!(
+                "credential gmail: unusable ({text}); unavailable routes: gmail\nlisteners: none open\n"
+            )),
             "{rendered}"
         );
     });
@@ -131,7 +135,7 @@ fn no_credentials_and_no_approval_are_shown_as_none() {
     }
     let text = render(&report, alice);
     assert!(text.contains("approval committed: none\n"), "{text}");
-    assert!(text.ends_with("credentials: none\n"), "{text}");
+    assert!(text.ends_with("credentials: none\nlisteners: none open\n"), "{text}");
 }
 
 #[test]
@@ -195,7 +199,8 @@ fn each_route_fault_follows_the_credentials() {
         text.ends_with(
             "credential fx: healthy\n\
              route internal: unavailable (pinned CA unavailable)\n\
-             route lab: unavailable (pinned CA unavailable)\n"
+             route lab: unavailable (pinned CA unavailable)\n\
+             listeners: none open\n"
         ),
         "{text}"
     );
@@ -323,4 +328,82 @@ fn listeners_not_open_print_one_line_each_and_nothing_when_all_are_open() {
             "  wide: the TLS key does not match the certificate (tls-key-mismatch)"
         ]
     );
+}
+
+fn open(name: &str, endpoint: BoundEndpoint) -> OpenListenerEntry {
+    OpenListenerEntry {
+        name: name.parse().unwrap(),
+        endpoint,
+    }
+}
+
+fn tcp(address: &str, tls: bool) -> BoundEndpoint {
+    BoundEndpoint::Tcp {
+        address: Some(address.parse().unwrap()),
+        tls,
+    }
+}
+
+fn unix(path: &str) -> BoundEndpoint {
+    BoundEndpoint::UnixSocket(Some(path.parse().unwrap()))
+}
+
+fn listener_line(endpoint: BoundEndpoint) -> String {
+    let report = StatusReport {
+        open_listeners: vec![open("l", endpoint)],
+        ..ready(Vec::new())
+    };
+    render(&report, alice).lines().last().unwrap_or_default().to_owned()
+}
+
+#[test]
+fn each_kind_of_open_listener_prints_its_exact_line() {
+    [
+        (tcp("127.0.0.1:16878", false), "listener l: http://127.0.0.1:16878"),
+        (tcp("10.20.0.2:7878", true), "listener l: https://10.20.0.2:7878"),
+        (tcp("0.0.0.0:7878", true), "listener l: https://0.0.0.0:7878"),
+        (tcp("[::1]:7878", false), "listener l: http://[::1]:7878"),
+        (tcp("[fe80::1%2]:7878", true), "listener l: https://[fe80::1%2]:7878"),
+        (unix("/run/iron-vault/proxy.sock"), "listener l: unix:/run/iron-vault/proxy.sock"),
+        (BoundEndpoint::Tcp { address: None, tls: true }, "listener l: address unknown"),
+        (BoundEndpoint::UnixSocket(None), "listener l: address unknown"),
+    ]
+    .into_iter()
+    .for_each(|(endpoint, line)| assert_eq!(listener_line(endpoint), line));
+}
+
+#[test]
+fn control_and_non_ascii_characters_in_a_socket_path_are_escaped() {
+    assert_eq!(
+        listener_line(unix("/run/a\nservice: ready\u{1b}\u{202e}")),
+        "listener l: unix:/run/a\\nservice: ready\\u{1b}\\u{202e}"
+    );
+}
+
+#[test]
+fn open_listeners_come_in_order_before_the_ones_not_open() {
+    use iron_vault::listener_failure::ListenerFailureReason;
+
+    let report = StatusReport {
+        open_listeners: vec![
+            open("local", unix("/run/iron-vault/proxy.sock")),
+            open("loopback", tcp("127.0.0.1:16878", false)),
+        ],
+        listener_failures: vec![ListenerFailure {
+            name: "wide".parse().unwrap(),
+            reason: ListenerFailureReason::AddressInUse,
+        }],
+        ..locked(ServiceState::Locked)
+    };
+    let text = render(&report, alice);
+    let lines = text.lines().skip_while(|line| !line.starts_with("listener")).collect::<Vec<_>>();
+    assert_eq!(
+        lines[..2],
+        [
+            "listener local: unix:/run/iron-vault/proxy.sock",
+            "listener loopback: http://127.0.0.1:16878"
+        ]
+    );
+    assert_eq!(lines[2], "Listeners not open:");
+    assert_eq!(lines.len(), 4);
 }
