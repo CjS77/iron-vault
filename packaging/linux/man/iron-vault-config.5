@@ -1,6 +1,6 @@
-.\" Hand-written. Tests in crates/iron-vault-policy/tests/policy/config_man_page.rs check that it names every key and value the
-.\" parser accepts, and that its EXAMPLE section is a valid config. The manual's configuration reference
-.\" (book/src/reference/configuration.md) is the full account, with every refusal message.
+.\" Hand-written. Tests in crates/iron-vault-policy/tests/policy/config_man_page.rs check that each key and value their probes
+.\" get from the parser is in bold somewhere on the page, and that its EXAMPLE section is a valid config. The manual's
+.\" configuration reference (book/src/reference/configuration.md) is the full account, with every refusal message.
 .TH iron-vault-config 5 "" "Iron Vault" "Iron Vault Manual"
 .SH NAME
 iron\-vault\-config \- the Iron Vault configuration file
@@ -165,6 +165,7 @@ The key goes in place of \fB{}\fR.
 \fB{ query = "\fINAME\fB" }\fR
 The key is added to the query as \fINAME\fB=\fIKEY\fR.
 The name is made only of \fBA\-Z a\-z 0\-9 \- . _ ~\fR.
+It must not be empty.
 .TP
 \fB"basic"\fR
 For a credential added with a username and password: \fBAuthorization: Basic\fR and the encoded pair.
@@ -173,6 +174,7 @@ For a credential added with a username and password: \fBAuthorization: Basic\fR 
 \fBmethods\fR (array of strings, required)
 The methods the route allows: any of \fBGET\fR, \fBHEAD\fR, \fBPOST\fR, \fBPUT\fR, \fBPATCH\fR, \fBDELETE\fR and
 \fBOPTIONS\fR, in upper case, without repeats.
+The list must not be empty.
 \fBCONNECT\fR and \fBTRACE\fR are never allowed.
 .TP
 \fBpaths\fR (array of strings, required)
@@ -183,6 +185,7 @@ They match the request path after the route prefix, as the provider documents it
 \fB["/**"]\fR allows every path, and must be written out: an empty list is refused.
 A pattern starts with \fB/\fR, has no empty or dot segment and no trailing slash.
 Literal segments hold letters, digits and \fB\- . _ ~ ! $ & \(aq ( ) + , ; = : @\fR.
+Each pattern may be listed only once.
 .TP
 \fBrate_limit\fR (table, required)
 \fB{ requests =\fR \fIN\fB, per_seconds =\fR \fIN\fB, burst =\fR \fIN\fB }\fR, three nonzero whole numbers.
@@ -246,6 +249,7 @@ The \fB[logging]\fR table says where the audit log goes.
 .TP
 \fBdestination\fR (string)
 Where the log goes: \fBstdout\fR, or an absolute directory in which the service writes \fIiron\-vault.log\fR.
+The directory's path must not contain a control character.
 When it is not set, the log goes to \fI/var/log/iron\-vault\fR in a protected install.
 A directory must exist before you approve and lie outside the state and config directories.
 The service account must own it, with no group write and no access for others; \fBconfig approve\fR checks it.

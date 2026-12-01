@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
-//! The Linux package's config man page (`packaging/linux/man/iron-vault-config.5`) is hand-written, so these tests keep
-//! it in step with the parser: it must name every key and value the parser accepts, and its EXAMPLE section must be a
-//! valid config.
+//! The Linux package's config man page (`packaging/linux/man/iron-vault-config.5`) is hand-written, so these tests
+//! compare it with the parser. Each key and value the parser lists when it refuses one of [`probes`] must be in bold
+//! somewhere on the page, not necessarily in its own section, and the EXAMPLE section must be a valid config. Values
+//! that no probe asks for, such as `basic`, `stdout` and the method names, are not checked, nor is what the page says
+//! about any name.
 
 use std::collections::BTreeSet;
 
@@ -13,7 +15,8 @@ const PAGE: &str = include_str!("../../../../packaging/linux/man/iron-vault-conf
 /// A key no table accepts, so the parser's refusal lists the keys, or values, that one table does accept.
 const PROBE: &str = "zz_probe";
 
-/// One document per table and per enumerated value, each refused only for [`PROBE`].
+/// Documents that each put [`PROBE`] where one table's keys, or the values of `auth` or `confirm`, are checked, and are
+/// refused only for it.
 fn probes() -> [String; 11] {
     [
         format!("{PROBE} = 1\n"),
@@ -36,7 +39,7 @@ fn expected_names(refusal: &str) -> Vec<String> {
     expected.split('`').skip(1).step_by(2).map(str::to_owned).collect()
 }
 
-/// Every key and enumerated value the parser accepts, read from its own refusals.
+/// The keys and values the parser lists as expected when it refuses the [`probes`].
 fn accepted_names() -> BTreeSet<String> {
     probes()
         .iter()
@@ -72,7 +75,7 @@ fn example() -> String {
 }
 
 #[test]
-fn the_page_names_every_key_and_value_the_parser_accepts() {
+fn the_page_names_in_bold_every_name_the_probes_find() {
     let names = accepted_names();
     // A few the probes must find, so a change to the refusal's wording cannot pass by finding nothing.
     [
