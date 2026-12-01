@@ -1520,6 +1520,7 @@ name = "iron-vault-tpm-protocol"
 version = "0.7.0-alpha"
 dependencies = [
  "blake2",
+ "serde",
  "static_assertions",
  "subtle",
  "thiserror 2.0.21",

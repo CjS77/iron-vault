@@ -78,9 +78,14 @@ impl Parts {
 
 /// Runs step 4 on the bundle `encoded`, with the fixture's vault identity as step 3 would have opened it.
 pub(crate) fn verify_encoded(encoded: &[u8]) -> Result<VerifiedBundle, BundleCheckError> {
+    verify_bundle(opened(encoded))
+}
+
+/// Returns the bundle `encoded` as step 3 would have opened it, with the fixture's vault identity.
+pub(crate) fn opened(encoded: &[u8]) -> OpenedBundle {
     let (header, entries) = decode(encoded).into_parts();
     let identity = VaultIdentity::from_secret(KAT_IDENTITY);
-    verify_bundle(OpenedBundle { header, entries, identity })
+    OpenedBundle { header, entries, identity }
 }
 
 /// Returns the fixture's manifest sealed again with `vault_id`, recording the current approval state as its peer, so it is the

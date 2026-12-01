@@ -26,6 +26,8 @@ mod pin;
 mod request;
 mod response;
 #[cfg(test)]
+mod secret_types_tests;
+#[cfg(test)]
 mod tests;
 mod wire;
 

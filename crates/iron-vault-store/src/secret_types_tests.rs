@@ -15,12 +15,14 @@ use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 use static_assertions::{assert_impl_all, assert_not_impl_any};
 
+use crate::export_snapshot::tests::Fixture;
+use crate::import_check::tests::{Parts, opened};
 use crate::test_dir::TestDir;
 use crate::test_request::{HOST, header_request};
 use crate::{
-    ApprovalPassphrase, CredentialRecord, ExportPassphrase, InitPassphrases, NewVaultKeys, OsFs, Passphrase, PermittedOrigins,
-    RecipientIdentity, RecordId, RecoveryKey, RecoveryKeySecret, ResolvedCredential, SealingKeys, SoftwareSigner, SoftwareSignerKey,
-    Source, StateDirLock, Vault, VaultIdentity,
+    ApprovalPassphrase, CredentialRecord, ExportPassphrase, ImportKeys, InitPassphrases, NewVaultKeys, OpenedBundle, OsFs, Passphrase,
+    PermittedOrigins, RecipientIdentity, RecordId, RecoveryKey, RecoveryKeySecret, ResolvedCredential, SealingKeys, SoftwareSigner,
+    SoftwareSignerKey, Source, StateDirLock, Vault, VaultIdentity, VerifiedBundle, verify_bundle,
 };
 
 assert_not_impl_any!(VaultIdentity: Clone, Copy, Display, Serialize, Deserialize<'static>);
@@ -38,6 +40,9 @@ assert_not_impl_any!(SoftwareSigner: Clone, Copy, Display, Serialize, Deserializ
 assert_not_impl_any!(InitPassphrases: Clone, Copy, Display, Serialize, Deserialize<'static>);
 assert_not_impl_any!(NewVaultKeys: Clone, Copy, Display, Serialize, Deserialize<'static>);
 assert_not_impl_any!(SealingKeys: Clone, Copy, Display, Serialize, Deserialize<'static>);
+assert_not_impl_any!(ImportKeys: Clone, Copy, Display, Serialize, Deserialize<'static>);
+assert_not_impl_any!(OpenedBundle: Clone, Copy, Display, Serialize, Deserialize<'static>);
+assert_not_impl_any!(VerifiedBundle: Clone, Copy, Display, Serialize, Deserialize<'static>);
 
 // `Rc` is neither `Send` nor `Sync`, so a vault that shared its identity or a record through one would fail here.
 assert_impl_all!(Vault: Send, Sync);
@@ -119,6 +124,29 @@ fn new_vault_keys_debug_hides_every_key() {
     let sealing = keys.into_sealing();
     assert_hides(&sealing, &recovery);
     assert_eq!(format!("{sealing:?}"), "SealingKeys([REDACTED])");
+}
+
+/// The recovery key and the host unlock identity are the import keys a test can see from here. `Debug` is a fixed
+/// string, so it doesn't show the operational identity either.
+#[test]
+fn import_keys_debug_hides_every_key() {
+    let (keys, recovery) = ImportKeys::generate();
+    let host_unlock = RecipientIdentity::generate();
+    let host_secret = host_unlock.secret_text();
+    let keys = keys.with_host_unlock(host_unlock);
+    assert_hides(&keys, recovery.expose_secret());
+    assert_hides(&keys, host_secret.expose_secret());
+    assert_eq!(format!("{keys:?}"), "ImportKeys([REDACTED])");
+    assert_eq!(format!("{keys:#?}"), "ImportKeys([REDACTED])");
+}
+
+#[test]
+fn opened_and_verified_bundle_debug_hide_the_vault_identity() {
+    let fixture = Fixture::new();
+    let secret = fixture.identity.secret_text();
+    let opened = opened(&Parts::of(&fixture).encode());
+    assert_hides(&opened, secret.expose_secret());
+    assert_hides(&verify_bundle(opened).unwrap(), secret.expose_secret());
 }
 
 // `SoftwareSignerKey` and `SoftwareSigner` are built from a known seed only inside their own module, so their `Debug`

@@ -184,15 +184,4 @@ mod tests {
         assert!(TpmApprovalPin::answered("ééééé").is_none());
         assert!(TpmApprovalPin::answered("123456").is_some());
     }
-
-    #[test]
-    fn debug_hides_the_pin_and_the_value() {
-        let pin = TpmApprovalPin::new("secret-pin".to_owned());
-        let value = TpmAuthValue::derive(&APPROVER, &pin);
-        assert!(!format!("{pin:?}").contains("secret-pin"));
-        assert!(!format!("{value:?}").contains(&hex(&value.as_bytes()[..2])));
-    }
-
-    static_assertions::assert_not_impl_any!(TpmApprovalPin: Clone, fmt::Display);
-    static_assertions::assert_not_impl_any!(TpmAuthValue: fmt::Display, PartialEq);
 }
