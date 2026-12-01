@@ -7,7 +7,7 @@
 //! `rfc7009` definition gets one revocation request, a `none` definition a notice telling the owner to revoke at the
 //! provider. Nothing here fails the command: a revocation that cannot be sent, or that the provider refuses, is a
 //! notice and a `credential.revoke-failed` event. A change that committed but did not settle in Ready abandons its grant
-//! all the same, and [`not_serving`] tells the owner so with no request sent. A notice that cannot be sent is dropped
+//! all the same, and `not_serving` tells the owner so with no request sent. A notice that cannot be sent is dropped
 //! too, since the command's own answer reports a closed connection.
 
 use iron_vault_kinds::{TokenResponse, TokenResponseError};

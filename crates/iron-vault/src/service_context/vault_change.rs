@@ -10,7 +10,7 @@
 //! ```
 //!
 //! The open vault lives inside the immutable serving snapshot, so a write never goes through it. It opens a fresh
-//! [`Vault`](iron_vault_store::Vault) from the kept vault identity under the service-wide lock and the context's
+//! [`Vault`] from the kept vault identity under the service-wide lock and the context's
 //! mutex, writes through that and drops it, all on the blocking pool. The serving snapshot is left alone: activation
 //! refuses a route whose credential the manifest lacked, so no active route can use the new record, and the next
 //! config check opens the vault from disk.

@@ -772,7 +772,7 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
         inner.checks = inner.checks.wrapping_add(1);
     }
 
-    /// Returns the wall clock the service reads the time from, which a test can set through [`with_clock`](Self::with_clock).
+    /// Returns the wall clock the service reads the time from, which a test can set through `with_clock`.
     pub fn wall_clock(&self) -> &dyn WallClock {
         &*self.clock
     }

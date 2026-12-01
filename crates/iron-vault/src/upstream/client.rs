@@ -9,7 +9,7 @@
 //! passing the final outgoing-request check. It sends that request's method, URL and headers, plus the body, which the
 //! final check never reads; reqwest adds `Accept: */*` when the request has no `Accept`.
 //! [`UpstreamClient::send_provider`] takes a [`CheckedProviderRequest`] instead, on a client over the built-in roots
-//! only ([`provider`](super::provider)).
+//! only ([`provider`]).
 //!
 //! [s8]: ../../../../design/iron-vault-specification.md#8-request-flow
 //! [s10]: ../../../../design/iron-vault-specification.md#10-outbound-tls-and-environment
