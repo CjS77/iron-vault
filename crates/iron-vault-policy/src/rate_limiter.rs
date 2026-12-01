@@ -27,9 +27,10 @@ use crate::validated::ValidatedConfig;
 /// own lock, so requests on different routes never contend, and a charge locks exactly one route, so there is no lock
 /// ordering to get wrong.
 ///
-/// **Reload.** A new policy gets a new limiter, and like a restart every bucket starts empty. Levels are not carried
-/// over: an empty bucket never grants more than the old one held, so neither a reload nor a restart can replenish an
-/// allowance instantly.
+/// **Reload.** A new policy gets a new limiter, and like a service restart every bucket starts empty. Levels are not
+/// carried over: an empty bucket never grants more than the old one held, so neither a reload nor a service restart can
+/// replenish an allowance instantly. The service builds a limiter before it can serve with it, so it calls
+/// [`restart_at`](Self::restart_at) as it starts to serve: the time between earns no tokens.
 #[derive(Debug)]
 pub struct RateLimiter {
     routes: BTreeMap<RouteName, Mutex<RouteBuckets>>,
@@ -114,6 +115,18 @@ impl RateLimiter {
         Self { routes: routes.collect() }
     }
 
+    /// Empties every bucket, and accounts for time from `now`, which must come from the clock that
+    /// [`charge`](Self::charge)'s `now` comes from.
+    ///
+    /// It takes `&mut self`, so it can only run before the limiter is shared: no charge can run beside it, or see some
+    /// buckets emptied and others not.
+    pub fn restart_at(&mut self, now: Instant) {
+        self.routes
+            .values_mut()
+            .map(|buckets| buckets.get_mut().unwrap_or_else(PoisonError::into_inner))
+            .for_each(|buckets| buckets.restart_at(now));
+    }
+
     /// Charges one request by `caller` on `route` at `now`, taking a token from the route bucket and from the caller's
     /// stricter bucket if it has one, or from neither.
     ///
@@ -149,6 +162,12 @@ impl RouteBuckets {
             route: TokenBucket::new(route.rate_limit(), now),
             callers,
         }
+    }
+
+    /// Restarts the route's bucket and every caller's bucket on it at `now`.
+    fn restart_at(&mut self, now: Instant) {
+        self.route.restart_at(now);
+        self.callers.values_mut().flatten().for_each(|bucket| bucket.restart_at(now));
     }
 
     /// Checks both of `caller`'s buckets on this route (`route` names it for errors), then spends from both or neither.
@@ -255,6 +274,22 @@ routes = ["fx"]
         limiter.routes[&n::<RouteName>(route)].lock().unwrap().route.level_at(now)
     }
 
+    /// The level of every bucket at `now`, each route's shared bucket before its callers' buckets.
+    fn levels(limiter: &RateLimiter, now: Instant) -> Vec<u64> {
+        limiter
+            .routes
+            .values()
+            .flat_map(|buckets| {
+                let buckets = buckets.lock().unwrap();
+                let callers = buckets.callers.values().flatten();
+                std::iter::once(&buckets.route)
+                    .chain(callers)
+                    .map(|bucket| bucket.level_at(now))
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    }
+
     fn limited(result: Result<(), ChargeError>) -> RateLimited {
         match result {
             Err(ChargeError::Limited(limited)) => limited,
@@ -299,6 +334,64 @@ routes = ["fx"]
         );
         let refused = limited(limiter.charge(&n("fx-mcp"), &n("fx"), t0));
         assert_eq!((refused.limit(), refused.retry_after().as_secs()), (ExhaustedLimit::Route, 1));
+    }
+
+    #[test]
+    fn a_restart_empties_every_bucket_and_each_refills_at_its_rate_from_there() {
+        let t0 = Instant::now();
+        let restarted = t0 + Duration::from_secs(600);
+        let mut limiter = two_callers(t0);
+        // Charged late, so some buckets account for a later instant than others when they restart.
+        assert_eq!(charge_n(&limiter, "fx-mcp", "fx", restarted - Duration::from_secs(1), 1), 1);
+        let before = levels(&limiter, restarted);
+        assert_eq!(before.len(), 4, "three routes and one stricter caller limit");
+        assert!(before.iter().all(|level| *level > 0), "{before:?}");
+
+        limiter.restart_at(restarted);
+
+        assert_eq!(levels(&limiter, restarted), [0; 4]);
+        let fresh = two_callers(restarted);
+        [1, 2, 59, 60, 119, 120, 600].into_iter().for_each(|secs| {
+            let at = restarted + Duration::from_secs(secs);
+            assert_eq!(levels(&limiter, at), levels(&fresh, at), "{secs} s after the restart");
+        });
+        let refused = limited(limiter.charge(&n("fx-mcp"), &n("fx"), restarted));
+        assert_eq!((refused.limit(), refused.retry_after().as_secs()), (ExhaustedLimit::Both, 60));
+        let token = restarted + Duration::from_secs(1);
+        assert_eq!(charge_n(&limiter, "fx-other", "fx", token - Duration::from_nanos(1), 1), 0);
+        assert_eq!(charge_n(&limiter, "fx-other", "fx", token, 2), 1);
+    }
+
+    #[test]
+    fn a_charge_from_before_the_restart_is_refused_and_adds_nothing() {
+        let t0 = Instant::now();
+        let restarted = t0 + Duration::from_secs(600);
+        let mut limiter = two_callers(t0);
+        limiter.restart_at(restarted);
+
+        [t0, restarted - Duration::from_nanos(1)].into_iter().for_each(|earlier| {
+            let refused = limited(limiter.charge(&n("fx-mcp"), &n("fx"), earlier));
+            assert_eq!((refused.limit(), refused.retry_after().as_secs()), (ExhaustedLimit::Both, 60));
+        });
+
+        assert_eq!(levels(&limiter, restarted), [0; 4]);
+        let token = restarted + Duration::from_secs(1);
+        let almost = token - Duration::from_nanos(1);
+        assert_eq!(levels(&limiter, almost), levels(&two_callers(restarted), almost));
+        assert_eq!(charge_n(&limiter, "fx-other", "fx", token, 2), 1);
+    }
+
+    #[test]
+    fn a_restart_at_an_earlier_instant_counts_no_time_twice() {
+        let t0 = Instant::now();
+        let charged = t0 + Duration::from_secs(600);
+        let mut limiter = limiter(SPEC_EXAMPLE, t0);
+        assert_eq!(charge_n(&limiter, "fx-mcp", "fx", charged, 1), 1);
+
+        limiter.restart_at(t0);
+
+        assert_eq!(charge_n(&limiter, "fx-mcp", "fx", charged, 1), 0);
+        assert_eq!(charge_n(&limiter, "fx-mcp", "fx", charged + Duration::from_secs(1), 2), 1);
     }
 
     #[test]

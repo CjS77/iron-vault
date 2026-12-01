@@ -55,6 +55,13 @@ impl TokenBucket {
         }
     }
 
+    /// Empties the bucket and accounts for time from `now`, or from the latest instant it already accounts for if that is
+    /// later, so no elapsed time is counted twice.
+    pub(crate) fn restart_at(&mut self, now: Instant) {
+        self.level = 0;
+        self.updated = self.updated.max(now);
+    }
+
     /// Refills for the time elapsed up to `now`, then spends one token.
     ///
     /// When no whole token is available the bucket is left refilled but unspent, and the error says how long until
