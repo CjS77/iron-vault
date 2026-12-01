@@ -509,8 +509,11 @@ then retiring the source ([§16](iron-vault-specification.md#16-administration-r
 
 **Prompts are not under a lock, and writes are**, as for `init`: step 8 takes the service-wide lock without waiting
 and reads both states again, because another `init` or `import` may have run during the prompts. The endings after the
-reveal follow [Failing after the reveal](vault-initialization.md#failing-after-the-reveal), with `import-failed` and
-`iron-vault import` in place of `init-failed` and `iron-vault init`.
+reveal follow [Failing after the reveal](vault-initialization.md#failing-after-the-reveal), with `import-failed`,
+`iron-vault import`, step 10 and `import.unfinished` in place of `init-failed`, `iron-vault init`, step 9 and
+`init.unfinished`. `busy` can also mean that another `import` has the import slot, which it takes before its prompts.
+[Running the command again](vault-initialization.md#running-the-command-again) says what a new run does in each
+initialization state.
 
 **A wrong export passphrase is not rate-limited.** Whoever holds the bundle can guess at it offline at scrypt's cost,
 so a limit in the service would slow nobody. The exchange ends at the first wrong passphrase.
@@ -529,7 +532,7 @@ Four codes join the [admin protocol's table](admin-protocol.md#admin-response-er
 | `45` | `export-failed` | `export`: the snapshot checks found damage before any prompt; or the snapshot or the transfer failed after the authorization was consumed, a transfer deadline passed, or a `lock` cancelled it between frames; the message names the step and, for a file, its name and the error kind; no bundle was completed |
 | `46` | `bundle-invalid` | `import`: the bytes are not a migration bundle this version reads, exceed `MAX_BUNDLE_LEN`, or fail a check with the vault identity; the message names the rule or check, never a byte of the bundle; nothing was written |
 | `47` | `import-denied` | `import`: the export passphrase does not open the exported identity envelope; nothing was written |
-| `48` | `import-failed` | `import`: the host unlock flag was set and the service has no host unlock identity to enrol, raised before any prompt, so nothing was written; or a write failed, and the message names the step, says to run `import` again, which discards the unfinished import, and gives the recovery key advice of [Failing after the reveal](vault-initialization.md#failing-after-the-reveal) |
+| `48` | `import-failed` | `import`: the host unlock flag was set and the service has no host unlock identity to enrol, raised before any prompt, so nothing was written; or the initialization state or the service clock could not be read, or the check of the bundle did not finish, and nothing was written; or a write failed, and the message names the step, says to run `import` again, which discards the vault only if it is Unfinished, and says to discard the recovery key shown. If step 10's unlink lands but its directory fsync fails, or the write's task ends without a result, the outcome is unknown, and the message says to keep the key. If step 10's unlink fails and `import.unfinished` is not there, the outcome is also unknown: the message says to discard the key, but the owner keeps it ([Failing after the reveal](vault-initialization.md#failing-after-the-reveal)) |
 
 Existing codes widen to the new commands: `busy` (6) and `wrong-state` (13) to both; `passphrase-rejected` (18) to
 both; `approver-set-invalid` (42) to `export`; `declined` (8), `already-initialized` (17) and `memory-unprotected` (27) to

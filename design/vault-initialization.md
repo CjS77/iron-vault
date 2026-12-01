@@ -267,8 +267,10 @@ one from the reveal value, below the text, on the same terminal ([open question 
 
 ### Failing after the reveal
 
-From the reveal on, the owner holds a recovery key that opens a vault only if init succeeds. Two kinds of ending leave
-no vault with that key, or leave it unknown, and the owner is told which.
+From the reveal on, the owner holds a recovery key that is of use only if init reaches its commit point. When init ends
+without reporting success, either the key is dead or the outcome is unknown. The owner is told which, except in one
+case: if step 9's unlink fails and `init.unfinished` is not there, the message says that the key is dead, but the
+outcome is unknown.
 
 **The key is dead.** No vault was written for it, or the vault that was written is not the one it opens. A key kept as
 "the vault's recovery key" would be a dead key kept in good faith, so the ending says *the recovery key shown opens
@@ -281,29 +283,62 @@ nothing: discard it*:
 | `already-initialized`: the re-check under the lock finds Initialized or Unrecognized, as when a second init finished first | the service |
 | `wrong-state`: the re-check under the lock finds the service has left Locked | the service |
 | `init-failed`: the service clock could not be read, before any write | the service |
-| `init-failed` at the discard or at any step before 9: a write failed | the service |
+| `init-failed` at the discard or at any step before 9 | the service |
+| `init-failed` at step 9: the unlink failed and `init.unfinished` is still there | the service |
 | the command cancelled or lost before the CLI sent `yes`: Ctrl-C or a closed terminal, a signal, a dropped or timed-out connection | the CLI, on stderr before it exits, and after SIGHUP also in the system log; the service cannot answer a closed connection |
 
-**The outcome is unknown.** The owner's `yes` has been sent, or the vault may already stand, so step 5 may have
-finished, may still be running or may have failed, and the CLI cannot tell which. The advice is stated once, here:
-*keep the recovery key and run `iron-vault init` again. If it starts over, with a new recovery key, the old key is
-dead: discard it. If it answers `busy`, the first run is still writing: wait a few seconds and run it again. If it
-answers `already-initialized` and the message says the vault is Initialized, a vault stands, but it may not be the
-one this key opens, so do not rely on the key yet: confirm it with `iron-vault recovery check`, which runs while the
-vault is locked ([§16](iron-vault-specification.md#16-administration-recovery-and-migration)), and keep the key
-only if that passes. If the message says Unrecognized, files init did not write are present and the key is
-not confirmed either.* The case the check guards against is a concurrent init: a second init finished first, so the
-owner's own run was refused and its key is dead, yet the re-run answers `already-initialized` for the other run's
-vault. [recovery.md](recovery.md) designs `recovery check`. The endings are:
+**The outcome is unknown.** The owner's `yes` has been sent, and nothing the owner is told settles whether a vault
+stands that the key opens. After a cancel or a lost connection, step 5 may not have started, or may still be running.
+The endings are:
 
 | Ending | Who says it |
 |---|---|
 | `init-failed` at step 9: the unlink landed but the directory fsync failed, so a power loss may bring `init.unfinished` back | the service |
+| `init-failed`: the write's task ended without a result, before or after step 9's unlink | the service |
+| `init-failed` at step 9: the unlink failed and `init.unfinished` is not there. If the unlink found no file, the message says `cannot remove state file init.unfinished: it does not exist`. No directory fsync follows | nobody: the service says that the key is dead, but the owner keeps it |
 | the command cancelled or lost after the CLI sent `yes`, including a timeout waiting for the result | the CLI, on stderr before it exits, and after SIGHUP also in the system log |
 
+The owner keeps the recovery key and runs `iron-vault init` again. How the new run ends decides what happens to the
+kept key:
+
+- **It finishes, with a new recovery key:** the kept key is dead, so discard it. Until then, keep both keys. Showing a
+  new key settles nothing, because the first run's write may still start before the new run's. The new run is then
+  refused after its reveal, and the key it says to discard is its own, not the kept one.
+- **`busy`:** another operation holds the service-wide lock. It may be the first run, still writing. Wait a few seconds
+  and run `init` again.
+- **`already-initialized`, and the message says the vault is Initialized:** a vault stands, but it may not be the one
+  this key opens. A concurrent init may have finished first, so that the owner's own run was refused and its key is
+  dead. Confirm the key with `iron-vault recovery check`, which runs in Locked and Ready
+  ([§16](iron-vault-specification.md#16-administration-recovery-and-migration), [recovery.md](recovery.md)), and rely
+  on the key only if that passes. `recovery-check-failed` means that the key could not be shown to open this vault,
+  which damage can also cause. Any other error means that the key was not judged, so keep it.
+- **`already-initialized`, and the message says Unrecognized:** nothing was changed and the key is not confirmed. Keep
+  it.
+- **Any other ending** settles nothing about the kept key. Keep it.
+
+`status` does not settle the outcome. It can answer before the first run starts to write, and it shows `locked` for
+Initialized, for Unrecognized and for directories it cannot read.
+
+The unknown-outcome messages give shorter advice. They say to discard the key if the new run starts over with a new
+recovery key, and to keep it only if `recovery check` passes. Where that differs from the list above, the list is the
+safe advice: a run that has started over can still be refused, and a check that could not judge the key says nothing
+about it.
+
 The same errors raised before the reveal do not carry either sentence, because no key was shown. The service tracks
-whether it has sent the reveal, and the CLI whether it has shown one and whether it has sent `yes`, so each says only
-what is true.
+whether it has sent the reveal, and the CLI whether it has shown one and whether it has sent `yes`, and each chooses its
+sentence by that.
+
+### Running the command again
+
+When the service says that the key is dead after a failed discard or step, the message also says to run `init` again,
+"which discards the unfinished vault". Only an Unfinished vault is discarded:
+
+| Initialization state | `init` or `import` again |
+|---|---|
+| Uninitialized, as a failed discard or step 1 can leave | there is no unfinished vault to discard: it removes a leftover `recovery.toml` and a stale `locked-by-owner`, then starts at step 1 |
+| Unfinished, of either kind | it discards the unfinished vault, then goes on |
+| Initialized | `already-initialized`; nothing is changed |
+| Unrecognized, as a failed step 8 of `init` can leave | `already-initialized`, naming the first files; nothing is changed |
 
 ## Write order
 
@@ -338,14 +373,15 @@ Notes on the steps:
   requests. The guard is dropped after the commit, without `resume` or `fail`, so the holder keeps refusing with
   `locked`. No config check runs: the commit's read-back verification of the published pair is the check, and the
   first config check runs at `unlock`.
-- **Step 9** is the only durable change that turns Unfinished into Initialized. A failure at steps 2 to 8, or a failed
-  unlink at step 9, leaves the vault Unfinished, so a re-run discards it. There is one exception: if a failed step 8
-  leaves `config.toml.sig.staged` with no config file beside it, the vault reads Unrecognized, and `init` and `import`
-  refuse it. If step 9's unlink lands but the state directory's fsync fails, the vault reads
-  Initialized now and may read Unfinished after a power loss; the service answers `init-failed` naming step 9, and the
-  message gives the [unknown-outcome advice](#failing-after-the-reveal): keep the key until the re-run decides. Either
-  way nothing is lost: the vault holds no credential until `add`, and `add`'s
-  own directory fsync makes the earlier unlink durable.
+- **Step 9** is the only durable change that turns Unfinished into Initialized. A failure at steps 2 to 8, or a step 9
+  unlink that fails with `init.unfinished` still there, leaves the vault Unfinished, so a re-run discards it. There is
+  one exception: if a failed step 8 leaves `config.toml.sig.staged` with no config file beside it, the vault reads
+  Unrecognized, and `init` and `import` refuse it. If step 9's unlink fails and `init.unfinished` is not there, the
+  [outcome is unknown](#failing-after-the-reveal). If step 9's unlink lands but the state directory's fsync fails, the
+  vault reads Initialized now and may read Unfinished after a power loss; the service answers `init-failed` naming step
+  9, and the message gives the [unknown-outcome advice](#failing-after-the-reveal): keep the key until the re-run
+  decides. Either way nothing is lost: the vault holds no credential until `add`, and `add`'s own directory fsync makes
+  the earlier unlink durable.
 
 ## Discarding an unfinished initialization
 
@@ -413,8 +449,9 @@ discard, as for `recovery.toml`. Beside `init.unfinished` the discard of an unfi
 
 What each command does after a crash, or any failure, following each step. A crash inside a step leaves the state of
 the row before it or of its own row, because each durable write is whole or absent. `status` answers in Locked in
-every row, and names the initialization state: "not initialized (run iron-vault init)" for Uninitialized, and
-"initialization unfinished (run iron-vault init again)" for an unfinished init ([open question 6](#open-questions)).
+every row. It shows "not initialized (run iron-vault init)" for Uninitialized, "initialization unfinished (run
+iron-vault init again)" for an unfinished init, "import unfinished (run iron-vault import again)" for an unfinished
+import, and "locked" for both Initialized and Unrecognized ([open question 6](#open-questions)).
 
 | Last step durable | Initialization state | `unlock` | `init` again |
 |---|---|---|---|
@@ -434,8 +471,8 @@ every row, and names the initialization state: "not initialized (run iron-vault 
 | 9 or later, with a foreign file in the state directory | Initialized | as row 9, and logs the file's name at WARN | `already-initialized` |
 
 Each discard's notice also tells the owner that, once discarded, the recovery key from the unfinished run opens
-nothing. That settles an [unknown outcome](#failing-after-the-reveal): a run that starts over has discarded the vault
-the old key opened. The notice also covers a run still writing, which is never discarded (step 1 of
+nothing. An [unknown outcome](#failing-after-the-reveal) is settled once the new run finishes: no vault that the old key
+opens is left. The notice also covers a run still writing, which is never discarded (step 1 of
 [the exchange](#the-exchange)).
 
 ## Initial config
