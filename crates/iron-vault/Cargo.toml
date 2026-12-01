@@ -16,8 +16,9 @@ dev-mode = []
 container = []
 # Test hooks for integration tests: pinning a test CA from PEM bytes (`UpstreamTrust::pinned_from_pem`), a provider
 # client that trusts a test CA with a short timeout (`UpstreamClient::for_provider_tests`), skipping the
-# trusted-path rule that a test tree under a group-writable directory cannot pass, and the service context's
-# `identity_probe`, `advance_check_generation` and `pending_migration`. Only this crate's own dev-dependency enables it.
+# trusted-path rule that a test tree under a group-writable directory cannot pass, running a hook before an
+# administrator-installed file is read (`admin_file::read_hook`), and the service context's `identity_probe`,
+# `advance_check_generation` and `pending_migration`. Only this crate's own dev-dependency enables it.
 test-support = []
 
 [dependencies]

@@ -80,6 +80,8 @@ pub enum AdminFileError {
 ///
 /// The bytes clear themselves on drop, since a key file is a secret.
 pub fn read(file: AdminFile, profile: DeploymentProfile, owner: ExpectedOwner, path: &Path) -> Result<Zeroizing<Vec<u8>>, AdminFileError> {
+    #[cfg(any(test, feature = "test-support"))]
+    read_hook::run(path);
     let components = path_metadata::collect(path)?;
     trusted_path::check(file.rule(), profile, owner, &components)?;
     let walked = components.last().ok_or_else(|| UnsafePath {
@@ -87,6 +89,33 @@ pub fn read(file: AdminFile, profile: DeploymentProfile, owner: ExpectedOwner, p
         problem: Problem::NoComponents,
     })?;
     read_walked(path, walked, MAX_ADMIN_FILE_LEN)
+}
+
+/// Hooks that run on the reading thread before a file is read, so a test can hold or crash one read. The filesystem
+/// cannot hold it: only a regular file is read, and it is opened without blocking.
+#[cfg(any(test, feature = "test-support"))]
+pub mod read_hook {
+    use std::collections::BTreeMap;
+    use std::path::{Path, PathBuf};
+    use std::sync::{Mutex, PoisonError};
+
+    type Hook = Box<dyn FnOnce() + Send>;
+
+    /// Keyed by path, so tests that run at once in one process and read their own files never meet.
+    static HOOKS: Mutex<BTreeMap<PathBuf, Hook>> = Mutex::new(BTreeMap::new());
+
+    /// Makes the next [`read`](super::read) of `path` run `hook` first.
+    pub fn before_next_read(path: PathBuf, hook: impl FnOnce() + Send + 'static) {
+        HOOKS.lock().unwrap_or_else(PoisonError::into_inner).insert(path, Box::new(hook));
+    }
+
+    /// Runs the hook for `path`, if there is one, with the map unlocked.
+    pub(super) fn run(path: &Path) {
+        let hook = HOOKS.lock().unwrap_or_else(PoisonError::into_inner).remove(path);
+        if let Some(hook) = hook {
+            hook();
+        }
+    }
 }
 
 /// What `fstat` reports about an open file, in the terms the path walk used.
