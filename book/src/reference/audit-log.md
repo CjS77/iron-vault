@@ -136,6 +136,7 @@ A reserved version is never a completed approval: look for `config.approval-comp
 | `credential.oauth-client-added` | INFO | An `add --kind oauth-client` committed | `credential`, `token_host` |
 | `credential.login` | INFO | A `login` wrote its account record; a config check that then fails is reported separately | `credential`, `client`, `display_name` (the verified account, escaped), `login_outcome` (`added`, `same_account`, `account_changed` or `widened`) |
 | `credential.login-refused` | WARN | A `login` ended without writing | `credential` and `client` when they are valid names, `refusal`: the error code's name in snake_case, such as `wrong_state`, or `cancelled` when the connection closed or the paste prompt timed out |
+| `credential.change-authorized` | INFO | Your approval passphrase or TPM approval PIN was accepted for a `replace` or `rm`. Nothing is written yet: a `replace` can still be cancelled at its secret prompts, and either command can still be refused or fail. `login` never writes it | `credential`, `vault_change_summary` |
 | `credential.replaced` | INFO | A `replace` committed | `credential`, `old_record_id`, `record_id`, `kind`, `origins`; `old_kind` and `old_origins` when the old record was healthy |
 | `credential.removed` | INFO | An `rm` committed | `credential`, `record_id` |
 | `credential.short-secret` | WARN | A record just written has a short secret, which the scrubber may also match in innocent text | `credential`, `secret_field`, `len` |
@@ -150,6 +151,12 @@ A reserved version is never a completed approval: look for `config.approval-comp
 | `vault.commit-uncertain` | ERROR | A state file was replaced but the directory fsync failed, so the change may not survive power loss | `file`, `error_kind` |
 
 `kind` is `static` or `basic`. `origins` lists `https://host:port` values.
+
+`vault_change_summary` is the summary `replace` or `rm` showed you before it asked for the passphrase or PIN. It is one
+string in which each line ends in `\n`; `jq -r` prints it as separate lines. A `credential.replaced` or
+`credential.removed` after it says that the change committed. Without one, don't assume that nothing was written: the
+write may still have committed, or the service may have stopped, or failed to write its log, before recording it. The
+command's answer, if it gave one, says what happened.
 
 For the OAuth events, `credential` is the account and `client` is the OAuth client record it names. `failure` is
 `request_check` (the request broke the provider definition, so nothing was sent), `not_delivered`, `maybe_delivered`,

@@ -124,7 +124,8 @@ permit.
 
 Before the presence prompt, the service sends a **vault change summary** in one or more notices
 ([§5](iron-vault-specification.md#5-service-and-cli-separation-of-concerns)). The CLI's display of it is never evidence of what
-the owner authorized. The summary goes to the audit log too.
+the owner authorized. For `replace` and `rm`, the same text also goes to the audit log, once owner presence succeeds and
+before the write ([When the summary is logged](#when-the-summary-is-logged)).
 
 For `replace`:
 
@@ -165,7 +166,7 @@ remove credential old_key
 | 3 | The manifest lists the name, healthy or damaged | as `replace` | `unknown-credential` |
 | 4 | No loaded OAuth account record in the serving snapshot's vault, one that needs login included, names the record as its client record; then the vault change check | as `replace` | `credential-in-use` |
 | 5 | The current record is not an OAuth account record that loaded; then the vault change summary | Vault change summary | `credential-invalid` |
-| 6 | Owner presence | as `replace` | `approval-denied`, `approval-unavailable` |
+| 6 | Owner presence; once it succeeds, `credential.change-authorized` is logged | as `replace` | `approval-denied`, `approval-unavailable` |
 | 7 | The secret prompts for the kind, as for `add` | | `credential-invalid` |
 | 8 | The service is still Ready, with the check generation recorded in step 2; then `Vault::replace` | as `replace`, then `Vault::remove` | `wrong-state`, `vault-write-failed`; for `replace`, `credential-invalid` when the new record is too large to store |
 | 9 | Config check with `ServiceEvent::VaultChanged`, then release the lock | as `replace` | `committed-not-active` |
@@ -224,6 +225,7 @@ field names and types, and the record shape they share. None carries credential 
 | Event | Level | When | Fields |
 |---|---|---|---|
 | `credential.added` | INFO | the add committed | name, record ID, kind and origins |
+| `credential.change-authorized` | INFO | owner presence succeeded for a `replace` or `rm`; [nothing is written yet](#when-the-summary-is-logged) | name, the vault change summary's text |
 | `credential.replaced` | INFO | the replace committed | name, old and new record IDs, old and new kind and origins (the old ones only for a healthy record) |
 | `credential.removed` | INFO | the remove committed | name, record ID |
 
@@ -236,6 +238,28 @@ not UTF-8) is recorded as `wrong_passphrase`. It carries no config digest; `conf
 A superseded record file the write could not remove is recorded as `vault.superseded-left` at WARN, from the write
 report; the next vault write removes it. A write that removed an unindexed record file first records
 `vault.unindexed-removed` for each. The store returns both facts in its `WriteReport`; the binary emits the events.
+
+### When the summary is logged
+
+A `replace` or `rm` is **authorized** when the key check in step 6 succeeds. The service then writes
+`credential.change-authorized`, before `replace`'s secret prompts and before either command's write. It holds the text
+the owner was shown: the service renders the summary once and sends that text to both.
+
+The event says what the owner authorized, not what was written. `credential.replaced` or `credential.removed` says that
+the change committed.
+
+| How the command ends | `credential.change-authorized` | `credential.replaced` or `credential.removed` |
+|---|---|---|
+| Refused in steps 1 to 5 | no | no |
+| At the presence prompt: the owner declines by closing the CLI, the prompt times out, or a `lock` ends it | no | no |
+| Presence is refused (a wrong or unusable passphrase or PIN, another key, or a TPM lockout), or it cannot be checked | no | no |
+| Authorized; then, for `replace`, a secret prompt gets no owner input, gets invalid material or is ended by a `lock` | yes | no |
+| Authorized; then step 8 refuses the change, as for a new record too large to store, or its write fails cleanly | yes | no |
+| Authorized; then the write may have committed | yes | no |
+| Authorized; the write commits, whether or not the config check in step 9 passes | yes | yes |
+
+The table is for a service that keeps running and can write its log: a crash or a failed log write can lose either
+record. A `login` that shows the summary never writes `credential.change-authorized`.
 
 ## Open questions
 

@@ -130,13 +130,19 @@ jq -c 'select(.event | strings | test("^(credential|caller|vault|recovery)\\.|^a
 {"timestamp":"2026-11-07T10:24:32.584363Z","event":"config.approval-completed","version":10}
 ```
 
+The version this page was checked with doesn't write `credential.change-authorized`, so it isn't in this output. A
+service that writes it does so when an approval passphrase or TPM approval PIN is accepted for a `replace` or `rm`,
+before any `credential.replaced` or `credential.removed`.
+
 Things to look for:
 
 - an `admin.refused` with refusal `not_admin_principal`: an account that is not the admin tried the admin socket, and
   `peer_uid` names it;
 - a `vault.presence-refused` or `vault.unlock-refused` you didn't cause: someone tried the vault passphrase;
 - a `config.approval-refused` you didn't cause: someone tried the approval passphrase;
-- an approval or `credential.replaced` you didn't make;
+- an approval, `credential.change-authorized`, `credential.replaced` or `credential.removed` you didn't make. Even with
+  no `credential.replaced` or `credential.removed` after it, a `credential.change-authorized` means that an approval
+  passphrase or PIN was accepted;
 - a `config.reload-failed`: someone changed the published config.
 
 A declined or invalid approval writes only an `admin.command` record.
@@ -153,6 +159,12 @@ jq -r 'select(.event == "config.approval-completed" and .version == 9) | "versio
 version 9, 2026-11-07T10:22:20.790368Z
 routes:
   ~ httpbin: paths /anything/**, /gzip, /headers, /stream/* -> /anything/**, /gzip, /headers; rate limit 30 per 60s burst 5 -> 10 per 60s burst 2
+```
+
+Each `credential.change-authorized` carries the summary of the `replace` or `rm` in the same way:
+
+```sh
+jq -r 'select(.event == "credential.change-authorized") | "\(.timestamp)\n\(.vault_change_summary)"' $LOG
 ```
 
 ### 7. Check that no secret reached the log

@@ -21,7 +21,8 @@ The questions this design raised for the owner, and how each was decided, are un
 The owner made these decisions on 2026-11-05. Each is recorded with the alternatives rejected.
 
 1. **Format: JSON Lines.** One JSON object per line, UTF-8. A record never spans lines: JSON escapes a newline inside a
-   string as `\n`, so even a multi-line approval summary stays on one line.
+   string as `\n`, so even a multi-line approval summary or vault change summary
+   stays on one line.
 2. **Library: `tracing`**, with `tracing-subscriber`'s `json` feature for the record format and `tracing-appender` for
    the files. The service already logs through `tracing`, and the [dependency caps](#dependency-caps) are a
    `tracing-subscriber` layer. This design departs from the `tracing-appender` half of the decision; see
@@ -691,6 +692,7 @@ display name, issuer and subject of each verified account a route reaches, quote
 | `credential.oauth-client-added` | INFO | an `add --kind oauth-client` committed | `credential`, `token_host` |
 | `credential.login` | INFO | a `login` committed its account record, logged at the commit, before the config check | `credential`, `client`, `display_name`, `login_outcome` |
 | `credential.login-refused` | WARN | a `login` ended without writing | `credential`, `client` (each when it parses), `refusal`: the error code's name in snake_case, such as `wrong_state`, or `cancelled` when the exchange closed |
+| `credential.change-authorized` | INFO | owner presence succeeded for a `replace` or `rm`, before `replace`'s secret prompts and either command's write; a `login` never writes it | `credential`, `vault_change_summary` |
 | `credential.replaced` | INFO | a `replace` committed | `credential`, `old_record_id`, `record_id`, `kind`, `origins`; `old_kind`, `old_origins` for a healthy old record |
 | `credential.removed` | INFO | an `rm` committed | `credential`, `record_id` |
 | `credential.short-secret` | WARN | a record just written has a short secret | `credential`, `secret_field`, `len` |
@@ -703,6 +705,16 @@ display name, issuer and subject of each verified account a route reaches, quote
 | `vault.unindexed-removed` | WARN | a vault write removed an unindexed record file first (from its write report) | `file` |
 | `vault.superseded-left` | WARN | a vault write committed but could not remove the record file it superseded (from its write report) | `file`, `error_kind` |
 | `vault.commit-uncertain` | ERROR | the vault manifest or approval state was replaced but its directory fsync failed | `file`, `error_kind` |
+
+`credential.change-authorized` says what the owner authorized, not that it was written;
+[credential-commands.md](credential-commands.md#when-the-summary-is-logged) says how each ending is recorded. Like the
+approval summary, the [vault change summary](credential-commands.md#vault-change-summary) is one string. It is exactly
+the text the owner was shown: configured names and hosts that their own rules keep free of control characters, record
+IDs and fixed text. JSON escapes the newline that ends each line, so the record stays on one line:
+
+```json
+{"service":"iron-vault","service_version":"0.7.0-alpha","schema_version":2,"deployment_profile":"protected","timestamp":"2026-12-01T09:30:12.482913Z","level":"INFO","message":"owner presence authorized a vault change; nothing is written yet","event":"credential.change-authorized","credential":"old_key","vault_change_summary":"remove credential old_key\n  record: 6f1e0d2c-3b4a-4958-8776-655443322110\n  kind: basic\n  origins: legacy.example:443\n  routes using old_key: none\n","target":"iron-vault.audit"}
+```
 
 **Corruption** (from the open report and the vault's errors):
 
@@ -816,6 +828,7 @@ The fields that only one event uses, or that only audit events use:
 | `snapshots_held` | number | Serving snapshots still held when the lock's drain ended |
 | `identity_held` | boolean | Whether the vault identity was still held when the lock's drain ended |
 | `summary` | string | The approval summary's text, or `initial config` for version 1 |
+| `vault_change_summary` | string | The vault change summary's text, exactly as the owner was shown it |
 | `failure` | string | A config check failure's fixed label, one per check failure variant, never its `Display` text; for `recipient.change-failed`, `already_enrolled`, `unknown_recipient`, `set_invalid` or `write_failed`; for `approver.change-failed`, `set_invalid`, `passphrase_rejected` or `write_failed`; for `credential.refresh-failed`, `request_check` (the provider request check refused it, so nothing was sent), `marker_write` (a rotating refresh could not write its refresh marker, so nothing was sent), `not_delivered`, `maybe_delivered`, `server_error`, `unparseable` or `provider_error` (an `error` code other than a refused refresh token); for `credential.revoke-failed`, `not_serving` (the service was not serving, so nothing was sent or the answer was not waited for; this includes a change that committed but did not settle in Ready), `client_unreadable`, `request_check`, `not_delivered`, `maybe_delivered`, `server_error`, `unparseable` or `refused` (an `error` field, or a status other than 2xx) |
 | `client` | string | The credential name of the OAuth client record an account record names |
 | `display_name` | string | The verified account's display name (Google's `email`, GitHub's `login`), escaped |

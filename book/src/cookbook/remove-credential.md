@@ -103,11 +103,14 @@ removed old_key
 httpbin_key  static  httpbin.org:443  healthy
 ```
 
-The log records it:
+The log records the removal:
 
 ```json
 {"level":"INFO","message":"credential removed; no active route used it","event":"credential.removed","credential":"old_key","record_id":"b3d9440b-…","target":"iron-vault.audit"}
 ```
+
+Before it comes a `credential.change-authorized` record, written when your approval passphrase is accepted. Its
+`vault_change_summary` holds the summary above. The version this page was checked with doesn't write that record.
 
 ### 4. Revoke the key at the provider
 
@@ -128,5 +131,5 @@ too.
 ## Reference
 
 - [CLI](../reference/cli.md#iron-vault-rm): `rm`.
-- [Audit log](../reference/audit-log.md): `credential.removed`.
+- [Audit log](../reference/audit-log.md): `credential.change-authorized` and `credential.removed`.
 - Related: [rotate a provider key](rotate-key.md), [widen or narrow a route](change-route.md).
