@@ -163,12 +163,17 @@ be refused once and fit the next time.
 
 A static or Basic record is a name of at most 64 bytes, a few origins of at most 263 bytes each and a key or username
 and password. With the keys and passwords providers issue, it is a few KiB even with dozens of origins. But its format
-sets no bound on a key, username or password, and each can be nearly 64 KiB as typed at its prompt, so a long one can
-pass the limit. Sealed, an OAuth account record at every field's bound, with 48 scopes and 48 origins, is about 45 KiB,
-and a client record with its secret at the bound and a definition of over 12 KiB is about 23 KiB. The
-number of scopes in an account record has no bound, so with thousands of them a refresh write can pass the limit, for
-example when the new refresh token is longer. It then fails as any other failed write does
-([oauth.md](oauth.md#rotating-refresh)). The limit leaves room for later kinds' keys and certificates.
+sets no bound on a key, username or password. Each one that the CLI reads from stdin, when stdin is a pipe or a file,
+can be up to 64 KiB without its line ending, so the record can pass the limit. The CLI refuses a line typed or pasted
+at a terminal once it reaches 4095 bytes, line ending included, so a value ended with Enter is at most 4093 bytes
+([admin-protocol.md](admin-protocol.md#owner-input)). Even with the most origins a command takes, values that short fit
+easily.
+
+Sealed, an OAuth account record at every field's bound, with 48 scopes and 48 origins, is about 45 KiB, and a client
+record with its secret at the bound and a definition of over 12 KiB is about 23 KiB. The number of scopes in an account
+record has no bound, so with thousands of them a refresh write can pass the limit, for example when the new refresh
+token is longer. It then fails as any other failed write does ([oauth.md](oauth.md#rotating-refresh)). The limit leaves
+room for later kinds' keys and certificates.
 
 ### Versions
 

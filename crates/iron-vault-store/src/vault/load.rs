@@ -12,11 +12,12 @@ use crate::{
     open, read_state_file, record_digest,
 };
 
-/// The largest record file accepted, in bytes on disk. A longer file is damaged and is never read in full.
+/// The largest record file accepted, in bytes on disk. A longer file is damaged and is never read in full, so a vault
+/// write refuses a record whose sealed bytes are over this limit.
 ///
 /// A v0 record holds a name of at most 64 bytes, a handful of permitted origins of at most 263 bytes each, and a
 /// static key or a Basic username and password. Real provider keys and passwords are well under 1 KiB, so a record is
-/// a few KiB at most even with dozens of origins. 64 KiB leaves room for later kinds' private keys and certificates
+/// typically a few KiB, even with dozens of origins. 64 KiB leaves room for later kinds' private keys and certificates
 /// while bounding the memory a planted or corrupt file can take.
 pub const MAX_RECORD_FILE_LEN: u64 = 64 * 1024;
 
