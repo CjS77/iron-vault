@@ -18,13 +18,14 @@
 //! The context's mutex is never held across a method's check, which runs scrypt for about a second: it is taken to
 //! check the limit and take the challenge, released for the check, and taken again to record the outcome.
 //!
-//! **The caller holds the service-wide lock from step 2 until its response, and the type enforces it.** The attempt
-//! limit depends on it: with the mutex released during the check, two exchanges without that lock could each issue
-//! and take a challenge, and guess in parallel before the first failure is recorded.
-//! [`ServiceContext::begin_migration`] takes the lock and returns a [`MigrationSession`] that owns it, and the admin
-//! step takes the session, so it cannot run without the lock. A `lock` waits for the service-wide lock, so it ends
-//! such an exchange at a prompt, not mid-check. Should the vault identity still go during the check, the outcome is
-//! discarded unrecorded and the authorization never leaves.
+//! **The caller holds the service-wide lock from step 2 until its response.** The attempt limit depends on it: with
+//! the mutex released during the check, two exchanges without that lock could each issue and take a challenge, and
+//! guess in parallel before the first failure is recorded. [`ServiceContext::begin_migration`] takes the lock and
+//! returns a [`MigrationSession`] that owns it. The admin authorization step (steps 5 to 7) requires a session, so it
+//! cannot run without the lock. The [`ServiceContext`] methods it calls take no session, so any other caller of theirs
+//! must hold one itself. A `lock` waits for the service-wide lock, so it ends such an exchange at a prompt, not
+//! mid-check. Should the vault identity still go during the check, the outcome is discarded unrecorded and the
+//! authorization never leaves.
 //!
 //! The session's drop retires any pending challenge, so an exchange whose future is dropped (a connection task
 //! aborted at shutdown) leaves none behind: no challenge outlives its exchange.
