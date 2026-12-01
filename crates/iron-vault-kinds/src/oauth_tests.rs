@@ -199,6 +199,35 @@ fn an_account_fills_no_query_or_basic_slot() {
 }
 
 #[test]
+fn an_account_refuses_a_non_ascii_token_on_a_header_slot_without_showing_it() {
+    ["QZJW\u{e9}XKVQ", "k\u{e9}y", "k\u{2028}y"].iter().for_each(|text| {
+        let err = resolve_with(&token(ACCOUNT_ID, text), &bearer_slot()).unwrap_err();
+        assert_eq!(err, KindError::NonAsciiHeaderValue);
+        assert_eq!(
+            err.to_string(),
+            "a static key or access token that is not ASCII cannot fill a header slot"
+        );
+        assert_eq!(format!("{err:?}"), "NonAsciiHeaderValue");
+    });
+}
+
+#[test]
+fn a_non_ascii_token_still_gets_the_slot_and_record_refusals_first() {
+    let own = token(ACCOUNT_ID, "QZJW\u{e9}XKVQ");
+    [(Slot::Query("access_token".parse().unwrap()), "query"), (Slot::Basic, "basic")]
+        .into_iter()
+        .for_each(|(slot, name)| {
+            let mismatch = KindError::SlotMismatch {
+                kind: "oauth_refresh",
+                slot: name,
+            };
+            assert_eq!(resolve_with(&own, &slot).unwrap_err(), mismatch);
+        });
+    let foreign = token(OTHER_ID, "QZJW\u{e9}XKVQ");
+    assert_eq!(resolve_with(&foreign, &bearer_slot()).unwrap_err(), KindError::ForeignToken);
+}
+
+#[test]
 fn scrub_set_holds_every_encoding_of_the_access_token() {
     let found = patterns(&resolve_with(&token(ACCOUNT_ID, "?>?ya29/+="), &bearer_slot()).unwrap());
     let encoded = ["Pz4/eWEyOS8rPQ==", "Pz4/eWEyOS8rPQ", "Pz4_eWEyOS8rPQ==", "Pz4_eWEyOS8rPQ"];

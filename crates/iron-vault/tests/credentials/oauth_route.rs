@@ -6,9 +6,9 @@
 //! client the service builds resolves to them, and the fixture's test CA stands in for the built-in roots.
 //!
 //! Concurrent requests during a refresh make one provider request; a stream of `401`s makes one refresh and no second
-//! send; a refused refresh answers `503` and logs `credential_needs_login`; an owner-written OpenID Connect definition
-//! with Basic client authentication signs in and refreshes. Nothing the caller, the owner or the log sees holds a code,
-//! verifier, token or client secret.
+//! send; a refused refresh answers `503` and logs `credential_needs_login`; an access token that is not ASCII answers
+//! `503` and logs `credential_unusable`; an owner-written OpenID Connect definition with Basic client authentication
+//! signs in and refreshes. Nothing the caller, the owner or the log sees holds a code, verifier, token or client secret.
 
 use crate::common;
 
@@ -336,4 +336,48 @@ async fn a_written_openid_definition_with_basic_client_auth_signs_in_and_refresh
     );
     assert_no_login_secret(&logged_in, &logs, &rig.provider);
     assert_no_refresh_secret(&logs, &[response]);
+}
+
+/// The parts of an access token that is not ASCII, and the forms its one non-ASCII character could take in a log, all
+/// in lower case. No other test here uses them, since every test in this binary shares one log.
+const NON_ASCII_FORMS: [&str; 8] = [
+    "qjxwkt",
+    "vzpghn",
+    "\u{a74f}",
+    "u{a74f}",
+    "\\ua74f",
+    "\\xea",
+    "%ea%9d%8f",
+    "234, 157, 143",
+];
+
+#[tokio::test]
+async fn a_non_ascii_access_token_is_unusable_but_not_a_defect_and_is_not_refreshed_again() {
+    let logs = captured_logs();
+    let answer = serde_json::json!({ "access_token": "QJXWKT\u{a74f}VZPGHN", "expires_in": 3599, "token_type": "Bearer" });
+    let refresh = vec![Step::Chunk(answer.to_string().into_bytes())];
+    let rig = Rig::start(google_answer(NAOMI), refresh, respond(200)).await;
+    let logged_in = rig.google_route("gmail_non_ascii", "non_ascii").await;
+
+    let responses = [get(&rig.fixture, "non_ascii").await, get(&rig.fixture, "non_ascii").await];
+
+    responses
+        .iter()
+        .for_each(|response| assert_eq!(response.status, 503, "{}", response.body));
+    assert_eq!(reasons(&logs, "non_ascii"), vec![Some("credential_unusable".to_owned()); 2]);
+    let defects = logs.events("request.defect");
+    assert!(defects.iter().all(|event| event["route"] != "non_ascii"), "{defects:?}");
+    assert_eq!(rig.upstream.requests().len(), 0);
+    assert_eq!(rig.refreshes().len(), 1);
+    assert_eq!(events_for(&logs, "credential.refreshed", "gmail_non_ascii").len(), 1);
+    assert_eq!(events_for(&logs, "credential.needs-login", "gmail_non_ascii").len(), 0);
+    let shown = responses
+        .iter()
+        .map(|response| format!("{:?}\n{}\n", response.headers, response.body));
+    let seen = shown.chain([logs.text()]).collect::<String>().to_ascii_lowercase();
+    NON_ASCII_FORMS
+        .iter()
+        .for_each(|form| assert!(!seen.contains(form), "{form} reached the log or the caller:\n{seen}"));
+    assert_no_login_secret(&logged_in, &logs, &rig.provider);
+    assert_no_refresh_secret(&logs, &responses);
 }

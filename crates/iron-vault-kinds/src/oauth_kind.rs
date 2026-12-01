@@ -59,8 +59,9 @@ impl fmt::Debug for AccessToken {
 
 /// Returns `token` as the slot value for the account record `own`, with the scrub set.
 ///
-/// Fails with [`KindError::SlotMismatch`] for a query or `basic` slot, and with [`KindError::ForeignToken`] when the
-/// token was issued for another record.
+/// Fails with [`KindError::SlotMismatch`] for a query or `basic` slot, then with [`KindError::ForeignToken`] when the
+/// token was issued for another record, then with [`KindError::NonAsciiHeaderValue`] when it is not ASCII. The record
+/// comes before the text, so a token slot mix-up is reported as one whatever the token holds.
 pub(crate) fn resolve(
     account: &OAuthAccount,
     own: RecordId,
@@ -76,6 +77,9 @@ pub(crate) fn resolve(
     }
     if token.record() != own {
         return Err(KindError::ForeignToken);
+    }
+    if !token.expose_secret().is_ascii() {
+        return Err(KindError::NonAsciiHeaderValue);
     }
     let value = SlotValue::new(SecretString::from(token.expose_secret()))?;
     Ok(Resolution::new(value, scrub_set(account, client, token)))

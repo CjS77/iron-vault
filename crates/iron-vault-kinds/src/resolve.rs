@@ -48,9 +48,9 @@ pub enum KindError {
     /// value.
     #[error(transparent)]
     InvalidBasic(#[from] BasicCredentialError),
-    /// A `static` key on a header slot is not ASCII. Upstreams read a header value's bytes as ASCII or Latin-1, so the
-    /// key would reach them as a different credential.
-    #[error("a static key that is not ASCII cannot fill a header slot")]
+    /// A `static` key or an access token on a header slot is not ASCII. Upstreams read a header value's bytes as ASCII
+    /// or Latin-1, so it would reach them as a different credential.
+    #[error("a static key or access token that is not ASCII cannot fill a header slot")]
     NonAsciiHeaderValue,
     /// An OAuth account record was handed an access token issued for another record.
     #[error("the access token was issued for another credential record")]
@@ -118,7 +118,8 @@ pub fn resolve(material: &CredentialMaterial, slot: &Slot, request: &AuthorizedR
 /// slot.
 ///
 /// Fails with [`KindError::SlotMismatch`] for a query or `basic` slot, since a bearer token there lands in logs or loses
-/// its scheme, and with [`KindError::ForeignToken`] when `token` was issued for a record other than `own`.
+/// its scheme, with [`KindError::ForeignToken`] when `token` was issued for a record other than `own`, and with
+/// [`KindError::NonAsciiHeaderValue`] when `own`'s token is not ASCII.
 pub fn resolve_token(
     account: &OAuthAccount,
     own: RecordId,
@@ -323,7 +324,10 @@ rate_limit = { requests = 60, per_seconds = 60, burst = 10 }
         ["QZJW\u{e9}XKVQ", "k\u{e9}y", "k\u{2028}y"].iter().for_each(|key| {
             let err = resolve_on("/brave/x", key).unwrap_err();
             assert_eq!(err, KindError::NonAsciiHeaderValue);
-            assert_eq!(err.to_string(), "a static key that is not ASCII cannot fill a header slot");
+            assert_eq!(
+                err.to_string(),
+                "a static key or access token that is not ASCII cannot fill a header slot"
+            );
             assert_eq!(format!("{err:?}"), "NonAsciiHeaderValue");
         });
     }
