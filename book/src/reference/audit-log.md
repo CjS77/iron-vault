@@ -119,7 +119,7 @@ A command refused after it was read, such as `init` in the wrong state, records 
 | `config.approval-failed` | WARN | The approval failed after its reservation and before its commit; the version is used up | `version`, `config_digest`, `step`, `error_kind` |
 | `config.commit-uncertain` | WARN | The commit's rename landed but its directory fsync failed | `version`, `error_kind` |
 | `config.approval-completed` | INFO | The commit is durable | `version`, `config_digest`, `summary` (the approval summary's text, or `initial config` for version 1), `approver_id`, `approver_label` |
-| `config.activation-failed` | WARN | The config check after a committed approval failed | `version`, `unavailable_reason`, `detail` |
+| `config.activation-failed` | WARN | The config check after a committed approval failed, or the commit's outcome is uncertain, so the version may not be committed; `detail` says which | `version`, `unavailable_reason`, `detail` |
 | `config.check-failed` | WARN | Any config check failed | `unavailable_reason`, `failure` (a fixed label), `detail`; `log_destination` when the log destination failed |
 | `config.reload-failed` | WARN | The config check of a SIGHUP reload failed | `committed_version`, `unavailable_reason`, `detail` |
 | `config.recovery-published` | WARN | A config check finished publishing a committed approval | `version`, `renames` |

@@ -129,7 +129,11 @@ Meanwhile:
   it, which takes seconds. A `lock` or a reload that waited checks `admin_allows` again once it holds the
   service-wide lock, because the approval may have left the service in a state that refuses it;
 - step 1 runs on a blocking task and doesn't hold the context's mutex, so requests, `ping` and `status` are answered
-  during it.
+  during it;
+- from the reservation to the end of step 6, the approval holds the context's mutex, so `status` and any other command
+  that reads the context wait until the approval ends. The durable writes run in blocking tasks, one after another: the
+  reservation, the stage, then the commit with its publish. Requests and `ping` are answered during each one. Once the
+  admission pause has begun, the answer to a request is `503` `checking`.
 
 These are defaults ([open question 8](#open-questions)).
 
@@ -203,7 +207,14 @@ approver's pinned key and algorithm ([storage-formats.md](storage-formats.md#app
 | step 6, a rename failed | committed | left in place | Checking: the config check's recovery retries the renames (rows 2-4); if that fails too, Unavailable with `RecoveryNeeded` | success, or `committed-not-active` |
 | step 6, the directory fsync failed | committed | renamed | Checking: the check goes on (see [Publish](#publish)) | success, or `committed-not-active` |
 | step 6, the config check fails | committed | as recovery leaves them | Unavailable, with the check's failure reason | `committed-not-active` |
-| any step 2 to 6: the task running the transaction panics | possibly consumed or committed | left in place for the next config check | Unavailable with `RecoveryNeeded` if it was Checking, otherwise unchanged; moving out of Checking logs `config.check-failed` | `approval-unavailable`, whose message says a version may be consumed or committed |
+| the reservation or step 4: its blocking task ends without a result | possibly consumed; nothing is committed | left in place: the next approval replaces them, or the next config check discards them. If the write left its temp file, approvals fail until a service start removes it | unchanged | `approval-unavailable`, whose message says a version may be consumed or committed |
+| step 5, or the publish in step 6: their blocking task ends without a result | possibly committed, so this is handled as an uncertain commit that could not be settled | left in place: the next config check finishes publishing a committed version. If the write left its temp file, a service start removes it | Unavailable with `RecoveryNeeded` | `committed-not-active`, whose message says the version may be committed |
+| any step 2 to 6: the transaction's task panics | possibly consumed or committed | left in place for the next config check | Unavailable with `RecoveryNeeded` if it was Checking, otherwise unchanged; moving out of Checking logs `config.check-failed` | `approval-unavailable`, whose message says a version may be consumed or committed |
+
+A blocking task ends without a result if it panics, or if the runtime shuts down before it starts. Its write may be on
+disk, so a lost commit or publish is never a clean failure. If the service stayed in Unavailable(`PolicyInvalid`), it
+would allow another approval, whose step 1 replaces `config.toml.pending`. That file can be the only copy of the
+committed config.
 
 The "Service afterwards" column above is for an approval started from Ready. From either starting state, steps 5
 and 6 move the service only along `next()` edges:
@@ -213,14 +224,15 @@ and 6 move the service only along `next()` edges:
 | step 5 fails before the rename of `approval.age` | the config check runs on the unchanged published pair: `CheckPassed` to Ready, or `CheckFailed` with its reason | no event: the service stays Unavailable(`PolicyInvalid`) |
 | the commit is durable (step 5 succeeded, or the commit was settled), and publish and the config check pass | `CheckPassed` to Ready | `Repaired` to Checking, then `CheckPassed` to Ready |
 | the commit is durable, but the publish retry or the config check fails | `CheckFailed` with the check's reason (`RecoveryNeeded` for a publish that cannot be finished) | `Repaired` to Checking, then `CheckFailed` with the check's reason |
-| settling the commit fails | `CheckFailed(RecoveryNeeded)` at once, without running the check | `Repaired` to Checking, then `CheckFailed(RecoveryNeeded)` at once, without running the check |
+| settling the commit fails, or the blocking task of the commit and publish ends without a result | `CheckFailed(RecoveryNeeded)` at once, without running the check | `Repaired` to Checking, then `CheckFailed(RecoveryNeeded)` at once, without running the check |
 
 **When `Repaired` fires.** Only for an approval started from Unavailable, and only after step 5 has an outcome. It
 never fires before the commit, or after a clean failure before the rename. For a commit that is durable, because step
 5 succeeded or the commit was settled, it fires once the commit is durable, and the config check then runs. A commit
 that could not be settled has no path to `RecoveryNeeded` but through Checking, because `next()` has no edge from
 Unavailable(`PolicyInvalid`) to Unavailable(`RecoveryNeeded`). There `Repaired` still fires, and Checking ends at once
-with `CheckFailed(RecoveryNeeded)`. That is a default too ([open question 3](#open-questions)).
+with `CheckFailed(RecoveryNeeded)`. That is a default too ([open question 3](#open-questions)). It fires the same way
+when the blocking task of the commit and publish ends without a result.
 
 **If the caller goes away.** Step 1's task owns the service-wide lock and runs the step to its end, so no other
 approval or vault write starts while it writes. It drops the vault identity before the lock. If the exchange was
@@ -228,12 +240,21 @@ dropped meanwhile (only the admin server's drain at shutdown does that), the pen
 exchange is dropped at a prompt. A `stop` takes no service-wide lock, so it doesn't wait for step 1, whose task keeps
 its reference to the vault identity until the step ends.
 
-Once `commit` holds the context's mutex, a task of its own owns the guard, and the
+Once `commit` holds the context's mutex, a task of its own, the **transaction's task**, owns the guard, and the
 service-wide lock with it, and runs steps 2 to 6. Dropping the `config approve` exchange after the commit (the admin
 server's drain at shutdown does) therefore cannot leave the service in Checking: the task still ends in Ready, or in
 Unavailable, and no other approval or vault write starts until it does. A task that panics fails closed from a guard it
 owns: a service still in Checking moves to Unavailable (`RecoveryNeeded`) and logs `config.check-failed`. The version
 may be consumed or committed then, and the next config check recovers a committed one.
+
+Each blocking task owns what its write needs: the locks on both directories, the vault identity, and a share of the
+service-wide lock, which is free only once every share is dropped. Once started, it runs to its end. The commit's task
+also owns the proof that admission is paused. A `lock` therefore waits for the write and the rest of the approval. A
+`stop` takes no service-wide lock, but it waits for the context's mutex, so it also waits for the approval to end. If
+the runtime is dropped during a write, the transaction's task is dropped with it. Until the write ends, no other
+approval or vault write starts, and no other service can open the directories. A service that was in Checking is then
+Unavailable (`RecoveryNeeded`) and stays so when the write ends, so admission stays closed. The write drops the vault
+identity before its share of the service-wide lock. A blocking task that has not started writes nothing.
 
 Removing uncommitted files is best effort. One left behind is a leftover that the next config check discards (see the
 recovery table).
@@ -466,7 +487,7 @@ adds none:
 | `UnavailableReason` (text) | When, in this design |
 |---|---|
 | `Checking` (`checking`) | throughout an approval's admission pause, a reload, and the config check after a vault change ([credential-commands.md](credential-commands.md#reaching-serving)) |
-| `RecoveryNeeded` (`recovery needed`) | `approval.age` cannot be loaded; a config file is unreadable before the table (`Unreadable`); recovery rows 5 and 6; an uncertain commit could not be settled; a committed publish could not be finished |
+| `RecoveryNeeded` (`recovery needed`) | `approval.age` cannot be loaded; a config file is unreadable before the table (`Unreadable`); recovery rows 5 and 6; an uncertain commit could not be settled; the blocking task of a commit and publish ended without a result; a committed publish could not be finished |
 | `PolicyInvalid` (`policy invalid`) | recovery rows 7 and 8; nothing committed; the published config fails validation or activation |
 | `Locked` (`locked`) | not produced here; the vault is locked |
 
@@ -604,14 +625,16 @@ types, and the record shape they share. None carries config bytes, signature byt
 | `config.approval-failed` | WARN | the transaction failed after its reservation and before its commit |
 | `config.commit-uncertain` | WARN | step 5's rename of `approval.age` landed, but its directory fsync failed |
 | `config.approval-completed` | INFO | the commit is durable: step 5 succeeded, or an uncertain commit was settled |
-| `config.activation-failed` | WARN | the config check after a committed approval failed, or an uncertain commit could not be settled |
+| `config.activation-failed` | WARN | the config check after a committed approval failed, an uncertain commit could not be settled, or the blocking task of the commit and publish ended without a result |
 | `config.reload-failed` | WARN | the config check of a SIGHUP reload failed |
 | `config.recovery-published` | WARN | a config check finished publishing a committed transaction |
 | `config.recovery-discarded` | INFO | a config check removed uncommitted files |
 | `config.conflicting-approval-discarded` | ERROR | a config check discarded a staged approval signed for the committed version over another config |
 
 An uncertain commit records `config.commit-uncertain`, followed by `config.approval-completed` once it is settled, or
-by `config.activation-failed` when settling fails. A commit followed by a failed publish or check records
+by `config.activation-failed` when settling fails. When the blocking task of the commit and publish ends without a
+result, only `config.activation-failed` is recorded, and its `detail` says that the version may or may not be
+committed. A commit followed by a failed publish or check records
 `config.approval-completed` and then `config.activation-failed`: the approval did complete, and only its activation
 failed. *Reload* stays the SIGHUP operation alone, so a check after an approval is never a "reload failed".
 

@@ -875,8 +875,8 @@ pub enum ErrorCode {
     ApprovalUnavailable = 10,
     /// `config approve`: failed after reserving a version, before committing it; the version is consumed.
     ApprovalFailed = 11,
-    /// `config approve`: committed, but not published or active; the service is Unavailable. `replace`, `rm`, `login`:
-    /// the change committed, but the config check after it left the service Unavailable.
+    /// `config approve`: committed, or possibly committed, but not active; the service is Unavailable. `replace`, `rm`,
+    /// `login`: the change committed, but the config check after it left the service Unavailable.
     CommittedNotActive = 12,
     /// The command is not allowed in the service's current state; the message names the state. `export` needs Ready and
     /// `import` needs Locked.

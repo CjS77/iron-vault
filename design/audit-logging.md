@@ -668,7 +668,7 @@ completed approval ([§12](iron-vault-specification.md#12-configuration-approval
 | `config.approval-failed` | WARN | the transaction failed after its reservation and before its commit | `version` (consumed), `config_digest`, `step`, `error_kind` |
 | `config.commit-uncertain` | WARN | step 5's rename of `approval.age` landed, but its directory fsync failed | `version`, `error_kind` |
 | `config.approval-completed` | INFO | the commit is durable | `version`, `config_digest`, `summary`, `approver_id`, `approver_label` |
-| `config.activation-failed` | WARN | the config check after a committed approval failed, or an uncertain commit could not be settled | `version`, `unavailable_reason`, `detail` |
+| `config.activation-failed` | WARN | the config check after a committed approval failed, an uncertain commit could not be settled, or the blocking task of the commit and publish ended without a result, so `version` may not be committed | `version`, `unavailable_reason`, `detail` |
 | `config.check-failed` | WARN | any config check failed | `unavailable_reason`, `failure`, `detail`; `log_destination` when the log destination failed |
 | `config.reload-failed` | WARN | the config check of a SIGHUP reload failed | `committed_version`, `unavailable_reason`, `detail` |
 | `config.recovery-published` | WARN | a config check finished publishing a committed transaction | `version`, `renames` |
