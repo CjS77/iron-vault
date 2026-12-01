@@ -4,11 +4,12 @@
 //!
 //! Requests race on one route, two callers share one route's bucket, and an approval narrows a route while requests run.
 //! A recording upstream shows what left the service: each request target carries an index, so every recorded request is
-//! matched to the request the test sent and to the answer that caller got. A config with a touch route goes through
-//! `config approve` and through a start; it is refused when read, and its route never reaches the upstream.
+//! matched to the request the test sent and to the answer that caller got. A reload gives a route no fresh burst. A
+//! config with a touch route goes through `config approve` and through a start; it is refused when read, and its route
+//! never reaches the upstream.
 //!
-//! The first two tests serve a snapshot from [`Proxy`], whose buckets start full; the last three run the service from
-//! [`Fixture`], whose buckets start empty at each config check, as a real service's do.
+//! The first two tests serve a snapshot from [`Proxy`], whose buckets start full; the last four run the service from
+//! [`Fixture`], whose buckets start empty each time it becomes Ready, as a real service's do.
 
 use crate::common;
 
@@ -16,12 +17,15 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use common::approval_harness::{APPROVAL_PASSPHRASE, Fixture, approve, get, identity, send_request, state_dir_lock, versions};
 use common::mock_upstream::{MockUpstream, Reply, TestCa};
 use common::proxy_harness::{CallerRequest, Credential, Proxy, Response, Setup, TOKEN_BYTES, TOKEN_HEADER, Via, token_hash};
 use iron_vault::admin::protocol::{AdminResponse, ErrorCode};
+use iron_vault::service_context::ServiceContext;
 use iron_vault::service_state::{FailureReason, ServiceState};
+use iron_vault::serving_snapshot::{Admission, ServingSnapshot};
 use iron_vault_kinds::CredentialMaterial;
 use iron_vault_store::{OsFs, Vault};
 
@@ -227,8 +231,8 @@ async fn two_callers_on_one_route_share_its_bucket() {
     assert_eq!(upstream.requests().len(), SHARED_BURST);
 }
 
-/// A route the reload test never narrows: its bucket refills one token an hour, so a burst it held could only have come
-/// from the config check that built it.
+/// A route no test narrows: its bucket refills one token an hour, so a burst it held soon after the service became Ready
+/// could only be one it started with.
 const METERED: &str = "{ requests = 1, per_seconds = 3600, burst = 5 }";
 
 /// The reload test's config: the token caller granted `api`, with `methods` and `paths`, and `metered`.
@@ -269,7 +273,7 @@ struct Sent {
 /// The statuses a reload case may get, sent `after` the approval returned or before it.
 ///
 /// After it, only the new policy answers. Before it, the old policy, the admission pause's `503` or the new policy may:
-/// the narrowing approval builds the `api` bucket empty, so a request admitted just after the pause may get `429`. A
+/// the `api` bucket is empty when the narrowing approval ends in Ready, so a request admitted just after the pause may get `429`. A
 /// case both policies forbid is refused at authorization, which runs before the charge, so it is never `200` or `429`.
 fn permitted(case: Case, after: bool) -> &'static [u16] {
     match (after, case == NEW_ALLOWS, case == BOTH_FORBID) {
@@ -382,6 +386,54 @@ async fn an_approval_that_narrows_a_route_while_requests_run_admits_nothing_the_
         "a fresh burst after the narrowing approval"
     );
     assert!(recorded.iter().all(|line| !line.contains("/meter")), "{recorded:?}");
+}
+
+fn serving(service: &ServiceContext) -> Arc<ServingSnapshot> {
+    match service.holder().load() {
+        Admission::Serve(snapshot) => snapshot,
+        Admission::Refuse(reason) => panic!("expected a snapshot, got a refusal: {reason:?}"),
+    }
+}
+
+/// How many of ten charges on `snapshot`'s `metered` route pass at `now`.
+fn metered_charges(snapshot: &ServingSnapshot, now: Instant) -> usize {
+    let (caller, route) = ("agent".parse().unwrap(), "metered".parse().unwrap());
+    (0..10).filter(|_| snapshot.limiter().charge(&caller, &route, now).is_ok()).count()
+}
+
+/// The configuration reference: "Neither a restart nor a reload ever hands out a fresh burst." A reload leaves `metered`
+/// with an empty bucket, which refills one token an hour from there, although the bucket it replaces could have filled
+/// to the burst. The charges name their instants, so the test waits for no refill.
+#[tokio::test]
+async fn a_reload_hands_out_no_fresh_burst() {
+    const TOKEN_PERIOD: Duration = Duration::from_secs(3600);
+    let fixture = Fixture::new().await;
+    let service = fixture.ready().await;
+    let config = reload_config(&fixture, r#"["GET"]"#, r#"["/a/**"]"#);
+    let approved = approve(&service, &config, &["yes", APPROVAL_PASSPHRASE]).await;
+    assert!(
+        matches!(approved.response, AdminResponse::ConfigApprove(_)),
+        "{:?}",
+        approved.response
+    );
+    assert_eq!(metered_charges(&serving(&service), Instant::now() + 5 * TOKEN_PERIOD), 5);
+
+    let reloading = Instant::now();
+    assert_eq!(service.reload().await, Ok(ServiceState::Ready));
+    let ready = Instant::now();
+
+    let metered = CallerRequest::get("/metered/meter").signed(Via::Unix);
+    let refused = send_request(&fixture.socket(), &metered).await;
+    let wait: u64 = refused.header("retry-after").unwrap().parse().unwrap();
+    assert_eq!(refused.status, 429);
+    assert!(
+        (3600 - reloading.elapsed().as_secs()..=3600).contains(&wait),
+        "the retry time is {wait} s"
+    );
+    assert!(fixture.upstream().requests().is_empty());
+    let snapshot = serving(&service);
+    assert_eq!(metered_charges(&snapshot, reloading + TOKEN_PERIOD - Duration::from_nanos(1)), 0);
+    assert_eq!(metered_charges(&snapshot, ready + TOKEN_PERIOD), 1);
 }
 
 /// The fixture's own config, with the route `gated` beside `fx`, which requires touch confirmation.

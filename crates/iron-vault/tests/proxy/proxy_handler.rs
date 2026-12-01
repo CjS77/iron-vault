@@ -282,11 +282,15 @@ async fn a_route_whose_pinned_ca_did_not_load_is_503_and_reaches_no_upstream() {
     assert_eq!(upstream.requests().len(), 1);
 }
 
-/// The proxy's [`Setup`] for the `fx` route with a 30-second request timeout and these extra `[limits]`.
+/// The proxy's [`Setup`] for the `fx` route with a 30-second request timeout and these extra `[limits]`. The route's rate
+/// is high, because a snapshot served in place of the running one starts with an empty bucket.
 fn setup_with_limits<'a>(ca: &'a TestCa, port: u16, limits: &'static str) -> Setup<'a> {
     Setup {
         ca,
-        callers_and_routes: callers_and_routes(port),
+        callers_and_routes: callers_and_routes(port).replace(
+            "{ requests = 60, per_seconds = 60, burst = 10 }",
+            "{ requests = 100000, per_seconds = 1, burst = 100000 }",
+        ),
         credentials: vec![Credential {
             name: "fx_key",
             material: CredentialMaterial::Static { key: SECRET.into() },

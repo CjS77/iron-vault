@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::Instant;
 
 use iron_vault_kinds::CredentialMaterial;
 use iron_vault_policy::{AccountDirectory, AccountName, CatalogEntry, CredentialCatalog, ParsedConfig, Port, ValidatedConfig, activate};
@@ -130,6 +129,49 @@ fn served(holder: &SnapshotHolder) -> Arc<ServingSnapshot> {
         Admission::Serve(snapshot) => snapshot,
         Admission::Refuse(reason) => panic!("expected a snapshot, got a refusal: {reason:?}"),
     }
+}
+
+/// How many of 20 charges on `snapshot`'s `fx` route pass at `now`. Its bucket refills one token a second, up to 10.
+fn charges(snapshot: &ServingSnapshot, now: Instant) -> usize {
+    let caller = "agent".parse().unwrap();
+    let charge = |_: &usize| snapshot.limiter().charge(&caller, &route("fx"), now).is_ok();
+    (0..20).filter(charge).count()
+}
+
+/// Serves a second snapshot with `serve` while a request runs on the first.
+///
+/// The charges name their instants, so no result depends on how long a step takes. Both limiters are built before the
+/// second snapshot is served, so only one that restarts then is at least a nanosecond short of its first token.
+fn assert_buckets_start_at(serve: impl FnOnce(&SnapshotHolder, ServingSnapshot)) {
+    let (first, second) = (Scratch::new(), Scratch::new());
+    let holder = SnapshotHolder::new(snapshot(&first, "fx").unwrap());
+    let in_flight = served(&holder);
+    let next = snapshot(&second, "fx").unwrap();
+    let serving = Instant::now();
+
+    serve(&holder, next);
+
+    let current = served(&holder);
+    let short_of_a_token = serving + Duration::from_secs(1) - Duration::from_nanos(1);
+    assert_eq!(
+        charges(&current, short_of_a_token),
+        0,
+        "the new snapshot's bucket started before it was served"
+    );
+    assert_ne!(charges(&in_flight, short_of_a_token), 0, "the old snapshot's bucket was restarted");
+    let full = Instant::now() + Duration::from_secs(60);
+    assert_eq!(charges(&in_flight, full), 10);
+    assert_eq!(
+        charges(&current, full),
+        10,
+        "a charge on the old snapshot took the new one's tokens"
+    );
+}
+
+#[test]
+fn every_serve_restarts_the_new_snapshots_buckets_and_not_the_old_ones() {
+    assert_buckets_start_at(|holder, next| holder.serve(next));
+    assert_buckets_start_at(|holder, next| holder.pause().resume(next));
 }
 
 fn refused(holder: &SnapshotHolder) -> Option<UnavailableReason> {

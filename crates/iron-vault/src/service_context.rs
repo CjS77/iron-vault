@@ -1052,7 +1052,8 @@ impl<F: StoreFs + Send + Sync + 'static> Settler<F> {
 
     /// Checking to Ready: the log switch when the check opened a new destination, the listener rebuild, then the
     /// snapshot, then the state. The switch comes first, so every record of the activation is in the new destination.
-    /// A refresh writes account records with the kept identity, the one the check opened the vault with.
+    /// A refresh writes account records with the kept identity, the one the check opened the vault with. The holder
+    /// empties the rate limit buckets as it serves the snapshot, so neither the check nor the rebuild earns a token.
     ///
     /// Returns a [`CheckFailure`], with the service still in Checking and nothing served, when the listener rebuild ended
     /// without a result. Every listener is then closed, so `status` reports each verified one as not open.

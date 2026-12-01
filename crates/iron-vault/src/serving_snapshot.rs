@@ -24,7 +24,7 @@
 use std::collections::VecDeque;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, PoisonError, RwLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use iron_vault_kinds::CredentialMaterial;
 use iron_vault_policy::{ActivePolicy, CatalogEntry, CredentialCatalog, CredentialName, RateLimiter, RouteName, UnavailableCause};
@@ -40,8 +40,9 @@ use crate::upstream::clients::UpstreamClients;
 
 /// The active policy, the vault's healthy records, the upstream clients and the rate limiter for one activation.
 ///
-/// Immutable once built: there is no way to change any part, so a reload builds a new snapshot instead. `Debug`
-/// delegates to the vault's, which shows credential names and never material.
+/// Once served, no part of it can be replaced, so a reload builds a new snapshot instead. Just before, the holder ties
+/// it to its epoch and restarts its rate limiter. `Debug` delegates to the vault's, which shows credential names and
+/// never material.
 #[derive(Debug)]
 pub struct ServingSnapshot {
     policy: ActivePolicy,
@@ -408,23 +409,48 @@ struct Held {
     served: VecDeque<oneshot::Receiver<()>>,
 }
 
+impl Held {
+    /// Refuses with `reason`, in an epoch that has served nothing.
+    fn refusing(reason: UnavailableReason) -> Self {
+        Self {
+            admission: Admission::Refuse(reason),
+            epoch: CancellationToken::new(),
+            slots: None,
+            served: VecDeque::new(),
+        }
+    }
+
+    /// Ties `snapshot` to the epoch, for the caller to serve. If it is the epoch's first, the epoch's token slots write
+    /// through `writer`.
+    fn adopt(&mut self, snapshot: ServingSnapshot, writer: Option<Arc<dyn AccountWriter>>) -> ServingSnapshot {
+        let slots = self
+            .slots
+            .get_or_insert_with(|| Arc::new(writer.map_or_else(TokenSlots::new, TokenSlots::with_writer)));
+        let (snapshot, dropped) = snapshot.in_epoch(&self.epoch, slots);
+        // A receiver whose sender is gone is a snapshot already dropped; forget it so the list does not grow.
+        self.served
+            .retain_mut(|served| matches!(served.try_recv(), Err(oneshot::error::TryRecvError::Empty)));
+        self.served.push_back(dropped);
+        snapshot
+    }
+}
+
 impl SnapshotHolder {
-    /// Creates a holder that serves `snapshot`.
+    /// Creates a holder that serves `snapshot`, with its rate limit buckets as they were built. The service starts from
+    /// [`refusing`](Self::refusing) instead; only tests start from a snapshot, some with buckets that are already full.
     pub fn new(snapshot: ServingSnapshot) -> Self {
-        let holder = Self::refusing(UnavailableReason::Checking);
-        holder.serve(snapshot);
-        holder
+        let mut held = Held::refusing(UnavailableReason::Checking);
+        let snapshot = held.adopt(snapshot, None);
+        held.admission = Admission::Serve(Arc::new(snapshot));
+        Self {
+            current: RwLock::new(held),
+        }
     }
 
     /// Creates a holder that refuses with `reason` until a snapshot is served, for a service that has none yet.
     pub fn refusing(reason: UnavailableReason) -> Self {
         Self {
-            current: RwLock::new(Held {
-                admission: Admission::Refuse(reason),
-                epoch: CancellationToken::new(),
-                slots: None,
-                served: VecDeque::new(),
-            }),
+            current: RwLock::new(Held::refusing(reason)),
         }
     }
 
@@ -436,6 +462,7 @@ impl SnapshotHolder {
     }
 
     /// Makes `snapshot` the one every later [`load`](Self::load) returns; requests holding the old one finish on it.
+    /// Every rate limit bucket of `snapshot` starts empty now; a request on the old snapshot is charged to the old one's.
     /// The epoch's token slots have no writer if this serve starts it, so they never refresh a rotating account.
     pub fn serve(&self, snapshot: ServingSnapshot) {
         self.serve_in_epoch(snapshot, None);
@@ -463,16 +490,10 @@ impl SnapshotHolder {
 
     fn serve_in_epoch(&self, snapshot: ServingSnapshot, writer: Option<Arc<dyn AccountWriter>>) {
         let mut current = self.current.write().unwrap_or_else(PoisonError::into_inner);
-        let current = &mut *current;
-        let slots = current
-            .slots
-            .get_or_insert_with(|| Arc::new(writer.map_or_else(TokenSlots::new, TokenSlots::with_writer)));
-        let (snapshot, dropped) = snapshot.in_epoch(&current.epoch, slots);
-        // A receiver whose sender is gone is a snapshot already dropped; forget it so the list does not grow.
-        current
-            .served
-            .retain_mut(|served| matches!(served.try_recv(), Err(oneshot::error::TryRecvError::Empty)));
-        current.served.push_back(dropped);
+        let mut snapshot = current.adopt(snapshot, writer);
+        // Last, after everything that can wait for a lock, so no time before the snapshot is served earns a token. This
+        // is the clock the request handler charges by, and no request can load the snapshot until the guard drops.
+        snapshot.limiter.restart_at(Instant::now());
         current.admission = Admission::Serve(Arc::new(snapshot));
     }
 

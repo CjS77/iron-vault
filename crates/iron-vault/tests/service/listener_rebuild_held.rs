@@ -11,7 +11,7 @@ use crate::common;
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::sync::{Arc, mpsc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use common::WAIT;
 use common::approval_harness::{
@@ -24,7 +24,9 @@ use iron_vault::admin_file::read_hook;
 use iron_vault::listener_failure::{ListenerFailure, ListenerFailureReason};
 use iron_vault::service_context::{LockOutcome, ServiceContext};
 use iron_vault::service_state::{FailureReason, IllegalTransition, ServiceEvent, ServiceState};
+use iron_vault::serving_snapshot::Admission;
 use iron_vault::socket_activation::{AdoptedSocket, PassedSockets};
+use iron_vault_policy::ChargeError;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpStream, UnixStream};
 use tokio::sync::oneshot;
@@ -187,6 +189,38 @@ async fn a_held_tls_read_stops_neither_ping_nor_an_open_connection() {
     assert_served_on(&mut open).await;
     assert_served_on(&mut waiting).await;
     assert_eq!(protected.service.status().await.listener_failures, []);
+}
+
+/// "Every bucket starts empty each time the service becomes Ready" (configuration reference), so the time a held rebuild
+/// takes earns no tokens. `fx` refills a token every 10 µs, and the config check has built its limiter by the time the
+/// rebuild reads the key.
+///
+/// The charges name their instants, so the result depends on the order of events and not on how long they take. A bucket
+/// that starts after the release is at least a nanosecond short of a token at the first instant, however soon it starts;
+/// one that started before the release holds a token by then.
+#[tokio::test]
+async fn the_time_a_held_rebuild_takes_fills_no_bucket() {
+    const TOKEN_PERIOD: Duration = Duration::from_micros(10);
+    let protected = Protected::new("held-buckets").await;
+    let (reloading, release) = protected.held_reload().await;
+
+    let released = Instant::now();
+    release_read(release);
+    let settled = tokio::time::timeout(WAIT, reloading).await.unwrap().unwrap();
+
+    assert_eq!(settled, Ok(ServiceState::Ready));
+    let Admission::Serve(snapshot) = protected.service.holder().load() else {
+        panic!("a Ready service serves no snapshot");
+    };
+    let (caller, route) = ("agent".parse().unwrap(), "fx".parse().unwrap());
+    let first = snapshot
+        .limiter()
+        .charge(&caller, &route, released + TOKEN_PERIOD - Duration::from_nanos(1));
+    let Err(ChargeError::Limited(limited)) = first else {
+        panic!("the bucket filled before the service was Ready: {first:?}");
+    };
+    assert_eq!(limited.retry_after().as_secs(), 1);
+    assert_eq!(snapshot.limiter().charge(&caller, &route, Instant::now() + TOKEN_PERIOD), Ok(()));
 }
 
 /// The task that settles the reload owns the listeners and the passed sockets, so they outlive its caller: `spare`,
