@@ -44,12 +44,17 @@ fn callers_and_routes(port: u16) -> String {
 }
 
 async fn start(ca: &TestCa, port: u16, request_timeout_secs: u64) -> Proxy {
+    start_with_key(ca, port, request_timeout_secs, SECRET).await
+}
+
+/// As [`start`], with `key` as the stored `fx_key`.
+async fn start_with_key(ca: &TestCa, port: u16, request_timeout_secs: u64, key: &str) -> Proxy {
     Proxy::start(Setup {
         ca,
         callers_and_routes: callers_and_routes(port),
         credentials: vec![Credential {
             name: "fx_key",
-            material: CredentialMaterial::Static { key: SECRET.into() },
+            material: CredentialMaterial::Static { key: key.into() },
             port,
         }],
         tcp: false,
@@ -156,6 +161,27 @@ async fn pipeline_refusals_name_the_reason_and_what_was_known_by_then() {
         assert_eq!(identity(&event), who, "{reason}: {event}");
         log.clear();
     }
+    assert!(upstream.requests().is_empty());
+}
+
+#[tokio::test]
+async fn a_non_ascii_key_on_a_header_route_is_an_unusable_credential_and_not_a_defect() {
+    let (_guard, log) = capture();
+    let ca = TestCa::new("proxy test CA");
+    let upstream = MockUpstream::start(&ca, Reply::Stall).await;
+    let proxy = start_with_key(&ca, upstream.port(), 30, "QZJW\u{e9}XKVQ").await;
+
+    let response = proxy.get("/fx/latest").await;
+
+    assert_eq!((response.status, response.body.as_str()), (503, "service unavailable"));
+    let event = log.the_request_event().await;
+    assert_failure(&event, 503, "credential_unusable");
+    assert_eq!(identity(&event), [Some("agent"), Some("fx"), Some("fx_key"), Some("localhost")]);
+    assert!(log.audit_events("request.defect").is_empty());
+    let text = log.text();
+    ["QZJW", "\u{e9}", "XKVQ"]
+        .iter()
+        .for_each(|part| assert!(!text.contains(part), "{part} reached the log: {text}"));
     assert!(upstream.requests().is_empty());
 }
 

@@ -23,7 +23,7 @@
 //! | No route matches the path | `404` |
 //! | The caller may not make this request on the route that matches | `403` |
 //! | Rate limit exhausted | `429` with `Retry-After` |
-//! | Route unavailable, credential needs login, no access token now, no healthy record, the kind cannot fill the slot | `503` |
+//! | Route unavailable, credential needs login, no access token now, no healthy record, a kind failed | `503` |
 //! | A service defect: a charge for a route or caller the limiter does not know, a construction defect, a final-check failure | `500` |
 //!
 //! [s15]: ../../../../design/iron-vault-specification.md#15-service-states-and-errors

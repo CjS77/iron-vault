@@ -18,13 +18,17 @@ const KIND: &str = "static";
 /// Returns the stored key as the slot value, with its scrub patterns.
 ///
 /// Fails with [`KindError::SlotMismatch`] for a `basic` slot, which needs a username and password that a `static` key
-/// does not have.
+/// does not have, and with [`KindError::NonAsciiHeaderValue`] for a header slot when the key is not ASCII. A query slot
+/// takes such a key, since its value is percent-encoded.
 pub(crate) fn resolve(key: &SecretString, slot: &Slot, _request: &AuthorizedRequest) -> Result<Resolution, KindError> {
     if matches!(slot, Slot::Basic) {
         return Err(KindError::SlotMismatch {
             kind: KIND,
             slot: slot_kind(slot),
         });
+    }
+    if matches!(slot, Slot::Header(_)) && !key.expose_secret().is_ascii() {
+        return Err(KindError::NonAsciiHeaderValue);
     }
     let value = SlotValue::new(SecretString::from(key.expose_secret()))?;
     let mut patterns = ScrubPatterns::default();

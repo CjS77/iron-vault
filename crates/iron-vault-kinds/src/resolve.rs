@@ -46,6 +46,10 @@ pub enum KindError {
     /// value.
     #[error(transparent)]
     InvalidBasic(#[from] BasicCredentialError),
+    /// A `static` key on a header slot is not ASCII. Upstreams read a header value's bytes as ASCII or Latin-1, so the
+    /// key would reach them as a different credential.
+    #[error("a static key that is not ASCII cannot fill a header slot")]
+    NonAsciiHeaderValue,
     /// An OAuth account record was handed an access token issued for another record.
     #[error("the access token was issued for another credential record")]
     ForeignToken,
@@ -89,8 +93,9 @@ impl Resolution {
 /// `static` and `basic` kinds ignore it, but a signing kind needs the final method and path.
 ///
 /// Fails with [`KindError::SlotMismatch`] when the kind cannot fill this slot, which an OAuth client record never can,
-/// with [`KindError::NeedsAccessToken`] for an OAuth account record, and with a validation error when the stored fields
-/// cannot form a slot value.
+/// with [`KindError::NeedsAccessToken`] for an OAuth account record, with [`KindError::NonAsciiHeaderValue`] for a
+/// `static` key that is not ASCII on a header slot, and with a validation error when the stored fields cannot form a
+/// slot value.
 pub fn resolve(material: &CredentialMaterial, slot: &Slot, request: &AuthorizedRequest) -> Result<Resolution, KindError> {
     match material {
         CredentialMaterial::Static { key } => static_kind::resolve(key, slot, request),
@@ -309,6 +314,25 @@ rate_limit = { requests = 60, per_seconds = 60, burst = 10 }
         [&b"a/b+c=d"[..], b"a%2Fb%2Bc%3Dd", b"a%2fb%2bc%3dd", b"YS9iK2M9ZA==", b"YS9iK2M9ZA"]
             .iter()
             .for_each(|expected| assert!(found.contains(expected), "{expected:?}"));
+    }
+
+    #[test]
+    fn non_ascii_key_on_a_header_slot_is_refused_without_showing_the_key() {
+        ["QZJW\u{e9}XKVQ", "k\u{e9}y", "k\u{2028}y"].iter().for_each(|key| {
+            let err = resolve_on("/brave/x", key).unwrap_err();
+            assert_eq!(err, KindError::NonAsciiHeaderValue);
+            assert_eq!(err.to_string(), "a static key that is not ASCII cannot fill a header slot");
+            assert_eq!(format!("{err:?}"), "NonAsciiHeaderValue");
+        });
+    }
+
+    #[test]
+    fn non_ascii_key_on_a_query_slot_resolves_with_every_scrub_form() {
+        let resolution = resolve_on("/fx/latest", "k\u{e9}y").unwrap();
+        assert_eq!(resolution.value().expose_secret(), "k\u{e9}y");
+        let found: BTreeSet<&[u8]> = resolution.patterns().iter().collect();
+        let expected = ["k\u{e9}y", "k%C3%A9y", "k%c3%a9y", "a8OpeQ==", "a8OpeQ"];
+        assert_eq!(found, expected.iter().map(|form| form.as_bytes()).collect());
     }
 
     #[test]
