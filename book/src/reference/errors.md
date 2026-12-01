@@ -65,24 +65,26 @@ These can happen on any command.
 
 This is about the new recovery key that the failed run showed.
 
-- **Discard it** if the message says that it opens nothing, except in the next case.
-- **Keep it, even though the message says to discard it,** if `init` failed at step 9 or `import` at step 10 and
-  `init.unfinished` or `import.unfinished` is gone. The message then usually says
-  `cannot remove state file init.unfinished: it does not exist`, or the same for `import.unfinished`. A vault that this
-  key opens may exist.
-- **Keep it** if the message says to keep it, or if the command ended after you typed `yes` without saying whether it
-  worked.
+- **Discard it** if the command ended before you gave `yes` (typed or on stdin), or if the message says that it opens
+  nothing, except in the next case.
+- **Keep it, even though the message says to discard it,** if `init` failed at step 9 or `import` at step 10, unless you
+  know that `init.unfinished` or `import.unfinished` is still in the state directory. If the message says
+  `cannot remove state file init.unfinished: it does not exist`, or the same for `import.unfinished`, the file was not
+  found, so keep the key. With any other error, keep the key if you can't tell. A vault that this key opens may exist.
+- **Keep it** if the message says to keep it, or if the command ended after you gave `yes` (typed or on stdin) without
+  saying whether it worked.
 
 To find out whether a key you kept works, run the same command again:
 
-- **It finishes and has shown a new recovery key:** discard the kept key. Keep both keys until then, because a run that
+- **It succeeds, with a new recovery key:** discard the kept key. Keep both keys until then, because a run that
   has shown a new key can still be refused. If that run says that its recovery key opens nothing, it means its own new
   key, not the kept one.
 - **`busy`:** another command is running, perhaps the first run. Wait a few seconds and try again.
 - **`already-initialized`, and the message says that the vault is Initialized:** a vault exists, but your key may not
   open it. While the service is Locked or Ready, run `iron-vault recovery check`, and rely on the key only if it passes.
-  `recovery-check-failed` means that the key could not be shown to open this vault, which a damaged file can also
-  cause. After any other error the key was not judged, so keep it.
+  `recovery-check-failed` means that the key could not be shown to open this vault. Don't rely on the key then, but keep
+  it until another recovery key passes the check, because a damaged file can also cause this answer. After any other
+  error the key was not judged, so keep it.
 - **`already-initialized`, and the message says Unrecognized:** nothing was changed and the key is not confirmed. Keep
   it.
 - **Anything else** tells you nothing about the kept key. Keep it.
