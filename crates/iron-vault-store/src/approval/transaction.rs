@@ -39,6 +39,7 @@
 pub(super) mod tests;
 
 use std::fmt;
+use std::ops::DerefMut;
 
 use thiserror::Error;
 
@@ -224,38 +225,40 @@ impl PendingConfig {
     /// ([`ReservedApproval::version`]), so a signing failure, or a signer that waits for the owner, comes after it
     /// in the log ([spec §12](../../../../design/iron-vault-specification.md#12-configuration-approval-and-reload)).
     ///
-    /// The `&mut` borrow of `state` lasts until the approval is committed or dropped, so approvals run one at a time.
-    /// On failure it removes the pending config and any staged approval. A reservation whose directory fsync failed
+    /// `state` is an exclusive handle on the approval state: a `&mut` borrow, or an owned one such as a mutex guard, with
+    /// which each step can run in a task of its own. It is held until the approval is committed or dropped, so approvals
+    /// run one at a time. On failure it removes the pending config and any staged approval. A reservation whose directory fsync failed
     /// leaves its version consumed.
-    pub fn reserve<'s, F: StoreFs>(
+    pub fn reserve<F: StoreFs, H: DerefMut<Target = ApprovalState>>(
         self,
         storage: &ApprovalStorage<'_, F>,
-        state: &'s mut ApprovalState,
-    ) -> Result<ReservedApproval<'s>, ApprovalError> {
-        let version = reserve(storage, state)?;
+        mut state: H,
+    ) -> Result<ReservedApproval<H>, ApprovalError> {
+        let version = reserve(storage, &mut state)?;
         let payload = ApprovalPayload::new(state.vault_id(), version, self.digest);
         Ok(ReservedApproval { state, payload })
     }
 
     /// Steps 2 to 4 in one call, for callers with nothing to record between the reservation and the signature.
-    pub fn prepare<'s, F: StoreFs, S: ApprovalSigner>(
+    pub fn prepare<F: StoreFs, H: DerefMut<Target = ApprovalState>, S: ApprovalSigner>(
         self,
         storage: &ApprovalStorage<'_, F>,
-        state: &'s mut ApprovalState,
+        state: H,
         signer: S,
-    ) -> Result<PreparedApproval<'s>, ApprovalError> {
+    ) -> Result<PreparedApproval<H>, ApprovalError> {
         self.reserve(storage, state)?.sign(storage, signer)
     }
 }
 
-/// Step 2 done: the version is durably reserved, and nothing is signed or staged yet.
+/// Step 2 done: the version is durably reserved, and nothing is signed or staged yet. `H` is the handle on the approval
+/// state that [`PendingConfig::reserve`] took.
 #[derive(Debug)]
-pub struct ReservedApproval<'s> {
-    state: &'s mut ApprovalState,
+pub struct ReservedApproval<H> {
+    state: H,
     payload: ApprovalPayload,
 }
 
-impl<'s> ReservedApproval<'s> {
+impl<H: DerefMut<Target = ApprovalState>> ReservedApproval<H> {
     /// The reserved version. It stays consumed even if a later step fails.
     pub fn version(&self) -> ApprovalVersion {
         self.payload.version()
@@ -279,24 +282,24 @@ impl<'s> ReservedApproval<'s> {
         self,
         storage: &ApprovalStorage<'_, F>,
         signer: S,
-    ) -> Result<PreparedApproval<'s>, ApprovalError> {
+    ) -> Result<PreparedApproval<H>, ApprovalError> {
         let Self { state, payload } = self;
         let version = payload.version();
-        let envelope = sign(state, &payload, signer).map_err(|e| fail(storage, ApprovalStep::Sign, Some(version), e))?;
+        let envelope = sign(&state, &payload, signer).map_err(|e| fail(storage, ApprovalStep::Sign, Some(version), e))?;
         write_staged(storage.config_dir, storage.fs, &envelope).map_err(|e| fail(storage, ApprovalStep::Stage, Some(version), e.into()))?;
         Ok(PreparedApproval { state, payload })
     }
 }
 
 /// Steps 1 to 4 done: the pending config and its staged approval are durable, and the version is reserved but not
-/// committed. Requests see no change until [`commit`](Self::commit).
+/// committed. Requests see no change until [`commit`](Self::commit). `H` is the handle the [`ReservedApproval`] held.
 #[derive(Debug)]
-pub struct PreparedApproval<'s> {
-    state: &'s mut ApprovalState,
+pub struct PreparedApproval<H> {
+    state: H,
     payload: ApprovalPayload,
 }
 
-impl PreparedApproval<'_> {
+impl<H: DerefMut<Target = ApprovalState>> PreparedApproval<H> {
     /// The reserved version this approval commits.
     pub fn version(&self) -> ApprovalVersion {
         self.payload.version()
@@ -316,12 +319,12 @@ impl PreparedApproval<'_> {
     /// is the durable record of the approval. The read-back proves the renames landed: a pair that is not in place, or
     /// does not verify, fails at [`ApprovalStep::Publish`] with the version committed.
     pub fn commit<F: StoreFs>(
-        self,
+        mut self,
         storage: &ApprovalStorage<'_, F>,
         _paused: &impl AdmissionPaused,
     ) -> Result<CommittedApproval, ApprovalError> {
         let (version, digest) = (self.version(), self.digest());
-        let uncertain = commit(storage, &mut *self.state, version, digest)?;
+        let uncertain = commit(storage, &mut self.state, version, digest)?;
         let committed = |cause| ApprovalError {
             step: ApprovalStep::Publish,
             progress: ApprovalProgress::Committed(version),
@@ -331,7 +334,7 @@ impl PreparedApproval<'_> {
         publish_both(storage, version).map_err(|e| committed(e.into()))?;
         let read = |name| read_config_file(storage.config_dir, storage.fs, name).map_err(|e| committed(e.into()));
         let (config, envelope) = (read(ConfigFileName::Active)?, read(ConfigFileName::ActiveSignature)?);
-        let approval = verify_approval(self.state, &config, &envelope).map_err(|e| committed(ApprovalFailure::BadApproval(e)))?;
+        let approval = verify_approval(&self.state, &config, &envelope).map_err(|e| committed(ApprovalFailure::BadApproval(e)))?;
         Ok(CommittedApproval::new(approval, config.into_boxed_slice()).with_commit_uncertain(uncertain.map(|kind| *kind)))
     }
 }
