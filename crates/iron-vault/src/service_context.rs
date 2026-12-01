@@ -13,7 +13,7 @@
 //!                       1. takes the service-wide lock     one approval, vault write or config check at a time
 //!                       2. takes the context's mutex       state, vault identity, open vault, listeners
 //!                       3. moves the state through next()  only the transitions the spec §15 diagram draws
-//!                       4. runs scrypt or the config check on the blocking pool, under both locks
+//!                       4. runs scrypt, an approval's writes or the config check on the blocking pool, under both locks
 //!                       5. stores the new state's admission ──────┐
 //!                                                                 ↓
 //!   request listener ──→ loads its admission once ──────→ SnapshotHolder ──→ Serve(snapshot) or Refuse(reason): 503
@@ -23,8 +23,9 @@
 //! without a new unlock, and an Unavailable service holds the one key and none of the decrypted credential records.
 //!
 //! Every change takes one async mutex and goes through [`next`], so no two changes interleave and none makes a
-//! transition the diagram lacks. Scrypt, the config check and the listener rebuild run on the blocking pool with the
-//! mutex held, so the runtime thread stays free to answer requests with `503`, serve other admin commands and handle
+//! transition the diagram lacks. Scrypt, the config check, the listener rebuild and an approval's writes (the
+//! reservation, the stage, then the commit with its publish) run on the blocking pool with the mutex held, so the
+//! runtime thread stays free to answer requests (with `503` outside Ready), serve other admin commands and handle
 //! signals. During the rebuild only connections already open are answered. A new one waits in the backlog of a socket
 //! that is still open, and can be refused while a listener is closed and bound again. An approval's step 1, and the
 //! check of which approvers can be asked, run there without the mutex while their command holds the service-wide lock,

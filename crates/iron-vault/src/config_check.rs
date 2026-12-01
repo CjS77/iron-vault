@@ -18,8 +18,13 @@
 //! a step of Checking that ends without a result:
 //!   this check                                       CheckFailure::Interrupted     recovery needed
 //!   the listener rebuild, after this check passed    CheckFailure::Interrupted     recovery needed
-//!   an approval's commit, or any other step          CheckFailure::Interrupted     recovery needed
+//!   any other step of the task that runs Checking    CheckFailure::Interrupted     recovery needed
 //! ```
+//!
+//! During an approval, the task that runs Checking is the transaction's task. The blocking task of the approval's commit
+//! and publish is not one of these steps: when only that task is lost, the transaction's task reports
+//! [`ActivationCause::CommitInterrupted`](crate::audit::ActivationCause::CommitInterrupted), also recovery needed, and no
+//! [`CheckFailure`].
 //!
 //! The check recovers any committed transaction, parses, validates and activates the config the recovered pair holds,
 //! and builds one [`ServingSnapshot`]. Any failure is a [`CheckFailure`] that names the safe state that follows and
@@ -169,11 +174,12 @@ pub enum CheckFailure {
     /// cannot be opened or verified.
     #[error("policy invalid: config invalid")]
     Config(InvalidConfig),
-    /// A step of Checking ended without a result: its task panicked, or the runtime is shutting down. The step is an
-    /// approval's commit, the config check, or the entry to Ready after a passed check, which includes the listener
-    /// rebuild. The service fails closed. The vault may be sound, so the status says to start again, not to recover it.
-    /// It says to restart because that works after every cause: systemd passes its sockets only at startup, so a lock
-    /// and an unlock cannot bring back those a crashed rebuild closed.
+    /// A step of Checking ended without a result: its task panicked, or the runtime is shutting down. The step is the
+    /// config check, the listener rebuild after a passed check, or any other step of the task that runs Checking. In an
+    /// approval that is the transaction's task, not the blocking task of its commit and publish. The service fails
+    /// closed. The vault may be sound, so the status says to start again, not to recover it. It says to restart because
+    /// that works after every cause: systemd passes its sockets only at startup, so a lock and an unlock cannot bring
+    /// back those a crashed rebuild closed.
     #[error("recovery needed: a step of Checking ended without a result; restart the service, then unlock it if it is Locked")]
     Interrupted,
 }

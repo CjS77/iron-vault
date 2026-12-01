@@ -50,7 +50,7 @@ from Ready; it is not one of the five states.
 | Locked | no | `503` `locked` | `iron-vault unlock`, or `iron-vault init` if there is no vault yet. |
 | Checking | yes | `503` `checking` | Wait for the check to finish. |
 | Ready | yes | served | Nothing. |
-| Unavailable | yes, but no policy or records | `503` `policy invalid` or `503` `recovery needed` | Read `status` and the log's `config.check-failed`. For `policy invalid`, approve a good config. |
+| Unavailable | yes, but no policy or records | `503` `policy invalid` or `503` `recovery needed` | Read `status` and the log's `config.check-failed` or `config.activation-failed`. For `policy invalid`, approve a good config. |
 
 When the service starts, it opens the request listeners that the published `config.toml` names, without verifying its
 approval. Each time it becomes Ready, it first rebuilds them from the verified config. `lock`, a check and a failed
@@ -78,10 +78,16 @@ Unavailable has two reasons:
 - **policy invalid**: the config or its approval did not verify, or a verified config would not activate. A hand edit
   of the published config is the usual cause ([Tamper detection and recovery](../cookbook/tamper-detection.md)).
   Approving a good config moves the service through Checking to Ready.
-- **recovery needed**: the vault's shared state is damaged, a committed change could not be finished, or a step of
-  Checking crashed. The log's `remediation` field says what to do, except after a crash, when `config.check-failed` has
-  the `failure` `check_interrupted`. If the log says every request listener is closed, follow the steps above. Otherwise
-  restart the service, then run `iron-vault unlock` if it is Locked.
+- **recovery needed**: the vault's shared state is damaged, a config file cannot be read, a committed change could not
+  be finished, an approval's commit is uncertain, or a step of Checking crashed. Use the first of these that the log
+  has for this failure:
+    - `vault.shared-state-damaged` or `vault.state-dir-unreadable`: do what its `remediation` says.
+    - The `ERROR` record that says every request listener is closed: follow the steps above.
+    - `config.check-failed`: if its `failure` is `check_interrupted`, a step crashed. Otherwise fix what its `detail`
+      names. Then restart the service, and run `iron-vault unlock` if it is Locked.
+    - `config.activation-failed` with a `detail` that does not point to `config.check-failed`: the approval's commit is
+      uncertain, for example because the task writing it crashed, and no `config.check-failed` was written. Restart the
+      service, then run `iron-vault unlock` if it is Locked. The service recovers the version if it was committed.
 
 A damaged credential record is not a state. Only the routes that use it answer `503`, and the rest keep working.
 `status` lists it. The same goes for an OAuth account record that needs login or is unusable.
