@@ -596,6 +596,8 @@ on_both_profiles!(
     a_failed_owner_lock_write_still_locks_and_says_so,
     a_failed_owner_lock_removal_still_unlocks_and_says_so,
     a_lock_in_locked_writes_nothing,
+    a_failed_owner_lock_write_is_retried_by_unlock_then_lock,
+    a_failed_owner_lock_removal_is_retried_by_lock_then_unlock,
     init_removes_a_stale_owner_lock_so_the_new_vault_host_unlocks,
     reset_writes_the_owner_lock_before_the_discard,
     a_reset_whose_owner_lock_write_fails_still_completes,
@@ -816,6 +818,50 @@ async fn a_lock_in_locked_writes_nothing(profile: DeploymentProfile) {
 
     assert!(service.lock(DRAIN).await.is_err());
 
+    assert!(!owner_lock_exists(&fixture));
+}
+
+async fn a_failed_owner_lock_write_is_retried_by_unlock_then_lock(profile: DeploymentProfile) {
+    let fixture = Fixture::new().await;
+    let (secret, _) = with_host_key(&fixture);
+    let dir = HandoffDir::new();
+    let handoff = dir.write(&secret);
+    let fs = OwnerLockFs::failing_write();
+    let service = start_on(&fixture, profile, fs.clone());
+    assert_eq!(service.unlock_at_start(&handoff).await, ServiceState::Ready);
+    assert_eq!(service.lock(DRAIN).await, Ok(locked(LockOutcome::Cleared, false)));
+    fs.fail_write.store(false, Ordering::SeqCst);
+
+    assert!(service.lock(DRAIN).await.is_err(), "a Locked service refuses a second lock");
+    assert!(!owner_lock_exists(&fixture));
+    assert_eq!(service.unlock(passphrase()).await.unwrap().state, ServiceState::Ready);
+    assert!(!owner_lock_exists(&fixture), "unlock never writes the file");
+
+    assert_eq!(service.lock(DRAIN).await, Ok(locked(LockOutcome::Cleared, true)));
+    assert!(owner_lock_exists(&fixture));
+}
+
+async fn a_failed_owner_lock_removal_is_retried_by_lock_then_unlock(profile: DeploymentProfile) {
+    let fixture = Fixture::new().await;
+    with_host_key(&fixture);
+    let dir = HandoffDir::new();
+    fs::write(fixture.path("state").join(OWNER_LOCK), b"").unwrap();
+    let fs = OwnerLockFs::failing_removal();
+    let service = start_on(&fixture, profile, fs.clone());
+    assert_eq!(service.unlock_at_start(&dir.path()).await, ServiceState::Locked);
+    assert!(!service.unlock(passphrase()).await.unwrap().owner_lock_removed);
+    fs.fail_removal.store(false, Ordering::SeqCst);
+
+    assert_eq!(service.lock(DRAIN).await, Ok(locked(LockOutcome::Cleared, true)));
+    assert!(owner_lock_exists(&fixture));
+
+    assert_eq!(
+        service.unlock(passphrase()).await.unwrap(),
+        Unlocked {
+            state: ServiceState::Ready,
+            owner_lock_removed: true
+        }
+    );
     assert!(!owner_lock_exists(&fixture));
 }
 
