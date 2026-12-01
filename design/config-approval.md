@@ -572,8 +572,9 @@ The order is fixed, so the same two configs always give the same text:
    methods, path patterns, rate limit and confirmation.
 5. **Listeners**: added, removed or changed. [§5](iron-vault-specification.md#5-service-and-cli-separation-of-concerns) does not list them, but a listener moved to a non-loopback
    address changes who can reach the routes, so hiding it would mislead the owner
-   ([open question 14](#open-questions)). A listener the running service cannot bind is marked "takes effect after
-   restart" ([open question 2](#open-questions)).
+   ([open question 14](#open-questions)). The summary does not mark a listener that the running service cannot open:
+   when the service enters Ready, it logs that listener at WARN and `status` lists it
+   ([open question 2](#open-questions)).
 6. **Limits**: each operational limit that changed, old → new.
 7. **Logging**: the log destination, old → new, when `[logging] destination` changes, including a change to or from
    the default; a default is shown as `default`, not as the bootstrap destination it resolves to, so the text depends
@@ -584,8 +585,10 @@ The order is fixed, so the same two configs always give the same text:
 8. **Recovery**: the [recovery reminder](recovery.md#reminders) interval, old → new, when `[recovery] reminder_days`
    changes, a default shown as `default`, as for logging. A longer interval delays the owner's reminders, so it is
    shown like any other change.
-9. **Text only**: when the bytes differ but no section above has an entry, the line "no policy change; text changed"
-   (whitespace or comments), so the summary is never empty.
+9. **Text only**: when the two configs were diffed and none of items 2 to 8 has an entry, the line "no policy change;
+   text changed", so the summary is never empty. For example, only whitespace, comments or the order of keys or of a
+   route's methods changed. With no active config, the line follows "no active config" when the pending config
+   shows no difference from the empty config, even for the committed digest.
 10. **Same config**: when the service has an active config and the pending config's digest equals the committed one's,
     the service does not diff and prints only the line "no change; same config as version N", N being the committed
     version. The approval commits version N+1 over identical bytes, so the owner sees it only signs again, as when an
@@ -667,10 +670,10 @@ open, and takes its default until the owner decides.
    after restart" (`crates/iron-vault-policy/src/approval_summary.rs`). On entry to Ready the listener set is rebuilt
    from the verified config. But in a protected Linux install every TCP listener comes from socket activation
    ([§7](iron-vault-specification.md#7-caller-authentication-and-listeners)), so a running service cannot bind a TCP
-   listener that the new config adds. *Default:* the rebuild closes the sockets the new config no longer names and binds
-   or adopts what it can. A listener it cannot bind is logged at WARN and listed by `status` until a later approval
-   opens it or removes it, the service still enters Ready, and the approval summary marks that listener "takes effect
-   after restart".
+   listener that the new config adds. *Default, whose last point, the summary marker, the decision
+   replaces:* the rebuild closes the sockets the new config no longer names and binds or adopts what it can. A listener
+   it cannot bind is logged at WARN and listed by `status` until a later approval opens it or removes it, the service
+   still enters Ready, and the approval summary marks that listener "takes effect after restart".
 3. **The events an approval uses.** *Decided: default accepted (2026-11-09).* The
    [§15](iron-vault-specification.md#15-service-states-and-errors) diagram labels its one edge from Ready to Checking
    "explicit reload", and nothing else, and `ServiceEvent::Reload` is SIGHUP's. *Default:* a new event, such as

@@ -72,9 +72,9 @@ into `packaging/linux/man/` by a test that fails when the committed pages are ou
 
 `iron-vault-config(5)` describes the config file, pairing with `iron-vault-config(1)` as `crontab(5)` pairs with
 `crontab(1)`. It is hand-written, a summary of the [configuration reference](../book/src/reference/configuration.md)
-without its refusal messages. A test in `iron-vault-policy` fails when the page does not name, in bold, every key and
-enumerated value the parser accepts (read from the parser's own unknown-key refusals), or when its EXAMPLE section is
-not a valid config.
+without its refusal messages. Tests in `iron-vault-policy` fail when a key or value that the parser lists when it
+refuses one of their probes is not in bold somewhere on the page, or when its EXAMPLE section is not a valid config. No
+probe asks for some values, such as `basic`, `stdout` and the method names.
 | `/etc/iron-vault` | `iron-vault:iron-vault` | `0700` | `tmpfiles.d` | `ConfigDir`: a directory owned by the service account, mode exactly `0700` |
 | `/var/lib/iron-vault` | `iron-vault:iron-vault` | `0700` | `tmpfiles.d` | `StateDir`: a directory owned by the service account, mode exactly `0700` |
 | `/run/iron-vault` | `iron-vault:iron-vault` | `0711` | `tmpfiles.d` | `RuntimeDir`: a directory owned by the service account, writable by neither group nor others |
@@ -443,8 +443,9 @@ is still up starts the service again. A new TCP listener therefore needs the exi
 3. `sudo systemctl stop 'iron-vault-listener@*.socket' iron-vault.service`, then `sudo systemctl start` for every
    instance the listing showed, the new one included, then `sudo systemctl start iron-vault` and `sudo iron-vault
    unlock`. The started service holds all the sockets.
-4. Approve a config that names the listener. The approval can come before step 3, and its summary then marks the
-   listener as taking effect after restart ([config-approval.md](config-approval.md#open-questions), question 2).
+4. Approve a config that names the listener. The approval can come before step 3. Its summary does not mark the
+   listener. Each time the service enters Ready without that listener's socket, it logs the listener at WARN as not
+   open, and `status` lists it ([config-approval.md](config-approval.md#open-questions), question 2).
 
 The alternative was to keep the plain stop and start and tell the owner to repeat them if systemd refuses. That leaves
 the race open and hides it behind a retry. Stopping the sockets is deterministic, at the cost of freeing the existing
