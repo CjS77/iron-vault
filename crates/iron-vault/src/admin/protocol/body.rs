@@ -118,8 +118,9 @@ pub(super) fn encode_request(request: &AdminRequest) -> Result<Vec<u8>, FrameErr
     Ok(out)
 }
 
-/// Decodes a request body. The command is read first, so an unknown command is reported as unknown even when the
-/// arguments after it are malformed.
+/// Decodes a request body. The whole body must parse as fields, the first of them a command ID, before the command is
+/// matched; a body that does not is refused with that error. An unknown command is then reported as unknown, whatever
+/// fields follow it, because only a known command's arguments are checked.
 pub(super) fn decode_request(body: &[u8]) -> Result<AdminRequest, FrameError> {
     let fields = fields::parse(body)?;
     match read_u16(TAG_COMMAND, first(&fields, TAG_COMMAND)?)? {

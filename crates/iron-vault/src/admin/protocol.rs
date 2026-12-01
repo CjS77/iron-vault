@@ -1198,7 +1198,8 @@ pub enum FrameError {
     /// A text field is not UTF-8.
     #[error("admin frame field tag {0} is not UTF-8")]
     InvalidUtf8(u16),
-    /// The command ID is not one this version defines.
+    /// The command ID is not one this version defines, or a success body names a command without a result. It is
+    /// reported only for a body that parses as fields and starts with a command ID; any other body gives its own error.
     #[error("unknown admin command {0}")]
     UnknownCommand(u16),
     /// The error code is not one this version defines.
