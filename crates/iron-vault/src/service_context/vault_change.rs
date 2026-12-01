@@ -91,7 +91,7 @@ pub enum VaultChangeRefusal {
         /// The routes that use it, in route name order, each once.
         routes: Vec<RouteName>,
     },
-    /// The material breaks its kind's rules.
+    /// The material breaks its kind's rules, or its sealed record is too large to load again.
     #[error("the credential is invalid: {0}")]
     Invalid(String),
     /// The write failed before its commit point, or was refused before writing: the vault is unchanged.
@@ -263,6 +263,7 @@ fn change_failed(error: VaultError) -> Result<VaultChangeRefusal, String> {
     match error {
         VaultError::UnknownName(name) => Ok(VaultChangeRefusal::UnknownCredential(name)),
         VaultError::InvalidMaterial(error) => Ok(VaultChangeRefusal::Invalid(error.to_string())),
+        error @ VaultError::RecordTooLarge => Ok(VaultChangeRefusal::Invalid(error.to_string())),
         VaultError::CommitUncertain(error) => Err(error.to_string()),
         other => Ok(VaultChangeRefusal::Failed(other.to_string())),
     }
@@ -296,6 +297,7 @@ fn add_record(
         }
         Err(VaultError::NameTaken(name)) => Written::Refused(VaultChangeRefusal::NameTaken(name)),
         Err(VaultError::InvalidMaterial(error)) => Written::Refused(VaultChangeRefusal::Invalid(error.to_string())),
+        Err(error @ VaultError::RecordTooLarge) => Written::Refused(VaultChangeRefusal::Invalid(error.to_string())),
         Err(VaultError::CommitUncertain(_)) => match listed_after_reopen(locks, fs, identity, &name) {
             Some(Some(record_id)) => Written::AddedUncertain(record_id),
             Some(None) => Written::Refused(VaultChangeRefusal::Uncertain { present: Some(false) }),

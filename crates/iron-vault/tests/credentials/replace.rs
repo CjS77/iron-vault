@@ -226,6 +226,34 @@ async fn a_wrong_approval_passphrase_writes_nothing_and_asks_for_no_secret() {
 }
 
 #[tokio::test]
+async fn a_secret_too_large_to_load_again_is_refused_and_the_old_record_is_still_served() {
+    let logs = captured_logs();
+    let fixture = Fixture::new().await;
+    let service = fixture.ready().await;
+    let (id, before) = (record_id(&fixture), manifest_bytes(&fixture));
+    let large = format!("{NEW_SECRET}{}", "x".repeat(65_400));
+
+    let request = replace_request(&[upstream_origin(&fixture)]);
+    let exchanged = replace(&service, request, &[APPROVAL_PASSPHRASE, &large]).await;
+
+    let AdminResponse::Error { code, message } = &exchanged.response else {
+        panic!("expected a refusal, got {:?}", exchanged.response);
+    };
+    assert_eq!(*code, ErrorCode::CredentialInvalid);
+    assert_eq!(
+        message,
+        "the credential is invalid: the credential record is too large to store: sealed, it is over 64 KiB"
+    );
+    assert_eq!(manifest_bytes(&fixture), before);
+    assert!(fixture.record_file(&id).is_some(), "the old record file is still there");
+    assert_eq!(service.state().await, ServiceState::Ready);
+    assert_eq!(get(&fixture, "fx").await.status, 200);
+    let last = fixture.upstream().requests().pop().unwrap();
+    assert!(!last.head.contains(NEW_SECRET), "the refused secret was served");
+    assert_nothing_typed_leaked(&logs, &exchanged);
+}
+
+#[tokio::test]
 async fn a_lock_at_the_secret_prompt_cancels_the_change_with_nothing_written() {
     let fixture = Fixture::new().await;
     let service = fixture.ready().await;

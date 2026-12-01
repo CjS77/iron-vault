@@ -665,6 +665,40 @@ async fn invalid_names_origins_and_material_are_refused_without_echoing_them() {
 }
 
 #[tokio::test]
+async fn material_too_large_to_load_again_is_refused_and_nothing_is_written() {
+    let logs = captured_logs();
+    let fixture = Fixture::new().await;
+    let service = fixture.ready().await;
+    let (manifest, files, listed) = (fixture.manifest_bytes(), fixture.record_files(), credentials(&service).await);
+    let long = |typed: &str, len: usize| format!("{typed}{}", "x".repeat(len));
+    // Neither the username nor the password is too large on its own.
+    let cases = [
+        (CredentialKind::Static, vec![long(SECRET, 65_400)]),
+        (CredentialKind::Basic, vec![long(USERNAME, 40_000), long(PASSWORD, 40_000)]),
+    ];
+
+    for (kind, typed) in cases {
+        let answers: Vec<&str> = typed.iter().map(String::as_str).collect();
+        let refused = exchange(&service, add_request(&fixture, "big", kind), &answers).await;
+
+        let (code, message) = error_of(&refused.response);
+        assert_eq!((code, refused.prompts.len()), (ErrorCode::CredentialInvalid, answers.len()));
+        assert_eq!(
+            message,
+            "the credential is invalid: the credential record is too large to store: sealed, it is over 64 KiB"
+        );
+        assert_eq!(
+            (fixture.manifest_bytes(), fixture.record_files()),
+            (manifest.clone(), files.clone())
+        );
+        assert_eq!(credentials(&service).await, listed);
+    }
+
+    added(&add(&fixture, &service, "big").await.response);
+    assert_no_secret(&logs);
+}
+
+#[tokio::test]
 async fn a_locked_or_unavailable_service_refuses_before_any_prompt() {
     let fixture = Fixture::new().await;
     let service = fixture.ready().await;

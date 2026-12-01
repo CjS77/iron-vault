@@ -906,10 +906,10 @@ pub enum ErrorCode {
     /// `add`: the name is already in the manifest, healthy or damaged; `add` never overwrites. `login`: the name holds
     /// a record that is damaged or is not an OAuth account record, or was taken after its code was redeemed.
     NameTaken = 20,
-    /// `add`, `replace`: the name, an origin or the material breaks its rule. `add`: an OAuth client's provider
-    /// definition breaks a rule. `rm`: the name breaks its rule. The message names the rule, never a typed byte.
-    /// `replace`: the record is an OAuth account record that loaded. `login`: the name, a scope or an origin breaks its
-    /// rule or the client's provider definition.
+    /// `add`, `replace`: the name, an origin or the material breaks its rule, or the record is too large to store.
+    /// `add`: an OAuth client's provider definition breaks a rule. `rm`: the name breaks its rule. The message names the
+    /// rule, never a typed byte. `replace`: the record is an OAuth account record that loaded. `login`: the name, a scope
+    /// or an origin breaks its rule or the client's provider definition.
     CredentialInvalid = 21,
     /// `add`, `replace`, `rm`, `recipient add`, `recipient remove`, `login`: the vault write failed, or a check before
     /// it could not be made, as when `replace`, `rm` or a `login` over an account record cannot read the host's account

@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use http::StatusCode;
-use iron_vault_kinds::{CredentialMaterial, RefreshMarker};
+use iron_vault_kinds::{CredentialMaterial, MAX_SECRET_LEN, OAuthAccount, RefreshMarker, VerifiedAccount};
 use iron_vault_policy::{CheckedProviderRequest, CredentialName};
 use iron_vault_store::fault_fs::FaultFs;
 use iron_vault_store::{CredentialRecord, ErrorKindLabel, INITIAL_CONFIG, RecordId, StateDirLock, Vault, VaultIdentity};
@@ -17,6 +17,7 @@ use tokio::sync::{Mutex as TokioMutex, OwnedMutexGuard};
 use super::super::tests::{IDENTITY, Provider, client_record_as, invalid_grant, mail_origins, served, text, token};
 use super::{AccountWriter, WriteFailed, WriteFuture};
 use crate::config_check::activate_config;
+use crate::library_error::LibraryError;
 use crate::logging::tests::{capture_here, parse};
 use crate::service_catalog::ServiceCatalog;
 use crate::service_catalog::tests::{account_naming, client};
@@ -42,15 +43,18 @@ struct Disk {
 
 impl Disk {
     fn new() -> Arc<Self> {
+        Self::with_account(|client| account_naming(client, RefreshMarker::Clear))
+    }
+
+    /// A vault whose `mail` record holds the material `account` makes for the client record's ID.
+    fn with_account(account: impl FnOnce(RecordId) -> CredentialMaterial) -> Arc<Self> {
         let scratch = Scratch::new();
         let lock = StateDirLock::acquire(&scratch.0).unwrap();
         let fs = FaultFs::new();
         let mut vault = Vault::create(&lock, &fs, identity()).unwrap();
         let (client, endpoints) = client("gmail.googleapis.com");
         let client = vault.add(&lock, &fs, "client".parse().unwrap(), client, endpoints).unwrap().0;
-        vault
-            .add(&lock, &fs, mail(), account_naming(client, RefreshMarker::Clear), mail_origins())
-            .unwrap();
+        vault.add(&lock, &fs, mail(), account(client), mail_origins()).unwrap();
         Arc::new(Self {
             _scratch: scratch,
             lock,
@@ -92,7 +96,8 @@ impl Disk {
     fn write(&self, record: CredentialRecord) -> Result<(), WriteFailed> {
         let fs = self.fs.lock().unwrap();
         let (mut vault, _) = Vault::open(&self.lock, &*fs, identity()).map_err(io)?;
-        vault.update_in_place(&self.lock, &*fs, record.id(), record).map(drop).map_err(io)
+        let written = vault.update_in_place(&self.lock, &*fs, record.id(), record);
+        written.map(drop).map_err(|error| WriteFailed(error.kind_label()))
     }
 }
 
@@ -398,6 +403,47 @@ async fn a_failed_completion_write_holds_the_token_back_until_a_retried_write_st
     assert_eq!(provider.calls(), 1);
     assert_eq!(disk.held(), held("ghr_v2", RefreshMarker::Clear));
     assert!(!read().contains("ghr_v2"));
+}
+
+/// `mail`'s material with so many granted scopes that its record is near the size limit: it fits with a short refresh
+/// token, and not with one of [`MAX_SECRET_LEN`].
+fn account_near_the_limit(client: RecordId) -> CredentialMaterial {
+    let scopes = (0..114).map(|i| format!("{i:03}{}", "s".repeat(500)).parse().unwrap()).collect();
+    let verified = VerifiedAccount::new(
+        "https://accounts.google.com".to_owned(),
+        "1084".to_owned(),
+        "a@example.com".to_owned(),
+    );
+    let account = OAuthAccount::new("1//rt-v1".into(), client, scopes, verified.unwrap(), RefreshMarker::Clear);
+    CredentialMaterial::OAuthAccount(account.unwrap())
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_completion_write_too_large_to_load_again_fails_as_any_other_and_keeps_the_marked_record() {
+    let disk = Disk::with_account(account_near_the_limit);
+    let (slots, vault) = (disk.slots(), disk.open());
+    let refresh_token = format!("ghr_v2{}", "x".repeat(MAX_SECRET_LEN - 6));
+    let provider = Provider::answering([rotated("ghu_first", &refresh_token)]);
+    let (_guard, read) = capture_here();
+
+    // The second acquire retries the write with the refresh token the slot holds, and sends no request.
+    for attempt in 1..=2 {
+        assert_eq!(
+            acquire(&slots, &vault, "github-app", &provider).await.unwrap_err(),
+            AcquireRefusal::TokenUnavailable
+        );
+        assert_eq!((provider.calls(), disk.writes().len()), (1, 1 + attempt));
+        assert_eq!(disk.writes()[attempt], held(&refresh_token, RefreshMarker::Clear));
+        assert_eq!(disk.held(), held("1//rt-v1", RefreshMarker::Set));
+    }
+
+    let out = read();
+    let failed = event(&out, "credential.refresh-write-failed");
+    assert_eq!(
+        (failed["level"].as_str(), failed["error_kind"].as_str()),
+        (Some("ERROR"), Some("too_large"))
+    );
+    assert!(!out.contains("ghr_v2") && !out.contains("ghu_first"), "{out}");
 }
 
 #[tokio::test(start_paused = true)]

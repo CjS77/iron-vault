@@ -39,6 +39,7 @@ impl LibraryError for VaultError {
             VaultError::SharedStateDamaged { .. } => ErrorKindLabel::fixed("shared_state_damaged"),
             VaultError::UnknownRecord(_) => ErrorKindLabel::fixed("unknown_record"),
             VaultError::RecordDamaged(_) => ErrorKindLabel::fixed("record_damaged"),
+            VaultError::RecordTooLarge => ErrorKindLabel::fixed("too_large"),
             _ => ErrorKindLabel::fixed("vault_refused"),
         }
     }
@@ -104,6 +105,7 @@ mod tests {
         };
         assert_eq!(VaultError::CommitUncertain(failed).kind_label().as_str(), "storage_full");
         assert_eq!(VaultError::NotInitialized.kind_label().as_str(), "not_initialized");
+        assert_eq!(VaultError::RecordTooLarge.kind_label().as_str(), "too_large");
         assert_eq!(VaultError::ReopenRequired.kind_label().as_str(), "vault_refused");
     }
 
