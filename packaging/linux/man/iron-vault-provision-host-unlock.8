@@ -16,8 +16,8 @@ The service itself never opens the TPM.
 The secret text exists only in pipes.
 Of the identity, only its recipient key is printed, \fBage1\fR..., to enrol with \fBiron\-vault init \-\-host\-unlock\fR or
 \fBiron\-vault recipient add \-\-host\-unlock\fR.
-The vault passphrase and the offline recovery key keep working: if the unseal ever fails, the service starts Locked
-and waits for \fBiron\-vault unlock\fR.
+The vault passphrase and the offline recovery key keep working.
+If the unseal ever fails and the service then starts without a handoff, it goes to Locked.
 .PP
 Run it once, as root.
 It refuses to run when the blob already exists; move the old one aside first.
