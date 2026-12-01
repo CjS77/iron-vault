@@ -70,12 +70,16 @@ the recovery key opens vault 3c3bc52f-…: checked …
 
 If the check fails, stop here and don't remove the old key's recipient. First check that you pasted the whole **new**
 key, then see [what can go wrong](recovery-key.md#what-can-go-wrong). If you saved the new key wrongly, repeat steps 2
-and 3 with another one. Keep the key that failed until another recovery key passes. Then you can remove the failed
-key's recipient, by the `age1…` key step 2 showed, with `iron-vault recipient remove`.
+and 3 with another one, and note the `age1…` key that step 2 shows each time. Keep the key that failed until another
+recovery key passes. If only the old key passes, keep it and don't go on to step 4. If another key that you'll keep
+passes the check now, you can remove the failed key's recipient with `iron-vault recipient remove`. Use the `age1…` key
+that step 2 showed with the failed key, not the one for a key that passed. If you aren't sure which it is, don't remove
+any of them.
 
 ### 4. Remove the old recovery key
 
-Name it by the `age1…` key from step 1, and type the approval passphrase:
+Do this only after the **new** key, not the old one, has passed step 3. Name the old key by its `age1…` key from step 1,
+and type the approval passphrase. If you aren't sure which `age1…` key is the old key's, don't remove any of them.
 
 ```sh
 iron-vault recipient remove age1vhncy4…
