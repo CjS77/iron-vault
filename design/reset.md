@@ -15,7 +15,8 @@ service; a gate too strong would lock out the owner who needs it, because the pe
 factors a strong gate would ask for. Five rules follow:
 
 - **Only an admin principal can reset, and only after typing a confirmation at a terminal.** The confirmation is the
-  vault ID, or the state directory's path when there is no Initialized vault. No owner factor is asked: see
+  vault ID, or the state directory's path when there is no Initialized vault or
+  [its ID cannot be read](#when-the-vault-id-cannot-be-read). No owner factor is asked: see
   [Authorization](#authorization).
 - **The vault stops serving before any file goes.** Reset uses `lock`'s withdrawal: requests are refused and in-flight
   ones cancelled before the first removal.
@@ -78,18 +79,55 @@ the summary for this vault.
 The confirmation text depends on the [initialization state](#states) read at step 1:
 
 - **Initialized:** the vault ID, hyphenated (`8-4-4-4-12` hex digits), compared ASCII case-insensitively, since hex
-  digits have no case.
-- **Every other state reset proceeds on** (Unfinished, Unfinished reset, Unrecognized with a vault file): the state
-  directory's absolute path, compared exactly, byte for byte, since Linux paths are case-sensitive.
+  digits have no case. The path is never another answer for a vault whose ID is known.
+- **Initialized, with a manifest that [holds no readable ID](#when-the-vault-id-cannot-be-read)**, and **every other
+  state reset proceeds on** (Unfinished, Unfinished reset, Unrecognized with a vault file): the state directory's
+  absolute path, compared exactly, byte for byte, since Linux paths are case-sensitive.
 
 The CLI strips only the line ending, and the service trims nothing. A vault ID names one vault and changes when a new
-one is made; a path names a directory, whatever is in it. So the vault ID is used only where it names what will be
-discarded, and [step 4](#the-exchange) checks that the initialization state is still the one the summary described.
+one is made; a path names a directory, whatever is in it. So the vault ID is used wherever it can name what will be
+discarded, and [step 4](#the-exchange) checks that what the summary described is still there, as far as
+[it can tell](#what-step-4-cannot-detect).
 
 The vault ID comes from the [MAC'd file frame](storage-formats.md#macd-file-frame) header of `manifest.age`, which
 holds it in clear at bytes 5 to 21, so it is known while the vault is locked. It is **unverified** unless the vault
 is open: nothing checks the MAC without the vault identity. That is enough for a confirmation, which only has to name
 which vault the owner meant. In Ready the service takes the vault ID from the open vault and calls it verified.
+
+### When the vault ID cannot be read
+
+A directory reads Initialized by its file names alone, so `manifest.age` can be there and hold no vault ID. Unless the
+vault is open, which Locked and Unavailable never are, step 1 reads the ID from its header. A failure falls in one of
+two groups, told apart by the store's typed errors (`UnverifiedVaultIdError::is_about_contents`), never by a message:
+
+| What is at `manifest.age` | Error | Step 1 |
+|---|---|---|
+| a regular file of fewer than 21 bytes, an empty one included | `ManifestError::Truncated` | asks for the path |
+| a wrong magic | `ManifestError::BadMagic` | asks for the path |
+| a format version this release does not read: a damaged byte, or another release's manifest | `ManifestError::UnknownVersion` | asks for the path |
+| an ID that is not a version 4 UUID | `ManifestError::InvalidVaultId` | asks for the path |
+| a regular file longer than 1 MiB, which is refused by its length | `ReadError::TooLarge` | asks for the path |
+| a symlink, directory, FIFO, socket or device, or an entry swapped while it was opened | `ReadError::NotARegularFile` | `reset-failed` |
+| a file that cannot be opened or read: a permission error, or any other I/O error | `ReadError::Io` | `reset-failed` |
+| nothing: the file went after the directory was listed | `ReadError::Io`, `NotFound` | `reset-failed` |
+
+- **What the file holds is the reason:** running `reset` again cannot find an ID, so the confirmation is the path, the
+  plan holds no vault ID, and the summary says the ID cannot be read. The summary shows neither the error nor
+  anything the manifest holds. The file may be damaged, or another release may have written it and still open the
+  vault, so the summary gives both causes. Reset does not read the start of a file over the limit to look for an ID.
+- **An I/O error is refused.** It says nothing about what the file holds. Once its cause is fixed the ID may be
+  readable, and it is then the only confirmation. Taking the path instead would let a permission error or a passing
+  storage error stand in for a vault ID.
+- **An entry that is not a regular file is refused.** The [discard](#removal-order) never removes one, so a
+  confirmation would only withdraw the vault and then fail at `begin`. An entry swapped during the open may also be a
+  whole manifest. An administrator inspects the entry and moves it aside.
+
+Each refusal comes before the summary and the prompt, and writes nothing. Any other error is refused too. A manifest
+cut short or damaged after its header still gives its ID and is confirmed with it, since nothing checks the MAC.
+
+In Ready the ID is the open vault's, so the path is not asked for, but step 4 still reads the ID from `manifest.age`. If
+that file is damaged while the service is Ready, step 4 ends with `reset-failed` and the service stays Ready. `lock`
+first; then `reset` asks for the path.
 
 ### Typed at a terminal
 
@@ -127,7 +165,7 @@ write that never landed, which check 3 already lets an Uninitialized directory h
 
 | Initialization state | What reset does | Confirmation text |
 |---|---|---|
-| Initialized | discards the vault | the vault ID |
+| Initialized | discards the vault | the vault ID, or the state directory's path when [the manifest holds no readable ID](#when-the-vault-id-cannot-be-read) |
 | Unfinished, by an initialization | discards the unfinished initialization, its initial config included | the state directory's path |
 | Unfinished, by an [import](#interactions) | discards the unfinished import, its record files and its copy of `config.toml` included | the state directory's path |
 | Unfinished reset | finishes the interrupted reset | the state directory's path |
@@ -176,11 +214,15 @@ The CLI first checks for a [terminal](#typed-at-a-terminal) and sends nothing wi
 which carries no arguments, in order:
 
 1. **Check.** The service checks its state (`wrong-state` otherwise), reads the initialization state
-   (`nothing-to-reset` as in the [table](#states)) and computes the confirmation text. Nothing is locked.
+   (`nothing-to-reset` as in the [table](#states)) and computes the confirmation text (`reset-failed` when the vault
+   ID is needed and [neither it nor the path can be used](#when-the-vault-id-cannot-be-read)). It does not take the
+   service-wide lock, and it holds the service context's mutex only to copy the service state and the open vault's ID
+   and credential names. Neither is held during steps 2 and 3.
 2. **Summary.** A notice, line by line:
-   - what will be discarded: "the vault `<vault ID>`" (marked unverified unless the vault is open), "the unfinished
-     initialization", "the unfinished import and its `<n>` record files", "the files of an interrupted reset", or
-     "vault files with no Initialized vault";
+   - what will be discarded: "the vault `<vault ID>`" (marked unverified unless the vault is open), "an Initialized
+     vault whose vault ID cannot be read from manifest.age" (with both possible causes, and that the confirmation is
+     the path instead), "the unfinished initialization", "the unfinished import and its `<n>` record files", "the
+     files of an interrupted reset", or "vault files with no Initialized vault";
    - the service state, and that the service stops serving at once and stays Locked;
    - the credentials that go with it: in Ready, their names, as `list` shows them; otherwise the count of
      `record-*.age` files, marked unverified, since only the manifest says which records are live;
@@ -191,18 +233,24 @@ which carries no arguments, in order:
    - that copies in backups still open with the old recovery key and vault passphrase, so rotate at the provider any
      credential that may have leaked, and that removal is not secure erasure.
 3. **Confirmation.** The prompt `Type <the confirmation text> to discard this vault` (`to discard these files` when
-   the text is the path), not secret. Any other answer ends with `declined`. Nothing is written before this point, and
-   a prompt that gets no answer, a cancelled CLI or a closed connection ends the exchange with the directories exactly
-   as they were.
+   the state is not Initialized), not secret. Any other answer ends with `declined`. Nothing is written before this
+   point, and a prompt that gets no answer, a cancelled CLI or a closed connection ends the exchange with the
+   directories exactly as they were.
 4. **Withdraw.** The service announces a lock request, which cancels an approval or a vault change waiting at a prompt
    as `lock` does, and waits for the [service-wide lock](glossary.md). It then takes the service context's mutex and
    checks again:
    - the service state, which a concurrent `lock` or `unlock` may have changed (`wrong-state` if it is no longer one
      reset allows);
-   - the initialization state: Uninitialized, which a concurrent reset leaves, ends with `nothing-to-reset`; any other
-     state that is not the one step 1 read, or an Initialized vault whose vault ID is not the one step 1 read, ends
-     with `declined`, naming the change. An `init` past its step 5, or an import, holds a manifest while it writes, and
-     step 1 read it as Unfinished; if it finished in between, step 4 reads Initialized and removes nothing.
+   - the initialization state: no vault file, which a concurrent reset leaves, ends with `nothing-to-reset`; any other
+     state that is not the one step 1 read ends with `declined`, naming the change. An `init` past its step 5, or an
+     import, holds a manifest while it writes, and step 1 read it as Unfinished; if it finished in between, step 4
+     reads Initialized and removes nothing;
+   - an Initialized vault's ID, from `manifest.age`. If step 1 had an ID, a different one ends with `declined`, and any
+     failure to read it ends with `reset-failed`. If step 1 had none, the ID must still be unreadable
+     [because of what the file holds](#when-the-vault-id-cannot-be-read): an ID that can now be read, or a vault that
+     is now open, ends with `declined`, and any other failure ends with `reset-failed`. Each removes nothing.
+
+   [What step 4 cannot detect](#what-step-4-cannot-detect) says what these checks miss.
 
    From here the service-wide lock is held to the end, and every store writer takes it, so nothing changes the
    directories under reset. Then, from Ready or Unavailable, it fires `ServiceEvent::Lock`: the request gate closes,
@@ -212,14 +260,14 @@ which carries no arguments, in order:
    so `status` answers during the discard, and keeps the service-wide lock. The withdrawal is `lock`'s, owner-lock file
    included: before it fires the event, with the mutex and the service-wide lock held, the service writes
    `locked-by-owner` with `durable_replace` as `lock` does ([Interactions](#interactions)), from Locked too. A crash between the
-   withdrawal and step 5's write of `reset.unfinished` then cannot let a host-unlock restart reopen the still-intact
+   withdrawal and step 5's write of `reset.unfinished` then cannot let a host-unlock restart reopen the unchanged
    vault. A failed write is logged at WARN with the error kind only and the reset goes on: step 6 removes the file
    either way, so a finished reset leaves none.
 5. **Begin.** The service records `vault.reset-confirmed`, then writes `reset.unfinished` with `durable_replace`.
    That write is the commit point. A failed write ends with `reset-failed`, naming the step `begin`; a failed log
    write stops the service, as every failed audit write does. Either way the service is Locked and no file has been
    removed. A write that fails before its rename leaves the directories as they were. One whose rename lands but whose
-   state directory fsync fails leaves `reset.unfinished` visible over the intact vault, which then reads Unfinished
+   state directory fsync fails leaves `reset.unfinished` visible over the unchanged vault, which then reads Unfinished
    reset, refused by every command but `reset`, until the next `reset` finishes it; this fails closed.
 6. **Discard.** With the mutex already released and the service-wide lock still held, it runs the
    [removal order](#removal-order), in one blocking call that also does the step 5 write, and ends with `reset-failed`, naming the step and file, on the first failure.
@@ -246,6 +294,24 @@ it no `add`, approval, recipient or approver change, `init`, `import` or recover
 ends with `unlock-failed`. Steps 5 to 7 take about as long as `init`'s writes: one durable write and up to a few dozen
 durable removes, more on a vault with many records, well inside the CLI's 60-second timeout.
 
+### What step 4 cannot detect
+
+Step 4 compares the initialization state and the vault ID, not the files. It keeps no fingerprint of them, so it
+misses:
+
+- **with an ID:** a change to any file that leaves the state and the ID in the manifest's header as they were;
+- **without one:** the same, and also another Initialized vault put in place of the first whose ID cannot be read
+  because of what its manifest holds. Nothing readable tells the two apart, and the path names both.
+
+During the prompt the service holds its locks on the state and config directories, as it does while it runs. They are
+advisory and keep out only another process that takes them, such as a second service. So any process that can write
+the state directory can make such a change: one running as root or as the account the service runs as. Either could
+also delete the vault directly. Through the service, other admin commands can run, since reset holds neither the
+service-wide lock nor the context's mutex then, and `replace` or `config approve`, say, can change files under the same
+vault ID. `init` and `import` refuse an Initialized vault, so replacing it takes another confirmed reset first. The vault
+they then make has a readable ID, so step 4 declines it if step 1 had no ID, or had a different one. An `import` of
+the same vault keeps its ID, so it goes undetected if step 1 had that ID.
+
 ## Removal order
 
 The **store-owned files** are the names the store writes:
@@ -264,10 +330,11 @@ later design that adds a state file adds it to the list, and reset removes it wi
 
 Under the service-wide lock, after `reset.unfinished` is durable:
 
-1. **`manifest.age`**, with `durable_remove`. From here no binary opens the vault: without the manifest the
-   initialization state is never Initialized. A release that predates reset reads `reset.unfinished` as a foreign
-   file; before this step it reads Initialized ("whatever else is there") and can open the whole, intact vault, which
-   is not a half-open one, and from this step on it reads Unrecognized.
+1. **`manifest.age`**, with `durable_remove`. It is unlinked whatever its length or contents: nothing reads what it
+   holds. From here no binary opens the vault: without the manifest the initialization state is never Initialized. A
+   release that predates reset reads `reset.unfinished` as a foreign file; before this step it reads Initialized
+   ("whatever else is there") and can open the whole, intact vault, which is not a half-open one, and from this step
+   on it reads Unrecognized.
 2. **The rest of the state directory's store-owned files**, each with `durable_remove`, in this order:
    `identity.age`, `operational.age`, `recipients.age`, `recipients.age.staged`, the approver key envelopes, then
    `approval.age`, the record files, `recovery.toml` (as [recovery.md](recovery.md#initialization) asks of a discard),
@@ -282,7 +349,9 @@ Each removal tolerates a file that is already gone, so a rerun after a crash res
 A file that cannot be removed (a permission change, an I/O error) stops the run with `reset-failed`;
 `reset.unfinished` stays, and the next reset resumes. Reset never follows a symlink or descends into a directory: a
 store-owned name that is not a regular file stops the run with `reset-failed`, naming it, for the administrator to
-inspect.
+inspect. That check covers every file to remove and runs before `reset.unfinished` is written, so nothing has been
+removed. For `manifest.age` in an Initialized vault that is not open, step 1 refuses it
+[before the prompt](#when-the-vault-id-cannot-be-read).
 
 **Why the config goes.** Reset is a clean start ([decision 2](#owner-decisions)). An approved config always comes
 from an unsigned copy the owner keeps elsewhere, so a copy exists outside the config directory, and the summary tells
@@ -306,15 +375,15 @@ before it or of its own row, because each durable write or remove is whole or ab
 
 | Last step durable | Initialization state | Service after restart | `unlock` | `reset` again | `init` and `import` |
 |---|---|---|---|---|---|
-| none (before `begin`) | as before the reset | Locked | as before the reset: Initialized opens | starts over from the summary | as before the reset |
-| `begin`: `reset.unfinished` written | Unfinished reset | Locked | `unlock-failed`: reset interrupted | summary of an interrupted reset, then resumes | `already-initialized`: reset interrupted |
+| none (before `begin`) | as before the reset | Locked | as before the reset: Initialized opens, unless it is damaged | starts over from the summary, and works out the confirmation again | as before the reset |
+| `begin`: `reset.unfinished` written | Unfinished reset | Locked | `unlock-failed`: reset interrupted | summary of an interrupted reset, then resumes, confirmed with the path | `already-initialized`: reset interrupted |
 | any removal | Unfinished reset | Locked | as the row above | as the row above | as the row above |
 | `finish`: `reset.unfinished` unlinked, the directory fsync failed, then a power loss before any `init` or `import` | Unfinished reset if it came back, over directories with no store-owned file; else Uninitialized, or Unrecognized with a foreign file | Locked | `unlock-failed`: reset interrupted, or not initialized | removes `reset.unfinished` again | `already-initialized`: reset interrupted, if it came back; else proceeds. Once `init` or `import` has begun it cannot come back: their first write's directory fsync makes the unlink durable |
 | `finish`: `reset.unfinished` removed | Uninitialized, or Unrecognized with a foreign file | Locked | `unlock-failed`: not initialized | `nothing-to-reset` | proceeds, or refuses naming the foreign file |
 
 A failure without a crash (`reset-failed`) leaves the same row with the service still running and Locked. A failure at
 `begin` leaves the `none` row, unless the rename of `reset.unfinished` landed and only the state directory's fsync
-failed: then the file is visible and the `begin` row applies, Unfinished reset over the intact vault, until the next
+failed: then the file is visible and the `begin` row applies, Unfinished reset over the unchanged vault, until the next
 `reset` finishes it.
 
 ## Result
@@ -329,9 +398,11 @@ codes 45 to 48).
 | Error | When |
 |---|---|
 | `wrong-state` (existing) | Starting, Checking or Stopped, at step 1 or step 4 |
-| `declined` (existing) | the confirmation does not match, at step 3; or the initialization state, or the vault ID, changed by step 4 |
+| `declined` (existing) | the confirmation does not match, at step 3; or at step 4 a vault file is there but the initialization state changed, the vault ID in the manifest changed, or an ID that could not be read at step 1 is known |
 | `nothing-to-reset` (new) | no vault file is there, at step 1 or step 4; the message says what to run next |
-| `reset-failed` (new) | writing `reset.unfinished` or a removal failed; the message names the step and the file, and says whether the vault is intact (`begin`) or the next reset resumes (every later step) |
+| `reset-failed` (new) | at step 1 or step 4, the directories could not be read, or the vault ID could not be read and the path [cannot stand in for it](#when-the-vault-id-cannot-be-read), or at step 1 the state directory's path is not UTF-8: nothing was removed |
+| | from step 5 on, the discard's checks, writing `reset.unfinished` or a removal failed; the message gives the cause, which names the file when it is about one, and says whether the vault is unchanged (`begin`) or the next reset resumes (every later step) |
+| | the task ended without a result; the message says the next reset resumes |
 
 The CLI's own refusal when there is no terminal is not a service error: it is reported on stderr with exit code 3, and
 no request is sent.
@@ -343,13 +414,14 @@ or config directory, and `lock` does not move it, so the log reaches every event
 
 | Event | Level | When | Fields |
 |---|---|---|---|
-| `vault.reset-confirmed` | WARN | step 5, before `reset.unfinished` is written | the vault ID when the state was Initialized (`vault_id`), whether it is verified, the initialization state, the service state reset started from (`from_state`), whether this resumes an interrupted reset |
-| `vault.reset` | WARN | step 7, `reset.unfinished` removed | `vault_id`, the store-owned file names removed (`files`), the foreign files kept, each escaped with `display::escaped` as `vault.foreign-file` escapes its `file`, whether the removal of `reset.unfinished` is uncertain |
+| `vault.reset-confirmed` | WARN | step 5, before `reset.unfinished` is written | the vault ID that was confirmed (`vault_id`), left out when the confirmation was the path, whether it is verified (`false` when left out), the initialization state, the service state reset started from (`from_state`), whether this resumes an interrupted reset |
+| `vault.reset` | WARN | step 7, `reset.unfinished` removed | `vault_id`, as above, the store-owned file names removed (`files`), the foreign files kept, each escaped with `display::escaped` as `vault.foreign-file` escapes its `file`, whether the removal of `reset.unfinished` is uncertain |
 | `vault.reset-failed` | WARN | any failure from step 5 on | the step (`begin`, `remove`, `finish`), the file name (`file`) when the failure is about a file, the error's fixed kind label (`error_kind`), the names removed before it (`removed`) when there are any |
 
 `vault.reset-confirmed` is written before `reset.unfinished` so that a log write failure, which stops the service,
-stops it with the vault intact. A refusal before step 5 (`wrong-state`, `declined`, `nothing-to-reset`) records only
-the admin server's `admin.command` event: the principal and the command. The CLI's terminal refusal sends no request,
+stops it with no file removed. A vault whose ID could not be read is recorded as `initialized` with no `vault_id`. A
+refusal before step 5 (`wrong-state`, `declined`, `nothing-to-reset`, or `reset-failed` for a read) records only the
+admin server's `admin.command` event: the principal and the command. The CLI's terminal refusal sends no request,
 so it records nothing. The lock event from Ready or Unavailable raises the existing `service.lock-transition`. No
 event carries a secret, a typed confirmation or any file's contents.
 
@@ -385,13 +457,13 @@ event carries a secret, a typed confirmation or any file's contents.
 
 ## Release checks
 
-Added to the v0 release checks by K-318, each on a real service:
+Part of the v0 release checks, each on a real service (1 to 12 added by K-318):
 
 1. Reset from Ready, Locked, Unavailable(`PolicyInvalid`) and Unavailable(`RecoveryNeeded`) ends Locked over an
    Uninitialized directory with no config file; `init` then makes a vault with a new vault ID, and a copy of the old
    `config.toml` and `config.toml.sig`, saved aside before the reset and put back, is refused by the new vault.
-2. A wrong confirmation, `yes`, an empty line, a vault ID typed for an Unfinished vault, a cancelled CLI and a closed
-   connection each leave every file as it was.
+2. A wrong confirmation, `yes`, an empty line, a vault ID typed for an Unfinished vault, the state directory's path
+   typed for a vault whose ID is known, a cancelled CLI and a closed connection each leave every file as it was.
 3. With stdin a pipe, a file or `/dev/null`, and with no controlling terminal, the CLI exits with code 3 before
    connecting: the audit log has no `admin.command` for it and every file is as it was.
 4. A vault whose every approver is unusable is reset and rebuilt from the owner's copy of the config and re-added
@@ -410,6 +482,18 @@ Added to the v0 release checks by K-318, each on a real service:
 11. Reset of an Unfinished initialization and of an unfinished import, each confirmed with the state directory's
     path, leaves Uninitialized, record files and `config.toml` removed.
 12. The three audit events reach the log, and none holds a secret or the typed confirmation.
+13. From Locked and from Unavailable with either reason, a vault whose manifest is truncated is reset with the state
+    directory's path; from Locked, so is one whose manifest is over the size limit. Each time `init` then makes a new
+    vault. An empty manifest or any other damage to its header asks for the path too. The summary says the ID cannot be
+    read and shows nothing the manifest holds. A wrong confirmation, the old vault ID included, removes nothing. A vault
+    whose ID can be read still needs its ID, and the path is declined. A reset that stops before `reset.unfinished` is
+    written starts over and asks for the path to discard "this vault"; one that stops after it resumes and asks for the
+    path to discard "these files".
+14. A manifest that is a symlink or a directory, or that fails to read with an I/O error, ends with `reset-failed`
+    before the prompt, and nothing changes.
+15. After a summary without a vault ID, an ID that can be read at step 4, or a vault opened by then, ends with
+    `declined`, and an I/O error on the manifest with `reset-failed`. After a summary with an ID, so does a manifest
+    that no longer holds one. Each removes nothing.
 
 ## Owner decisions
 
