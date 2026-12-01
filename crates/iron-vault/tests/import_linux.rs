@@ -26,13 +26,14 @@ use common::migration_source::{
 };
 use common::proxy_harness::TempDir;
 use common::tpm_helper::with_test_tpm_socket;
-use iron_vault::admin::dispatch::Handlers;
-use iron_vault::admin::principal::AdminPrincipals;
+use iron_vault::admin::dispatch::{AdminHandler, HandlerFuture, Handlers};
+use iron_vault::admin::principal::{AdminPrincipal, AdminPrincipals};
 use iron_vault::admin::protocol::{
-    self, AdminRequest, AdminResponse, ErrorCode, Frame, ImportResult, OwnerInput, Prompt, ProposedConfig, VaultStatus,
+    self, AdminCommand, AdminRequest, AdminResponse, ErrorCode, Frame, ImportResult, OwnerInput, Prompt, ProposedConfig, VaultStatus,
 };
-use iron_vault::admin::server::{AdminServer, Limits};
+use iron_vault::admin::server::{AdminServer, Exchange, Limits};
 use iron_vault::admin::socket::AdminSocket;
+use iron_vault::admin::{DEAD_RECOVERY_KEY, UNCONFIRMED_IMPORT_KEY};
 use iron_vault::deployment::{DeploymentProfile, PasswdSource};
 use iron_vault::hardening::{CoreDumps, HardeningReport, LockUnavailable, MemoryProtection};
 use iron_vault::path_metadata::invoking_user;
@@ -965,4 +966,91 @@ async fn a_relative_bundle_path_with_a_space_prints_a_quoted_command_for_the_cop
         ran.stdout
     );
     assert_eq!(config_copy(&dest.path("my vault.bundle")), Some((source_config(source), 0o600)));
+}
+
+/// How far [`MisansweredImport`] gets before it answers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AnswersAfter {
+    Bundle,
+    Reveal,
+    Yes,
+}
+
+/// A test-only `import` handler that answers with a result no `import` has, once it has got as far as its field says.
+struct MisansweredImport(AnswersAfter);
+
+impl AdminHandler for MisansweredImport {
+    fn handle<'a>(&'a self, _principal: AdminPrincipal, _request: AdminRequest, exchange: &'a mut Exchange) -> HandlerFuture<'a> {
+        Box::pin(async move {
+            while !exchange.receive_bundle_chunk().await?.is_end() {}
+            if self.0 != AnswersAfter::Bundle {
+                exchange.reveal(b"AGE-SECRET-KEY-1TEST").await?;
+            }
+            if self.0 == AnswersAfter::Yes {
+                let prompt = Prompt {
+                    label: "Type yes".to_owned(),
+                    secret: false,
+                    switchable: false,
+                };
+                assert_eq!(exchange.prompt(&prompt).await?.expose_secret(), b"yes");
+            }
+            Ok(AdminResponse::Success)
+        })
+    }
+}
+
+/// Runs the CLI's `import` against a [`MisansweredImport`]. It must exit 3 without a config copy or a result; returns
+/// its stderr.
+async fn misanswered(after: AnswersAfter) -> String {
+    let dir = TempDir::new();
+    let owner = invoking_user().unwrap();
+    let socket = AdminSocket::bind(dir.path(), owner).unwrap();
+    let server = AdminServer::new(
+        AdminPrincipals::new(DeploymentProfile::Development, owner.uid),
+        Handlers::default().with(AdminCommand::Import, MisansweredImport(after)),
+        Limits::default(),
+    );
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let served = tokio::spawn(async move {
+        server
+            .serve(socket, async {
+                let _ = stopped.await;
+            })
+            .await
+    });
+    let bundle = dir.path().join("vault.bundle");
+    fs::write(&bundle, b"bundle").unwrap();
+    let path = dir.path().join(iron_vault::admin::ADMIN_SOCKET_NAME);
+    let (cwd, sent) = (dir.path().to_path_buf(), bundle.clone());
+    let ran = tokio::task::spawn_blocking(move || CliImport::start(&path, &sent, &cwd).finish(&[b"yes"]))
+        .await
+        .unwrap();
+    let _ = stop.send(());
+    served.await.unwrap().unwrap();
+
+    assert_eq!(ran.code, Some(3), "{after:?}: {ran:?}");
+    assert_eq!((ran.stdout.as_str(), config_copy(&bundle)), ("", None), "{after:?}");
+    assert!(
+        ran.stderr.contains("an answer that does not fit the request"),
+        "{after:?}: {}",
+        ran.stderr
+    );
+    ran.stderr
+}
+
+/// An answer that is no `import` result still leaves the owner with a key, so the CLI says what to do with it: nothing
+/// before one is shown, discard it before `yes`, and keep it after.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unexpected_answer_says_what_to_do_with_the_key_shown() {
+    let unseen = misanswered(AnswersAfter::Bundle).await;
+    assert!(
+        !unseen.contains(DEAD_RECOVERY_KEY) && !unseen.contains(UNCONFIRMED_IMPORT_KEY),
+        "{unseen}"
+    );
+    let before = misanswered(AnswersAfter::Reveal).await;
+    assert!(before.ends_with(&format!("{DEAD_RECOVERY_KEY}\n")), "{before}");
+    assert!(!before.contains(UNCONFIRMED_IMPORT_KEY), "{before}");
+    let after = misanswered(AnswersAfter::Yes).await;
+    assert!(after.ends_with(&format!("{UNCONFIRMED_IMPORT_KEY}\n")), "{after}");
+    assert!(!after.contains(DEAD_RECOVERY_KEY), "{after}");
 }

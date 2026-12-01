@@ -42,14 +42,17 @@ pub fn run_import(socket: Option<&Path>, bundle: &Path, host_unlock: bool) -> Ex
         &mut console,
         &mut Bundle::Send(&mut file),
     );
-    match (answer, console.advice()) {
-        (Ok(AdminResponse::Import(result)), _) => {
+    let exit = match answer {
+        Ok(AdminResponse::Import(result)) => {
             print_result(&result, kept_copy(copy, bundle, &result));
             Exit::Success
         }
-        (Ok(_), _) => unexpected(),
-        (Err(Exit::Unreachable), Some(advice)) => fail(Exit::Unreachable, &advice),
-        (Err(exit), _) => exit,
+        Ok(_) => unexpected(),
+        Err(exit) => exit,
+    };
+    match (exit, console.advice()) {
+        (Exit::Unreachable, Some(advice)) => fail(exit, &advice),
+        _ => exit,
     }
 }
 
