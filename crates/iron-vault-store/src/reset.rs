@@ -77,6 +77,27 @@ pub enum UnverifiedVaultIdError {
     Manifest(#[from] ManifestError),
 }
 
+impl UnverifiedVaultIdError {
+    /// Returns `true` if and only if `manifest.age` is a regular file and what it holds is why its ID cannot be read: it
+    /// is too long, too short, or its clear header is not one this release reads.
+    ///
+    /// Only then may reset take the state directory's path as its confirmation. Any other failure says nothing about the
+    /// contents, so the ID may be readable once its cause is fixed, and a manifest that is not a regular file is one the
+    /// discard would refuse.
+    pub fn is_about_contents(&self) -> bool {
+        matches!(
+            self,
+            Self::Read(ReadError::TooLarge { .. })
+                | Self::Manifest(
+                    ManifestError::Truncated
+                        | ManifestError::BadMagic
+                        | ManifestError::UnknownVersion(_)
+                        | ManifestError::InvalidVaultId(_)
+                )
+        )
+    }
+}
+
 /// Reads the vault ID in `manifest.age`'s clear header while the vault is locked.
 ///
 /// It is unverified, since nothing checks the MAC without the vault identity. That is enough for reset's confirmation,

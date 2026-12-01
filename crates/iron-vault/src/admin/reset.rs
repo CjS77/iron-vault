@@ -64,7 +64,10 @@ impl<F: StoreFs + Send + Sync + 'static> Reset<F> {
 }
 
 fn confirmation_label(plan: &ResetPlan) -> String {
-    let what = if plan.vault.is_some() { "this vault" } else { "these files" };
+    let what = match plan.scope.state {
+        InitializationState::Initialized => "this vault",
+        _ => "these files",
+    };
     format!("Type {} to discard {what}", plan.confirmation())
 }
 
@@ -101,6 +104,10 @@ fn discarding(plan: &ResetPlan) -> String {
             };
             format!("the vault {}{unverified}", vault.id)
         }
+        // The read's error is left out: an unknown version's names a byte of the manifest.
+        (InitializationState::Initialized, None) => "an Initialized vault whose vault ID cannot be read from manifest.age: the file \
+             is damaged, or a newer release wrote it. The confirmation is the state directory's path instead"
+            .to_owned(),
         (InitializationState::Unfinished(UnfinishedKind::Initialization), _) => "the unfinished initialization".to_owned(),
         (InitializationState::Unfinished(UnfinishedKind::Import), _) => {
             let files = scope.record_files;
@@ -197,11 +204,11 @@ fn refused(refusal: ResetRefusal) -> AdminResponse {
     }
 }
 
-/// Returns `reset-failed`, naming the step and the file, and saying whether the vault is intact or the next reset
-/// resumes.
+/// Returns `reset-failed`, naming the step and the file, and saying whether the vault is unchanged or the next reset
+/// resumes. A vault can be unchanged and still damaged, so the message does not call it intact.
 fn failed(failure: &DiscardError) -> AdminResponse {
     let advice = match failure_step(&failure.cause) {
-        iron_vault_store::ResetStep::Begin => "the vault is intact",
+        iron_vault_store::ResetStep::Begin => "the vault is unchanged",
         _ => "the vault is partly discarded; run `iron-vault reset` again, which resumes",
     };
     error(ErrorCode::ResetFailed, format!("{}; {advice}", failure.cause))

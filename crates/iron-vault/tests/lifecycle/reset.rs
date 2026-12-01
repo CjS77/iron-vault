@@ -11,14 +11,14 @@ use std::fs;
 use std::io;
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use common::WAIT;
 use common::approval_harness::{
-    Exchanged, Fixture, approve, captured_logs, converse, converse_revealing, error_code, identity, read_frame, send, serve_admin,
+    Exchanged, Fixture, approve, assert_audit_record, captured_logs, converse, converse_revealing, error_code, identity, read_frame, send,
+    serve_admin,
 };
 use common::migration_source::{EXPORT_PASSPHRASE, send_bundle, source};
 use common::mock_upstream::Reply;
@@ -28,7 +28,7 @@ use iron_vault::service_context::{ServiceContext, UnlockRefusal};
 use iron_vault::service_state::{FailureReason, ServiceState};
 use iron_vault::serving_snapshot::Admission;
 use iron_vault_policy::CredentialKind;
-use iron_vault_store::{OsFs, StoreFs, VaultId, open_manifest};
+use iron_vault_store::{MAX_MANIFEST_LEN, OsFs, StoreFs, VaultId, open_manifest};
 use tokio::net::UnixStream;
 
 /// The files a reset removes from the fixture's vault: store-owned state files plus the owner lock, the config and its signature.
@@ -64,6 +64,11 @@ fn files(fixture: &Fixture) -> BTreeMap<String, Vec<u8>> {
             })
         })
         .collect()
+}
+
+/// The state directory's path, as the owner types it.
+fn state_dir(fixture: &Fixture) -> String {
+    fixture.path("state").to_string_lossy().into_owned()
 }
 
 fn confirmation_prompt(text: &str, what: &str) -> Prompt {
@@ -137,9 +142,14 @@ async fn reset_then_init(fixture: &Fixture, service: &Arc<ServiceContext>, expec
     assert_eq!(service.state().await, ServiceState::Locked);
     assert_eq!(service.status().await.vault, VaultStatus::NotInitialized);
     assert_discarded(fixture);
+    init_after_reset(&path).await;
+    let _ = stop.send(());
+}
 
-    assert_eq!(error_code(&reset(&path, &[]).await.response), ErrorCode::NothingToReset);
-    let mut stream = UnixStream::connect(&path).await.unwrap();
+/// Checks that nothing is left to reset, then runs `init`.
+async fn init_after_reset(path: &Path) {
+    assert_eq!(error_code(&reset(path, &[]).await.response), ErrorCode::NothingToReset);
+    let mut stream = UnixStream::connect(path).await.unwrap();
     send(&mut stream, &Frame::Request(AdminRequest::Init { host_unlock: false })).await;
     let (initialized, _) = converse_revealing(&mut stream, &INIT_ANSWERS).await;
     assert!(
@@ -147,7 +157,6 @@ async fn reset_then_init(fixture: &Fixture, service: &Arc<ServiceContext>, expec
         "{:?}",
         initialized.response
     );
-    let _ = stop.send(());
 }
 
 #[tokio::test]
@@ -192,7 +201,7 @@ async fn release_check_2_a_wrong_confirmation_a_cancel_and_a_closed_cli_change_n
     let (path, stop) = serve_admin(&service);
     let before = files(&fixture);
 
-    for typed in ["yes", "", "/not/the/vault", &format!(" {id}")] {
+    for typed in ["yes", "", "/not/the/vault", &state_dir(&fixture), &format!(" {id}")] {
         assert_eq!(error_code(&reset(&path, &[typed]).await.response), ErrorCode::Declined, "{typed:?}");
     }
     drop(reset_to_prompt(&path).await);
@@ -753,14 +762,26 @@ async fn release_check_6_a_request_in_flight_is_cancelled_by_the_withdrawal() {
     let _ = stop.send(());
 }
 
-/// The real filesystem, except that removing `file` fails while armed.
-#[derive(Clone)]
-struct FailingRemoval {
-    file: &'static str,
-    armed: Arc<AtomicBool>,
+/// The real filesystem, except for the failures a test sets.
+#[derive(Clone, Default)]
+struct FailingFs {
+    /// The file whose removal fails.
+    removal: Arc<Mutex<Option<&'static str>>>,
+    /// How reading `manifest.age` fails.
+    manifest_read: Arc<Mutex<Option<io::ErrorKind>>>,
 }
 
-impl StoreFs for FailingRemoval {
+impl FailingFs {
+    fn fail_removal(&self, file: Option<&'static str>) {
+        *self.removal.lock().unwrap() = file;
+    }
+
+    fn fail_manifest_read(&self, kind: Option<io::ErrorKind>) {
+        *self.manifest_read.lock().unwrap() = kind;
+    }
+}
+
+impl StoreFs for FailingFs {
     type File = fs::File;
 
     fn create_private(&self, path: &Path) -> io::Result<fs::File> {
@@ -780,10 +801,10 @@ impl StoreFs for FailingRemoval {
     }
 
     fn remove_file(&self, path: &Path) -> io::Result<()> {
-        if self.armed.load(Ordering::SeqCst) && path.file_name() == Some(self.file.as_ref()) {
-            return Err(io::Error::other("injected removal failure"));
+        match *self.removal.lock().unwrap() {
+            Some(file) if path.ends_with(file) => Err(io::Error::other("injected removal failure")),
+            _ => OsFs.remove_file(path),
         }
-        OsFs.remove_file(path)
     }
 
     fn sync_dir(&self, dir: &Path) -> io::Result<()> {
@@ -795,7 +816,10 @@ impl StoreFs for FailingRemoval {
     }
 
     fn read_bounded(&self, path: &Path, max_len: u64) -> io::Result<Vec<u8>> {
-        OsFs.read_bounded(path, max_len)
+        match *self.manifest_read.lock().unwrap() {
+            Some(kind) if path.ends_with("manifest.age") => Err(kind.into()),
+            _ => OsFs.read_bounded(path, max_len),
+        }
     }
 }
 
@@ -807,10 +831,8 @@ async fn release_check_12_a_failed_removal_logs_reset_failed_and_the_next_reset_
     let logs = captured_logs();
     let fixture = Fixture::new().await;
     let id = vault_id(&fixture);
-    let fs = FailingRemoval {
-        file: "approval.age",
-        armed: Arc::new(AtomicBool::new(true)),
-    };
+    let fs = FailingFs::default();
+    fs.fail_removal(Some("approval.age"));
     let service = fixture.ready_on(fs.clone()).await;
     let (path, stop) = serve_admin(&service);
 
@@ -843,12 +865,374 @@ async fn release_check_12_a_failed_removal_logs_reset_failed_and_the_next_reset_
         ErrorCode::AlreadyInitialized
     );
 
-    fs.armed.store(false, Ordering::SeqCst);
+    fs.fail_removal(None);
     let state_dir = fixture.path("state").to_string_lossy().into_owned();
     let finished = reset(&path, &[&state_dir]).await;
 
     assert_eq!(result(&finished).0, None);
     assert_eq!(service.status().await.vault, VaultStatus::NotInitialized);
+    assert_discarded(&fixture);
+    let _ = stop.send(());
+}
+
+/// The summary's line for an Initialized vault whose ID cannot be read.
+const UNREADABLE_ID: &str = "discard an Initialized vault whose vault ID cannot be read from manifest.age";
+
+/// Cuts the manifest short, inside its clear header.
+fn truncate_manifest(fixture: &Fixture) {
+    let manifest = fs::File::options().write(true).open(fixture.path("state/manifest.age")).unwrap();
+    manifest.set_len(10).unwrap();
+}
+
+/// Resets the fixture's vault, whose ID `id` cannot be read. The old ID and other wrong answers remove nothing; the state
+/// directory's path removes the whole vault, and then `init` runs.
+async fn reset_by_path_then_init<F: StoreFs + Send + Sync + 'static>(fixture: &Fixture, service: &Arc<ServiceContext<F>>, id: VaultId) {
+    let (path, stop) = serve_admin(service);
+    let (state_dir, id) = (state_dir(fixture), id.to_string());
+    let (before, state) = (files(fixture), service.state().await);
+
+    for typed in ["", "yes", &id, &format!("{state_dir}/"), &state_dir.to_uppercase()] {
+        let declined = reset(&path, &[typed]).await;
+        assert_eq!(error_code(&declined.response), ErrorCode::Declined, "{typed:?}");
+        assert_eq!(files(fixture), before, "{typed:?}");
+        assert_eq!(service.state().await, state, "{typed:?}");
+    }
+    let exchanged = reset(&path, &[&state_dir]).await;
+
+    assert_eq!(exchanged.prompts, [confirmation_prompt(&state_dir, "this vault")]);
+    assert!(exchanged.notices.contains(UNREADABLE_ID), "{}", exchanged.notices);
+    assert!(!exchanged.notices.contains(&id), "{}", exchanged.notices);
+    let (confirmed, removed, foreign, _, uncertain) = result(&exchanged);
+    assert_eq!(
+        (confirmed, removed, foreign, uncertain),
+        (None, FULL_VAULT_FILES, Vec::new(), false)
+    );
+    assert_eq!(service.state().await, ServiceState::Locked);
+    assert_discarded(fixture);
+    init_after_reset(&path).await;
+    let _ = stop.send(());
+}
+
+#[tokio::test]
+async fn release_check_13_a_truncated_manifest_is_reset_with_the_state_directory_path() {
+    let logs = captured_logs();
+    let fixture = Fixture::new().await;
+    let id = vault_id(&fixture);
+    let service = fixture.ready().await;
+    service.lock(DRAIN).await.unwrap();
+    truncate_manifest(&fixture);
+
+    reset_by_path_then_init(&fixture, &service, id).await;
+
+    let confirmed = logs.events("vault.reset-confirmed").into_iter();
+    let confirmed = confirmed
+        .filter(|e| e["initialization"] == "initialized" && e.get("vault_id").is_none())
+        .find(|e| e["from_state"] == "locked")
+        .expect("the confirmed event leaves out the vault ID");
+    assert_audit_record(&confirmed, "WARN", &["verified", "initialization", "from_state", "resumes"]);
+    assert_eq!((&confirmed["verified"], &confirmed["resumes"]), (&false.into(), &false.into()));
+    let discarded = logs.events("vault.reset").into_iter().find(|e| e.get("vault_id").is_none());
+    let discarded = discarded.expect("the reset event leaves out the vault ID");
+    assert_audit_record(&discarded, "WARN", &["files", "foreign", "finish_uncertain"]);
+}
+
+#[tokio::test]
+async fn release_check_13_a_manifest_over_the_size_limit_is_reset_with_the_state_directory_path() {
+    let fixture = Fixture::new().await;
+    let id = vault_id(&fixture);
+    let service = fixture.ready().await;
+    service.lock(DRAIN).await.unwrap();
+    // The header is whole: the length alone keeps the file from being read.
+    let manifest = fs::File::options().write(true).open(fixture.path("state/manifest.age")).unwrap();
+    manifest.set_len(MAX_MANIFEST_LEN as u64 + 1).unwrap();
+
+    reset_by_path_then_init(&fixture, &service, id).await;
+}
+
+#[tokio::test]
+async fn release_check_13_an_unreadable_vault_id_is_reset_with_the_path_from_policy_invalid() {
+    let fixture = Fixture::new().await;
+    let id = vault_id(&fixture);
+    let service = fixture.ready().await;
+    fs::write(fixture.path("etc/config.toml"), "not a config").unwrap();
+    service.reload().await.unwrap();
+    assert_eq!(service.state().await, ServiceState::Unavailable(FailureReason::PolicyInvalid));
+    truncate_manifest(&fixture);
+
+    reset_by_path_then_init(&fixture, &service, id).await;
+}
+
+#[tokio::test]
+async fn release_check_13_an_unreadable_vault_id_is_reset_with_the_path_from_recovery_needed() {
+    let fixture = Fixture::new().await;
+    let id = vault_id(&fixture);
+    truncate_manifest(&fixture);
+    let service = fixture.start().await;
+    assert_eq!(service.state().await, ServiceState::Unavailable(FailureReason::RecoveryNeeded));
+
+    reset_by_path_then_init(&fixture, &service, id).await;
+}
+
+/// Release check 13: every damage to the clear header asks for the path, and the summary shows none of its bytes. The
+/// version byte is 238, which no other text of the summary holds.
+#[tokio::test]
+async fn release_check_13_every_damaged_header_asks_for_the_path_and_shows_no_contents() {
+    let fixture = Fixture::new().await;
+    let id = vault_id(&fixture).to_string();
+    let service = fixture.ready().await;
+    service.lock(DRAIN).await.unwrap();
+    let (path, stop) = serve_admin(&service);
+    let manifest = fs::read(fixture.path("state/manifest.age")).unwrap();
+    let damaged = |at: usize, byte: u8| {
+        let mut bytes = manifest.clone();
+        bytes[at] = byte;
+        bytes
+    };
+    // Byte 11 holds the UUID version, 4, in its high half.
+    let headers = [
+        Vec::new(),
+        manifest[..20].to_vec(),
+        damaged(0, b'?'),
+        damaged(4, 238),
+        damaged(11, 0x11),
+    ];
+
+    for header in headers {
+        fs::write(fixture.path("state/manifest.age"), &header).unwrap();
+        let before = files(&fixture);
+        let declined = reset(&path, &[&id]).await;
+        let context = format!("{:?}: {}", &header[..header.len().min(21)], declined.notices);
+        assert_eq!(
+            declined.prompts,
+            [confirmation_prompt(&state_dir(&fixture), "this vault")],
+            "{context}"
+        );
+        assert_eq!(error_code(&declined.response), ErrorCode::Declined, "{context}");
+        assert!(declined.notices.contains(UNREADABLE_ID), "{context}");
+        let shown = declined.notices.replace(&state_dir(&fixture), "");
+        assert!(!shown.contains("238") && !shown.contains(&id), "{context}");
+        assert_eq!(files(&fixture), before, "{context}");
+    }
+    let _ = stop.send(());
+}
+
+/// Release check 13: a manifest cut off just after its clear header still gives its ID, so only the ID resets the vault.
+#[tokio::test]
+async fn release_check_13_a_readable_vault_id_is_needed_and_the_path_is_refused() {
+    let fixture = Fixture::new().await;
+    let id = vault_id(&fixture);
+    let service = fixture.ready().await;
+    service.lock(DRAIN).await.unwrap();
+    let (path, stop) = serve_admin(&service);
+    let whole = fs::read(fixture.path("state/manifest.age")).unwrap();
+
+    for manifest in [whole.as_slice(), &whole[..21]] {
+        fs::write(fixture.path("state/manifest.age"), manifest).unwrap();
+        let before = files(&fixture);
+        let declined = reset(&path, &[&state_dir(&fixture)]).await;
+        assert_eq!(declined.prompts, [confirmation_prompt(&id.to_string(), "this vault")]);
+        assert_eq!(error_code(&declined.response), ErrorCode::Declined);
+        assert_eq!(files(&fixture), before);
+    }
+    assert_eq!(result(&reset(&path, &[&id.to_string()]).await).0, Some(id));
+    assert_discarded(&fixture);
+    let _ = stop.send(());
+}
+
+/// Asserts `reset` is refused before its prompt because the vault ID could not be read, and changes nothing.
+async fn assert_refused_before_the_prompt(fixture: &Fixture, path: &Path, context: &str) {
+    let before = files(fixture);
+    let refused = reset(path, &[]).await;
+    assert!(
+        refused.prompts.is_empty() && refused.notices.is_empty(),
+        "{context}: {:?}",
+        refused.prompts
+    );
+    assert_eq!(error_code(&refused.response), ErrorCode::ResetFailed, "{context}");
+    let message = message(&refused.response);
+    assert!(message.contains("cannot read the vault ID"), "{context}: {message}");
+    assert_eq!(files(fixture), before, "{context}");
+}
+
+#[tokio::test]
+async fn release_check_14_a_manifest_that_is_not_a_regular_file_is_refused_before_the_prompt() {
+    let fixture = Fixture::new().await;
+    let service = fixture.ready().await;
+    service.lock(DRAIN).await.unwrap();
+    let (path, stop) = serve_admin(&service);
+    let (manifest, outside) = (fixture.path("state/manifest.age"), fixture.path("outside.age"));
+    fs::rename(&manifest, &outside).unwrap();
+    let target = fs::read(&outside).unwrap();
+
+    std::os::unix::fs::symlink(&outside, &manifest).unwrap();
+    assert_refused_before_the_prompt(&fixture, &path, "symlink").await;
+    assert_eq!(fs::read_link(&manifest).unwrap(), outside);
+    assert_eq!(fs::read(&outside).unwrap(), target);
+    fs::remove_file(&manifest).unwrap();
+
+    fs::create_dir(&manifest).unwrap();
+    fs::write(manifest.join("inside"), b"kept").unwrap();
+    assert_refused_before_the_prompt(&fixture, &path, "directory").await;
+    assert_eq!(fs::read(manifest.join("inside")).unwrap(), b"kept");
+    let _ = stop.send(());
+}
+
+/// Release check 14: an I/O error says nothing about what the manifest holds, so it never asks for the path, even over a
+/// manifest whose ID could not be read. `NotFound` is a manifest that goes after the directory is listed.
+#[tokio::test]
+async fn release_check_14_an_io_error_on_the_manifest_is_refused_before_the_prompt() {
+    let fixture = Fixture::new().await;
+    let failing = FailingFs::default();
+    let service = fixture.ready_on(failing.clone()).await;
+    service.lock(DRAIN).await.unwrap();
+    truncate_manifest(&fixture);
+    let (path, stop) = serve_admin(&service);
+
+    for kind in [io::ErrorKind::PermissionDenied, io::ErrorKind::NotFound, io::ErrorKind::Other] {
+        failing.fail_manifest_read(Some(kind));
+        assert_refused_before_the_prompt(&fixture, &path, &format!("{kind:?}")).await;
+    }
+    let _ = stop.send(());
+}
+
+/// Release check 15: a manifest put back while the prompt is open has an ID to type, so the path is declined.
+#[tokio::test]
+async fn release_check_15_a_manifest_readable_again_at_step_4_declines_the_path() {
+    let fixture = Fixture::new().await;
+    let service = fixture.ready().await;
+    service.lock(DRAIN).await.unwrap();
+    let manifest = fs::read(fixture.path("state/manifest.age")).unwrap();
+    truncate_manifest(&fixture);
+    let (path, stop) = serve_admin(&service);
+
+    let mut stream = reset_to_prompt(&path).await;
+    fs::write(fixture.path("state/manifest.age"), &manifest).unwrap();
+    let before = files(&fixture);
+    let response = answer(&mut stream, &state_dir(&fixture)).await;
+
+    assert_eq!(error_code(&response), ErrorCode::Declined);
+    assert!(
+        message(&response).contains("could not be read at the summary"),
+        "{}",
+        message(&response)
+    );
+    assert_eq!(files(&fixture), before);
+    let _ = stop.send(());
+}
+
+/// Release check 15: a vault put back, opened and damaged again while the prompt is open is still open, so its ID is
+/// known and the path is declined.
+#[tokio::test]
+async fn release_check_15_a_vault_opened_before_step_4_declines_the_path() {
+    let fixture = Fixture::new().await;
+    let service = fixture.ready().await;
+    reset_then_init(&fixture, &service, FULL_VAULT_FILES).await;
+    let manifest = fs::read(fixture.path("state/manifest.age")).unwrap();
+    truncate_manifest(&fixture);
+    let (path, stop) = serve_admin(&service);
+
+    let mut stream = reset_to_prompt(&path).await;
+    fs::write(fixture.path("state/manifest.age"), &manifest).unwrap();
+    unlock_new_vault(&service).await;
+    assert_eq!(service.state().await, ServiceState::Ready);
+    truncate_manifest(&fixture);
+    let before = files(&fixture);
+    let response = answer(&mut stream, &state_dir(&fixture)).await;
+
+    assert_eq!(error_code(&response), ErrorCode::Declined);
+    assert_eq!(files(&fixture), before);
+    assert_eq!(service.state().await, ServiceState::Ready);
+    let _ = stop.send(());
+}
+
+/// Release check 15: at step 4, a planned ID that can no longer be read, or a failure that gives no confirmation at the
+/// summary, removes nothing. The discard's own check of the manifest would fail too, so each case looks for the message of
+/// the check before it.
+#[tokio::test]
+async fn release_check_15_a_manifest_read_that_fails_at_step_4_removes_nothing() {
+    let fixture = Fixture::new().await;
+    let id = vault_id(&fixture).to_string();
+    let failing = FailingFs::default();
+    let service = fixture.ready_on(failing.clone()).await;
+    service.lock(DRAIN).await.unwrap();
+    let (path, stop) = serve_admin(&service);
+    let assert_unread = |response: AdminResponse| {
+        assert_eq!(error_code(&response), ErrorCode::ResetFailed);
+        assert!(message(&response).contains("cannot read the vault ID"), "{}", message(&response));
+    };
+
+    let mut stream = reset_to_prompt(&path).await;
+    truncate_manifest(&fixture);
+    let before = files(&fixture);
+    assert_unread(answer(&mut stream, &id).await);
+    assert_eq!(files(&fixture), before, "a planned ID");
+
+    let mut stream = reset_to_prompt(&path).await;
+    failing.fail_manifest_read(Some(io::ErrorKind::PermissionDenied));
+    assert_unread(answer(&mut stream, &state_dir(&fixture)).await);
+    assert_eq!(files(&fixture), before, "an I/O error");
+    let _ = stop.send(());
+}
+
+/// A manifest damaged under an open vault: its ID is known, so the path is declined, and step 4 cannot check the ID, so
+/// the reset removes nothing until `lock` closes the vault.
+#[tokio::test]
+async fn a_manifest_damaged_while_ready_is_reset_after_a_lock() {
+    let fixture = Fixture::new().await;
+    let id = vault_id(&fixture);
+    let service = fixture.ready().await;
+    truncate_manifest(&fixture);
+    let (path, stop) = serve_admin(&service);
+    let before = files(&fixture);
+
+    assert_eq!(
+        error_code(&reset(&path, &[&state_dir(&fixture)]).await.response),
+        ErrorCode::Declined
+    );
+    let unchecked = reset(&path, &[&id.to_string()]).await;
+    assert_eq!(unchecked.prompts, [confirmation_prompt(&id.to_string(), "this vault")]);
+    assert_eq!(error_code(&unchecked.response), ErrorCode::ResetFailed);
+    assert_eq!(files(&fixture), before);
+    assert_eq!(service.state().await, ServiceState::Ready);
+    let _ = stop.send(());
+
+    service.lock(DRAIN).await.unwrap();
+    reset_by_path_then_init(&fixture, &service, id).await;
+}
+
+/// Release check 13: a reset stopped before `reset.unfinished` asks for the path for this vault again, and one stopped
+/// after it for these files.
+#[tokio::test]
+async fn release_check_13_a_stopped_reset_of_an_unreadable_vault_id_goes_on_with_the_path() {
+    let fixture = Fixture::new().await;
+    let failing = FailingFs::default();
+    let service = fixture.ready_on(failing.clone()).await;
+    service.lock(DRAIN).await.unwrap();
+    truncate_manifest(&fixture);
+    let (path, stop) = serve_admin(&service);
+    let state_dir = state_dir(&fixture);
+
+    // A leftover temp file of the marker's name fails the durable write at `begin`.
+    fs::write(fixture.path("state/.reset.unfinished.tmp"), b"").unwrap();
+    let at_begin = reset(&path, &[&state_dir]).await;
+    assert_eq!(error_code(&at_begin.response), ErrorCode::ResetFailed);
+    let text = message(&at_begin.response);
+    assert!(text.contains("the vault is unchanged"), "{text}");
+    assert!(fixture.path("state/manifest.age").exists());
+    fs::remove_file(fixture.path("state/.reset.unfinished.tmp")).unwrap();
+
+    failing.fail_removal(Some("approval.age"));
+    let at_removal = reset(&path, &[&state_dir]).await;
+    assert_eq!(at_removal.prompts, [confirmation_prompt(&state_dir, "this vault")]);
+    assert_eq!(error_code(&at_removal.response), ErrorCode::ResetFailed);
+    assert!(!fixture.path("state/manifest.age").exists());
+    assert_eq!(service.status().await.vault, VaultStatus::ResetUnfinished);
+
+    failing.fail_removal(None);
+    let resumed = reset(&path, &[&state_dir]).await;
+    assert_eq!(resumed.prompts, [confirmation_prompt(&state_dir, "these files")]);
+    assert!(resumed.notices.contains("the files of an interrupted reset"), "{}", resumed.notices);
+    assert_eq!(result(&resumed).0, None);
     assert_discarded(&fixture);
     let _ = stop.send(());
 }

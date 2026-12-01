@@ -23,8 +23,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use iron_vault_store::{
-    DiscardError, DiscardFailure, DiscardedVault, ErrorKindLabel, InitializationState, ResetScope, ResetStep, StoreFs, VaultId,
-    discard_vault, read_unverified_vault_id, reset_scope,
+    DiscardError, DiscardFailure, DiscardedVault, ErrorKindLabel, InitializationState, ResetScope, ResetStep, StoreFs,
+    UnverifiedVaultIdError, VaultId, discard_vault, read_unverified_vault_id, reset_scope,
 };
 use tokio::sync::OwnedMutexGuard;
 
@@ -34,7 +34,7 @@ use crate::audit::vault::{ResetConfirmed, ResetFailed, VaultReset};
 use crate::service_state::{AdminOperation, ServiceEvent, ServiceState, next};
 use crate::serving_snapshot::Withdrawn;
 
-/// The vault reset would discard, when the state is Initialized.
+/// The vault reset would discard, when the state is Initialized and its vault ID is known.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PlannedVault {
     /// The vault ID: from the open vault in Ready, or else from the manifest's clear header.
@@ -48,7 +48,8 @@ pub struct PlannedVault {
 pub struct ResetPlan {
     /// What the directories hold.
     pub scope: ResetScope,
-    /// The vault, when the state is Initialized.
+    /// The vault, when the state is Initialized and its vault ID is known. An Initialized vault whose ID cannot be read
+    /// has `None` here, so only `scope.state` tells it from directories with no Initialized vault.
     pub vault: Option<PlannedVault>,
     /// The service state reset started from.
     pub from: ServiceState,
@@ -59,7 +60,8 @@ pub struct ResetPlan {
 }
 
 impl ResetPlan {
-    /// Returns the text the owner must type: the vault ID of an Initialized vault, or else the state directory's path.
+    /// Returns the text the owner must type: the vault ID when [`vault`](Self::vault) holds one, or else the state
+    /// directory's path.
     pub fn confirmation(&self) -> String {
         self.vault.map_or_else(|| self.state_dir.clone(), |vault| vault.id.to_string())
     }
@@ -99,7 +101,7 @@ pub enum ResetRefusal {
 /// A finished reset.
 #[derive(Debug)]
 pub struct ResetOutcome {
-    /// The vault ID that was confirmed, when the state was Initialized.
+    /// The vault ID that was confirmed, or `None` when the confirmation was the state directory's path.
     pub vault_id: Option<VaultId>,
     /// What the discard removed and left.
     pub discarded: DiscardedVault,
@@ -145,7 +147,7 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
         }
         let (open_id, credentials) = open.map_or((None, None), |(id, credentials)| (Some(id), credentials));
         let vault = match scope.state {
-            InitializationState::Initialized => Some(self.planned_vault(open_id).await?),
+            InitializationState::Initialized => self.planned_vault(open_id).await?,
             _ => None,
         };
         let state_dir = self.setup.paths.state_dir.to_str().map(str::to_owned);
@@ -214,7 +216,7 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
         if !from.admin_allows(AdminOperation::Reset) {
             return Err(ResetRefusal::WrongState(from));
         }
-        self.recheck_scope(plan).await?;
+        self.recheck_scope(plan, inner.open.is_some()).await?;
         let to = match from {
             ServiceState::Locked => ServiceState::Locked,
             _ => next(from, ServiceEvent::Lock).map_err(|refused| ResetRefusal::WrongState(refused.state))?,
@@ -250,9 +252,10 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
         }
     }
 
-    /// Runs step 4's second look at the directories: nothing there ends with `NothingToReset`, and any other change
-    /// from what the summary described ends with `Changed`.
-    async fn recheck_scope(&self, plan: &ResetPlan) -> Result<(), ResetRefusal> {
+    /// Runs step 4's second look at the directories: nothing there ends with `NothingToReset`, and a different
+    /// initialization state or vault ends with `Changed`. A manifest that cannot be read ends with `Unreadable`, unless
+    /// what it holds was the reason at the summary too.
+    async fn recheck_scope(&self, plan: &ResetPlan, vault_open: bool) -> Result<(), ResetRefusal> {
         let now = self.read_reset_scope().await?;
         if !now.has_vault_file {
             return Err(nothing_to_reset(&now));
@@ -264,22 +267,39 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
                 now.state
             )));
         }
-        match plan.vault {
-            Some(vault) if self.read_vault_id().await? != vault.id => Err(ResetRefusal::Changed(
-                "the vault in the directories is not the one the summary named".to_owned(),
-            )),
-            _ => Ok(()),
+        let initialized = now.state == InitializationState::Initialized;
+        let changed = match plan.vault {
+            Some(vault) if self.read_vault_id().await?.map_err(unreadable_id)? != vault.id => {
+                "the vault in the directories is not the one the summary named"
+            }
+            // The path is never the confirmation of a vault whose ID is known, from its manifest or because it is open.
+            None if initialized && (vault_open || self.vault_id_if_readable().await?.is_some()) => {
+                "the vault ID could not be read at the summary and is known now"
+            }
+            _ => return Ok(()),
+        };
+        Err(ResetRefusal::Changed(changed.to_owned()))
+    }
+
+    /// Returns the vault of an Initialized state: the open vault's ID, or else the manifest's clear header, or `None`
+    /// when what the manifest holds is why its ID cannot be read.
+    async fn planned_vault(&self, open_id: Option<VaultId>) -> Result<Option<PlannedVault>, ResetRefusal> {
+        match open_id {
+            Some(id) => Ok(Some(PlannedVault { id, verified: true })),
+            None => {
+                let id = self.vault_id_if_readable().await?;
+                Ok(id.map(|id| PlannedVault { id, verified: false }))
+            }
         }
     }
 
-    /// Returns the vault of an Initialized state: the open vault's ID, or else the manifest's clear header.
-    async fn planned_vault(&self, open_id: Option<VaultId>) -> Result<PlannedVault, ResetRefusal> {
-        match open_id {
-            Some(id) => Ok(PlannedVault { id, verified: true }),
-            None => Ok(PlannedVault {
-                id: self.read_vault_id().await?,
-                verified: false,
-            }),
+    /// Returns the vault ID in the manifest's clear header, or `None` when what the manifest holds is why it cannot be
+    /// read. Any other failure ends with `Unreadable`.
+    async fn vault_id_if_readable(&self) -> Result<Option<VaultId>, ResetRefusal> {
+        match self.read_vault_id().await? {
+            Ok(id) => Ok(Some(id)),
+            Err(error) if error.is_about_contents() => Ok(None),
+            Err(error) => Err(unreadable_id(error)),
         }
     }
 
@@ -289,12 +309,16 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
         read.map_err(|_| unreadable("the read did not finish"))?.map_err(unreadable)
     }
 
-    async fn read_vault_id(&self) -> Result<VaultId, ResetRefusal> {
+    /// Reads the manifest's clear header. The outer error is a read that did not finish.
+    async fn read_vault_id(&self) -> Result<Result<VaultId, UnverifiedVaultIdError>, ResetRefusal> {
         let (locks, setup) = (Arc::clone(&self.locks), Arc::clone(&self.setup));
         let read = tokio::task::spawn_blocking(move || read_unverified_vault_id(&locks.state, &setup.fs)).await;
-        read.map_err(|_| unreadable("the read did not finish"))?
-            .map_err(|e| unreadable(format!("cannot read the vault ID from the manifest: {e}")))
+        read.map_err(|_| unreadable("the read did not finish"))
     }
+}
+
+fn unreadable_id(error: UnverifiedVaultIdError) -> ResetRefusal {
+    unreadable(format!("cannot read the vault ID from the manifest: {error}"))
 }
 
 fn unreadable(why: impl ToString) -> ResetRefusal {

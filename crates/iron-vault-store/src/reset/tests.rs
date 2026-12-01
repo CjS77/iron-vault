@@ -366,6 +366,73 @@ fn a_store_owned_name_that_is_not_a_regular_file_stops_the_discard_before_any_wr
     assert_eq!(std::fs::read(outside.path().join("target")).unwrap(), b"t");
 }
 
+/// Returns whether reading the vault ID fails because of what `manifest.age` holds, or `None` when the ID is read.
+fn about_contents(dirs: &Dirs) -> Option<bool> {
+    read_unverified_vault_id(&dirs.state, &OsFs).err().map(|e| e.is_about_contents())
+}
+
+#[test]
+fn a_vault_id_unreadable_because_of_what_the_manifest_holds_is_told_from_every_other_failure() {
+    let dirs = Dirs::new("reset-about-contents");
+    dirs.init(&OsFs);
+    let path = dirs.state_dir.path().join("manifest.age");
+    let whole = std::fs::read(&path).unwrap();
+    let with_byte = |at: usize, byte: u8| whole.iter().enumerate().map(|(i, &b)| if i == at { byte } else { b }).collect();
+    let mut oversized = whole.clone();
+    oversized.resize(MAX_MANIFEST_LEN + 1, 0);
+    // Offset 4 is the format version, and offset 11 holds the UUID version in its high half.
+    let damaged: [Vec<u8>; 6] = [
+        Vec::new(),
+        whole[..20].to_vec(),
+        with_byte(0, b'?'),
+        with_byte(4, 238),
+        with_byte(11, 0x11),
+        oversized,
+    ];
+    damaged.iter().for_each(|manifest| {
+        std::fs::write(&path, manifest).unwrap();
+        assert_eq!(about_contents(&dirs), Some(true), "{:?}", &manifest[..manifest.len().min(21)]);
+    });
+    std::fs::write(&path, &whole[..21]).unwrap();
+    assert_eq!(about_contents(&dirs), None, "the header alone gives the ID");
+
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(about_contents(&dirs), Some(false), "missing");
+    std::os::unix::fs::symlink(dirs.state_dir.path().join("identity.age"), &path).unwrap();
+    assert_eq!(about_contents(&dirs), Some(false), "symlink");
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    assert_eq!(about_contents(&dirs), Some(false), "directory");
+    std::fs::remove_dir(&path).unwrap();
+    crate::test_dir::make_fifo(&path);
+    assert_eq!(about_contents(&dirs), Some(false), "FIFO");
+    let io = |kind| {
+        UnverifiedVaultIdError::from(ReadError::Io {
+            file: StateFileName::manifest(),
+            kind,
+        })
+    };
+    assert!(!io(io::ErrorKind::PermissionDenied).is_about_contents());
+}
+
+#[test]
+fn a_manifest_whose_id_cannot_be_read_is_discarded_unread() {
+    // The last is a sparse 1 TiB file, so the discard can only pass by not reading it.
+    [0, 10, 1 << 40].into_iter().for_each(|len| {
+        let dirs = Dirs::new("reset-unreadable-id");
+        dirs.init(&OsFs);
+        let manifest = std::fs::File::options()
+            .write(true)
+            .open(dirs.state_dir.path().join("manifest.age"))
+            .unwrap();
+        manifest.set_len(len).unwrap();
+        assert_eq!(dirs.read(&OsFs), InitializationState::Initialized, "{len}");
+        let discarded = dirs.discard(&OsFs).unwrap();
+        assert_eq!(discarded.removed.first().map(String::as_str), Some("manifest.age"), "{len}");
+        assert_eq!(dirs.names(&OsFs), lock_files_only(), "{len}");
+    });
+}
+
 #[test]
 fn the_reset_marker_decides_the_state_whatever_else_is_there() {
     let dirs = Dirs::new("reset-check-zero");
