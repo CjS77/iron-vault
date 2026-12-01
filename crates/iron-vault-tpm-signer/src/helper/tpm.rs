@@ -13,7 +13,7 @@
 //! primary's name = blob's? ──no──▶ NotThisTpm     (another TPM, or this one after a clear)
 //! loaded key = pinned key? ──no──▶ KeyMismatch
 //! counter below the share? ──no──▶ LockedOut
-//! TPM2_Sign with the auth value ──▶ Signed, or WrongPin (one try spent)
+//! TPM2_Sign with the auth value ──▶ Signed, WrongPin (one try spent), or LockedOut (lockout since the counter was read)
 //! ```
 //!
 //! Every handle is flushed on every path: without a resource manager, a leaked handle would stay in the TPM.
@@ -42,9 +42,11 @@ use tss_esapi::traits::{Marshall, UnMarshall};
 use tss_esapi::tss2_esys::TPMT_TK_HASHCHECK;
 use tss_esapi::{Context, Error, WrapperErrorKind};
 
-/// Says why a step stopped short of its answer: a refusal to send as it is, or a TSS failure to map to a status.
+/// Says why a step stopped short of its answer: a refusal to send as it is, a sign the TPM refused because it was in
+/// lockout, with the reserve read before that sign, or a TSS failure to map to a status.
 enum Stop {
     Refuse(Box<Response>),
+    SignLockedOut(LockoutReserve),
     Tss(Error),
 }
 
@@ -75,6 +77,7 @@ pub fn answer(tcti: &str, request: Request) -> Response {
     };
     outcome.unwrap_or_else(|stop| match stop {
         Stop::Refuse(response) => *response,
+        Stop::SignLockedOut(before) => before.sign_locked_out(read_reserve_again(tcti)),
         Stop::Tss(error) => tpm_error(error),
     })
 }
@@ -131,7 +134,7 @@ fn sign(tcti: &str, request: &SignRequest) -> Step<Response> {
                 let ticket = null_ticket()?;
                 context
                     .sign(key, digest, scheme, ticket)
-                    .map_err(|error| sign_failure(error, &reserve))
+                    .map_err(|error| sign_failure(error, reserve))
             })?;
             Ok(Response::Signed {
                 signature: signature_bytes(&signature).ok_or(Response::KeyMismatch)?,
@@ -162,6 +165,15 @@ fn read_reserve(context: &mut Context) -> Step<LockoutReserve> {
         interval_seconds: value(PropertyTag::LockoutInterval).ok_or_else(missing)?,
         in_lockout: value(PropertyTag::Permanent).ok_or_else(missing)? & TPMA_PERMANENT_INLOCKOUT != 0,
     })
+}
+
+/// Reads the reserve after a sign the TPM refused because it was in lockout, or returns `None` when it can't be read.
+///
+/// By now `sign` has flushed its handles and closed its context, and the decoded request is dropped. The read has its
+/// own context, so it needs no handle, session or authorization from the sign, and its failure can't keep one from
+/// being flushed. It sends the same unauthorized command as the first read, so it spends no try.
+fn read_reserve_again(tcti: &str) -> Option<LockoutReserve> {
+    open(tcti).and_then(|mut context| read_reserve(&mut context)).ok()
 }
 
 /// Creates the transient storage primary from the TCG storage root key template for ECC NIST P-256, runs `f` with it,
@@ -322,22 +334,19 @@ fn unmarshall_private(bytes: &[u8]) -> Option<Private> {
     }
 }
 
-/// Maps a failure of the key's own `TPM2_Sign` to a response.
+/// Maps a failure of the key's own `TPM2_Sign` to the reason to stop; `reserve` was read before the sign.
 ///
 /// Only this command uses the PIN's authorization value, so only here does a refused authorization mean a wrong PIN,
-/// with one try spent. Lockout here means the TPM entered lockout after the reserve was read; the wait is then one
-/// lockout interval, the earliest the TPM can leave lockout.
-fn sign_failure(error: Error, reserve: &LockoutReserve) -> Stop {
+/// with one try spent. `reserve` allowed the try, so it can't give the wait when the TPM answers that it is in lockout:
+/// [`answer`] takes the wait from [`LockoutReserve::sign_locked_out`], once the reserve has been read again.
+fn sign_failure(error: Error, reserve: LockoutReserve) -> Stop {
     let kind = match &error {
         Error::Tss2Error(code) => code.kind(),
         Error::WrapperError(_) => None,
     };
     match kind {
         Some(Tss2ResponseCodeKind::AuthFail | Tss2ResponseCodeKind::BadAuth) => Response::WrongPin.into(),
-        Some(Tss2ResponseCodeKind::Lockout) => Response::LockedOut {
-            wait_seconds: u64::from(reserve.interval_seconds),
-        }
-        .into(),
+        Some(Tss2ResponseCodeKind::Lockout) => Stop::SignLockedOut(reserve),
         _ => Stop::Tss(error),
     }
 }

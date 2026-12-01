@@ -314,6 +314,13 @@ the share at one try per interval. **The reserve rests on serialisation.** The c
 so two instances running at once could each read a counter below the share and both spend a try; `MaxConnections=1`
 ([The helper process](#the-helper-process)) is what makes the read and the try one step.
 
+If the TPM enters lockout between the helper's read and its sign, the sign itself is refused (`TPM_RC_LOCKOUT`). The
+helper then reads the same values again and answers `03` with the wait they give. It uses the maximum in place of the
+counter in three cases: when the counter is below the share, since that reading does not explain the lockout; when it
+cannot read the values; and when the settings are now too weak. In the last two it uses the settings from the first
+read, so the wait can be too short if they have changed since. The answer does not become `06`, because an authorized
+command has run.
+
 **The interval floor bounds guessing.** A compromised service can spend the share at once and then about one try per
 interval: at the 600-second floor, 16 guesses and then at most 144 a day. Against a PIN of 6 decimal digits, the weakest
 the [PIN rules](#the-approval-pin) allow, finding it takes about 9 years on average. The floor and the PIN minimum are

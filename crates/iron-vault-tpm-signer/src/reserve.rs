@@ -63,12 +63,46 @@ impl LockoutReserve {
     /// the TPM takes to forget enough failures for one more try: with a share of 3, a counter of 5 and a 1000-second
     /// interval, it must forget 3 failures, so the wait is 3000 seconds.
     pub fn try_refusal(&self) -> Option<Response> {
-        let share = self.share();
-        self.settings_refusal().or_else(|| {
-            (self.in_lockout || self.counter >= share).then(|| Response::LockedOut {
-                wait_seconds: u64::from(self.counter.saturating_sub(share) + 1) * u64::from(self.interval_seconds),
-            })
-        })
+        self.settings_refusal()
+            .or_else(|| (self.in_lockout || self.counter >= self.share()).then(|| self.locked_out()))
+    }
+
+    /// Returns the `03` answer, [`Response::LockedOut`], to a sign the TPM refused because it was in lockout.
+    ///
+    /// `self` is the reserve read before the sign, so its counter was below the share and says nothing about the
+    /// lockout. `after` is the reserve read again after the sign, or `None` when it could not be read. The answer never
+    /// becomes `06`, which promises that no authorized command ran. Its wait depends on `after`:
+    ///
+    /// ```text
+    /// counter at or over the share ─▶ from that counter, which may be under, at or over the maximum
+    /// counter below the share ──────▶ from a full counter: the reading doesn't explain the lockout
+    /// settings too weak, or None ───▶ from a full counter, with the settings read before the sign
+    /// ```
+    ///
+    /// A full counter is the maximum, where the TPM enters lockout. On the last line the wait can still be too short if
+    /// the settings changed after the first read: the new ones may need a longer wait, or leave the counter over the
+    /// old maximum. While they are too weak, the helper won't sign at all, and its next answer is `06`.
+    pub fn sign_locked_out(&self, after: Option<Self>) -> Response {
+        match after.filter(|after| after.settings_refusal().is_none()) {
+            Some(after) if after.counter >= after.share() => after.locked_out(),
+            Some(after) => after.with_full_counter().locked_out(),
+            None => self.with_full_counter().locked_out(),
+        }
+    }
+
+    fn with_full_counter(self) -> Self {
+        Self {
+            counter: self.max_tries,
+            ..self
+        }
+    }
+
+    /// Builds the `03` answer with the wait for one more try. Widening before the arithmetic keeps it from overflowing.
+    fn locked_out(&self) -> Response {
+        let to_forget = u64::from(self.counter.saturating_sub(self.share())) + 1;
+        Response::LockedOut {
+            wait_seconds: to_forget * u64::from(self.interval_seconds),
+        }
     }
 }
 
@@ -116,5 +150,64 @@ mod tests {
             ..reserve(0, 32, 7200)
         };
         assert_eq!(locked.try_refusal(), Some(Response::LockedOut { wait_seconds: 7200 }));
+    }
+
+    /// The wait after the TPM refuses a sign for lockout, when the reserve read before the sign was `(5, 32, 7200)`.
+    fn wait_after_sign_lockout(after: Option<LockoutReserve>) -> u64 {
+        match reserve(5, 32, 7200).sign_locked_out(after) {
+            Response::LockedOut { wait_seconds } => wait_seconds,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn in_lockout(reserve: LockoutReserve) -> Option<LockoutReserve> {
+        Some(LockoutReserve {
+            in_lockout: true,
+            ..reserve
+        })
+    }
+
+    #[test]
+    fn a_sign_lockout_with_a_full_counter_waits_for_the_whole_reserve() {
+        assert_eq!(wait_after_sign_lockout(in_lockout(reserve(32, 32, 7200))), 122_400);
+    }
+
+    /// The counter rose from 5 to 31 (the TPM has already left lockout), or past the maximum.
+    #[test]
+    fn a_sign_lockout_waits_for_the_counter_read_after_it() {
+        assert_eq!(wait_after_sign_lockout(Some(reserve(31, 32, 7200))), 115_200);
+        assert_eq!(wait_after_sign_lockout(in_lockout(reserve(40, 32, 7200))), 180_000);
+        assert_eq!(wait_after_sign_lockout(in_lockout(reserve(6, 6, 1000))), 4000);
+    }
+
+    #[test]
+    fn a_sign_lockout_assumes_a_full_counter_when_the_reserve_cannot_be_read_again() {
+        assert_eq!(wait_after_sign_lockout(None), 122_400);
+    }
+
+    #[test]
+    fn a_sign_lockout_assumes_a_full_counter_when_some_share_is_free_again() {
+        [0, 15]
+            .iter()
+            .for_each(|counter| assert_eq!(wait_after_sign_lockout(Some(reserve(*counter, 32, 7200))), 122_400, "{counter}"));
+        assert_eq!(wait_after_sign_lockout(in_lockout(reserve(0, 32, 7200))), 122_400);
+        assert_eq!(wait_after_sign_lockout(Some(reserve(0, 6, 1000))), 4000);
+    }
+
+    /// An interval of 0 would give a wait of 0; the answer stays locked out, with the settings read before the sign.
+    #[test]
+    fn a_sign_lockout_under_weakened_settings_uses_the_earlier_settings() {
+        [reserve(32, 32, 0), reserve(32, 32, 599), reserve(1, 1, 7200)]
+            .iter()
+            .for_each(|weak| assert_eq!(wait_after_sign_lockout(in_lockout(*weak)), 122_400, "{weak:?}"));
+    }
+
+    #[test]
+    fn the_largest_wait_does_not_overflow() {
+        let wait_seconds = (u64::from(u32::MAX) - 15) * u64::from(u32::MAX);
+        assert_eq!(
+            wait_after_sign_lockout(in_lockout(reserve(u32::MAX, u32::MAX, u32::MAX))),
+            wait_seconds
+        );
     }
 }
