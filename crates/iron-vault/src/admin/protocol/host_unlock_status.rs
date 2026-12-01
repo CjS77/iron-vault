@@ -11,7 +11,7 @@
 //! 01         unlocked
 //! 02         absent: no host unlock credential
 //! 03         unseal failed
-//! 04         owner-locked: an owner lock kept the vault Locked
+//! 04         owner-locked: the owner-lock file was found, or the check for it failed
 //! 05 rr      refused, for reason rr: 00 memory unprotected, 01 untrusted, 02 unreadable, 03 not an identity,
 //!            04 not initialized, 05 not a recipient
 //! ```

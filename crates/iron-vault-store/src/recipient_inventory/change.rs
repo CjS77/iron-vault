@@ -50,7 +50,7 @@ pub enum RecipientChangeRefusal {
     #[error("the vault would be left with no operational recipient")]
     NoOperational,
     /// The key to remove is the `host-unlock` recipient of the configured host unlock adapter: the identity the unlock
-    /// handoff holds now. Removing it would make the next restart wait for passphrase `unlock`.
+    /// handoff holds now. Removing it would stop that handoff from opening the vault at startup.
     #[error("the recipient is the host unlock identity the unlock handoff holds; retire host unlock on the host first")]
     RemovesConfiguredHostUnlock,
     /// The change would leave no `recovery` recipient, the owner's offline way in.
