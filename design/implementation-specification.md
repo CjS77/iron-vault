@@ -4,12 +4,14 @@ Build one Rust workspace using edition 2024 with a pinned toolchain and shared d
 decisions pure and perform filesystem, HTTP, process, and device I/O through adapters. Establish bounded contexts
 before adding abstractions; crates must not reach into each other's private storage models.
 
-| Crate               | Responsibility                                                                                                                         |
-|---------------------|----------------------------------------------------------------------------------------------------------------------------------------|
-| `iron-vault-policy` | Caller grants, routes, slots, markers, path/method rules, confirmation requirements, and the final outgoing-request decision; no I/O   |
-| `iron-vault-kinds`  | Credential resolution, token lifecycle, provider signing rules, and constrained token-endpoint adapters                                |
-| `iron-vault-store`  | Vault identity, recipient envelopes, record files, manifests, approval metadata, durable transactions, recovery, and connector storage |
-| `iron-vault`        | Service binary, HTTP/admin interfaces, CLI client, config loading, deployment adapters, scrubbing, and logging                         |
+| Crate                     | Responsibility                                                                                                             |
+|---------------------------|----------------------------------------------------------------------------------------------------------------------------|
+| `iron-vault-policy`       | Caller grants, routes, slots, markers, provider definitions, and the final outgoing-request decision; pure, no I/O         |
+| `iron-vault-kinds`        | Credential resolution, token responses, and provider signing rules                                                         |
+| `iron-vault-store`        | Vault identity, recipient envelopes, record files, approval metadata, durable transactions and recovery                    |
+| `iron-vault`              | Service binary, HTTP/admin interfaces, CLI client, config loading, token slots, deployment adapters and scrubbing          |
+| `iron-vault-tpm-protocol` | The TPM signing helper's wire protocol, the TPM key blob's framing, and the TPM approval PIN; pure, no TPM                 |
+| `iron-vault-tpm-signer`   | The TPM signing helper: the TPM approval key, its signatures and the lockout reserve; the only crate that links `tpm2-tss` |
 
 Use value objects that reject invalid hosts, ports, paths, names, versions, and slots on construction. Libraries
 return typed errors with `thiserror`; the binary may use `anyhow` for context. Avoid `unwrap`, `expect`, and `panic!`
