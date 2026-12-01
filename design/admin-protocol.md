@@ -949,7 +949,8 @@ an unknown command, is an error.
 `status` changes nothing and is answered in every state ([§15](iron-vault-specification.md#15-service-states-and-errors)), including Locked and Unavailable, so the owner can
 diagnose why requests fail. The result is the **status report**: fields, never one preformatted string, so the CLI
 renders them and tests assert on values. Every collection is in name order, and the report holds no secret value, record
-digest or permitted origin.
+digest or permitted origin. Tag 20 holds listener addresses and socket paths. Like the rest of the report, it is sent
+only to an [admin principal](#admin-socket), and no log record or audit event carries the report.
 
 | Tag | Field | Value |
 |---|---|---|
@@ -971,6 +972,7 @@ digest or permitted origin.
 | 17 | recovery check detail | UTF-8 text: why tag 13 is `0`, a fixed phrase; empty otherwise |
 | 18 | host unlock outcome | byte value: empty when the profile tries no host unlock (Development); else the startup outcome, `1` unlocked, `2` absent, `3` unseal failed, `4` owner locked, or `5` followed by a refusal code (`0` memory unprotected, `1` untrusted, `2` unreadable, `3` not an identity, `4` not initialized, `5` not a recipient) |
 | 19 | listeners not open | byte value: the listener failure list below; empty when every listener the config names is open |
+| 20 | open listeners | byte value: the open listener list below; empty when no listener is open |
 
 The vault ID, both approval versions, the credentials and the route faults are sealed behind the vault identity
 (`approval.age`, the manifest), so they are unknown while no vault is open. No vault is open in Starting, Locked and
@@ -1020,6 +1022,12 @@ The credential list shares the [64 KiB frame bound](#frame) with the rest of the
 is never truncated; `status` has no error to give for it yet, so the service closes the connection, which the CLI
 reports as a failed exchange. `list` answers `list-too-large` instead.
 
+Except for an open Unix socket that is bound to a longer spelling of its configured path, a listener takes fewer bytes
+in the two listener lists than in its config. systemd can pass such a socket, and a listener rebuild keeps one when the
+new config only shortens the spelling of its path. The config is at most 61 440 bytes, and each listener is in at most
+one list. So without such sockets, the lists never cause this on their own, and a report always fits while no vault is
+open. With enough such sockets, a report might not fit, even while no vault is open.
+
 The route fault list is one entry per route that is unavailable for a cause of its own, in route-name order. A route
 listed here is never listed under a healthy credential; one whose credential is also damaged appears in both lists.
 
@@ -1046,6 +1054,34 @@ without a result: the list then holds every approved listener, each as `bind-ref
 
 The reason is a fixed category chosen from the open error. It carries no path, address, file content or key; the owner's
 log names those.
+
+The open listener list is one entry per open listener, in listener-name order. It is known in every
+state: the provisional listeners until the first Ready since the service started, then the approved ones, and none once
+Stopped. Each entry comes from the listener as it was last opened or rebuilt, so a listener kept through a listener
+rebuild has the settings it now serves with. The service sets both listener lists under one lock, and reads both under
+it for each `status`, so a listener is never in both. The list is empty after a rebuild that ended without a result.
+
+If the task that accepts connections crashes, every listener closes. The open list is then empty, but the listeners are
+not added to the failure list, since none of them failed to open. An open listener's socket file can be deleted or
+replaced while the socket stays open, so an entry does not show that a caller can reach the listener.
+
+| Size | Part |
+|---|---|
+| 1 | listener name length `n`, 1 to 64 |
+| `n` | listener name |
+| 1 | kind: `1` TCP without TLS, `2` TCP with TLS, `3` Unix socket |
+| 1 | bound endpoint length `e`, 0 to 108 |
+| `e` | bound endpoint, UTF-8: for kinds `1` and `2`, `<ip>:<port>`, or `[<ipv6>]:<port>` with any scope ID, as Rust's `SocketAddr` prints it, and never port `0`; for kind `3`, the absolute socket path |
+
+The service reads each bound endpoint from its socket when it makes the list. A length of `0` means that it could not be
+read, or that it is not a UTF-8 path the config allows. The second case cannot happen for a socket the service bound or
+adopted, whose path names the same file as the config's. The configured address or path is never sent in its place, and
+can be spelled differently, as `/run//a.sock` and `/run/a.sock` are for a socket from systemd or one kept through a
+listener rebuild. A socket path is at most 108 bytes, the size of Linux's `sun_path`.
+
+The list is refused (`invalid value`) if it has more than 4096 entries, more than a config can name. It is also refused
+if its names are not strictly ascending, so no name appears twice, or if an entry is cut short or does not match the
+table. An address must be exactly the text its parsed value prints.
 
 #### list
 
@@ -1197,7 +1233,7 @@ is refused before its kind or length is read. Version 1 has not been released, s
 byte values, `config approve` (command 2), `caller-token` (command 3), `unlock` (command 4), `lock` (command 5),
 `status` (command 6), `init` (command 7), `add` (command 8), `list` (command 9), `replace` (command 10), `rm`
 (command 11), `recovery check` (command 12), `recipient list` (command 13), `recipient add` (command 14),
-`recipient remove` (command 15), `approver list` (command 16), `approver add` (command 17), `approver remove` (command 18), `status` tags 13 to 17,
+`recipient remove` (command 15), `approver list` (command 16), `approver add` (command 17), `approver remove` (command 18), `status` tags 13 to 20,
 the prompt's `switchable` tag 3, the switch frame (kind 8), error codes 7 to 39, error codes 40 to 44, the bundle data
 frame (kind 9), `export` (command 19), `import` (command 20), `forget-machine` (command 22), `login` (command 23), `recovery unlock` (command 24), error codes 45 to 48 and error codes 53
 to 62 join it rather than starting
@@ -1331,7 +1367,11 @@ when no file is given ([open question 12](config-approval.md#open-questions)).
 iron-vault init again)`, `import unfinished (run iron-vault import again)` or `reset unfinished (run iron-vault reset again)`), `vault id`, `approval committed`, `approval highest reserved`, `memory protection`,
 `host unlock` (`host unlock: <label>`, only when tag 18 is non-empty), `recovery last checked` (in the [forms recovery.md gives](recovery.md#status)), then one `credential <name>` line per
 credential (or `credentials` alone when there are none or they are unknown), then one `route <name>: unavailable
-(pinned CA unavailable)` line per route fault. A value sealed behind a locked vault prints as `unknown while the vault
+(pinned CA unavailable)` line per route fault, then one `listener <name>: <URL>` line per open listener (or `listeners:
+none open`), then `Listeners not open:` with one line per listener failure, only when there are any. The URL is
+`http://<address>` for kind `1`, `https://<address>` for kind `2`, and `unix:<path>` for kind `3` with control and
+non-ASCII characters in the path escaped, so a path cannot add a line. It is `address unknown` when the bound endpoint
+is empty. A value sealed behind a locked vault prints as `unknown while the vault
 is locked`. Under the development profile the profile line is exactly `profile: development — no isolation from
 malware running as <user>`, with the user the CLI runs as: in development the service account, the admin principal and
 the invoking user are the same account. Under the container profile the line is `profile: container`. The output is a function of the report, so two runs on the same state are

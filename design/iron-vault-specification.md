@@ -918,6 +918,11 @@ or its socket path's directory is missing. The service leaves it out and the oth
 service state does not change, but `status` lists each such listener that is not open with a fixed reason category,
 never a path or a key. A later approval that fixes the cause, or removes the listener, clears the entry.
 
+In every state, `status` also lists each request listener that is open: its name, the TCP address or Unix socket path
+its socket is bound to, and for a TCP listener whether it uses TLS. These come from the open listeners, not from the
+config. Only an admin principal can read them, over the admin socket, and they are never added to a failure entry. An
+open listener does not mean that a request on it succeeds or that a caller can reach it.
+
 A healthy TPM service restarts unattended using a policy such as `Restart=on-failure`. Passphrase-only and later
 YubiKey-only profiles remain locked until the owner supplies the required input. The YubiKey profile reports
 `locked: needs a touch`. The implementation must verify how unclean power loss affects its chosen TPM session and
@@ -944,7 +949,7 @@ release check in [implementation spec §3](implementation-specification.md#3-imp
 | `iron-vault config approve`                      | Run the service-owned pending-config and versioned-signature transaction                                             | v0                                        |
 | `iron-vault config check <file>`                 | Offline and without root: parse and validate a config file; print `Config ok`, or the failure and a non-zero status    | v0                                        |
 | `iron-vault lock` / `unlock`                     | Clear or recover the in-memory vault identity and cached secrets; `--recovery` opens it with the recovery key and sets a new vault passphrase | v0                                        |
-| `iron-vault status`                              | Report service, vault, approval version, affected credential states and listeners not open, without secrets        | v0                                        |
+| `iron-vault status`                              | Report service, vault, approval version, affected credential states, open listeners with their addresses and listeners not open, without secrets | v0                                        |
 | `iron-vault recovery check`                      | Prompt for the offline recovery identity and verify that it opens the current vault identity                         | v0                                        |
 | `iron-vault recipient add` / `remove`            | Require fresh existing-owner authorization; rewrap the vault identity; preserve independent recovery paths           | v0; each device backend follows its phase |
 | `iron-vault export <bundle>` / `import <bundle>` | Authorize migration with an existing source factor before export; require the bundle passphrase on import           | v0                                        |
