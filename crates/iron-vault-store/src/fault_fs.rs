@@ -402,16 +402,70 @@ impl StoreFs for FaultFs {
     }
 }
 
-/// Asserts the durable-write rules on a call trace: every rename, hard link and unlink is followed by an fsync of its
-/// directory, and every write is fsynced before its file is renamed or linked into place.
+/// Asserts the durable-write rules on a call trace:
+///
+/// - every rename and hard link is followed, sooner or later, by an fsync of the new name's directory, and every unlink
+///   by an fsync of its directory;
+/// - every durable replace, a rename of `.<name>.tmp` to `<name>` in one directory, is followed by an fsync of that
+///   directory before the next rename, hard link or unlink that changes a name in it, so each replace is durable before
+///   the next change. Other renames may share one fsync, as the two of a publish do;
+/// - every write is fsynced before its file is renamed or linked into place.
+///
+/// A rename between two directories changes both, but only the new name's directory must be fsynced after it. Creating a
+/// file is not a change: each writer creates its file under a temporary or partial name, and the rename or link that
+/// puts it in place is one.
 ///
 /// A failed call changed nothing, so pass a trace without failed calls: [`FaultFs::succeeded_since`], or the trace of a
-/// run in which every call succeeded.
+/// run in which every call succeeded. A durable replace whose failed fsync is left out counts as unsynced, so any change to
+/// its directory before another fsync fails the check, even a retry of that replace.
 pub fn assert_trace_properties(trace: &[FsCall]) {
-    let synced_dir_after = |i: usize, path: &Path| {
-        path.parent()
-            .is_some_and(|dir| trace[i..].iter().any(|c| matches!(c, FsCall::SyncDir(d) if d == dir)))
-    };
+    assert_changes_and_writes_are_synced(trace);
+    assert_eq!(
+        change_before_replace_sync(trace),
+        None,
+        "a durable replace has no directory fsync before its directory's next change (replace, change): {trace:?}"
+    );
+}
+
+/// Finds a durable replace whose directory changes again before it is fsynced. Returns the positions of the first such
+/// replace and of that change. A replace that nothing follows is left to [`assert_changes_and_writes_are_synced`].
+fn change_before_replace_sync(trace: &[FsCall]) -> Option<(usize, usize)> {
+    trace.iter().enumerate().find_map(|(i, call)| {
+        let dir = replaced_in(call)?;
+        let mut until_sync = trace.iter().enumerate().skip(i + 1).take_while(|(_, c)| !syncs_dir(c, dir));
+        until_sync.find(|(_, c)| changes_dir(c, dir)).map(|(change, _)| (i, change))
+    })
+}
+
+/// Returns the directory in which `call` makes a durable replace, or `None` if `call` is anything else.
+///
+/// The temporary name is compared as an [`OsString`], since a traced path need not be UTF-8.
+fn replaced_in(call: &FsCall) -> Option<&Path> {
+    let FsCall::Rename { from, to } = call else { return None };
+    let mut temp = OsString::from(".");
+    temp.push(to.file_name()?);
+    temp.push(".tmp");
+    (*from == to.with_file_name(temp)).then(|| to.parent()).flatten()
+}
+
+/// Returns `true` if `call` renames, links or unlinks a name in `dir`. A rename between two directories changes both:
+/// it removes a name from one and adds a name to the other. A hard link leaves its source's directory as it was.
+fn changes_dir(call: &FsCall, dir: &Path) -> bool {
+    let in_dir = |path: &Path| path.parent() == Some(dir);
+    match call {
+        FsCall::Rename { from, to } => in_dir(from) || in_dir(to),
+        FsCall::HardLink { to: path, .. } | FsCall::RemoveFile(path) => in_dir(path),
+        _ => false,
+    }
+}
+
+fn syncs_dir(call: &FsCall, dir: &Path) -> bool {
+    matches!(call, FsCall::SyncDir(d) if d == dir)
+}
+
+/// Asserts every rule of [`assert_trace_properties`] but the one on a durable replace's next change.
+fn assert_changes_and_writes_are_synced(trace: &[FsCall]) {
+    let synced_dir_after = |i: usize, path: &Path| path.parent().is_some_and(|dir| trace[i..].iter().any(|c| syncs_dir(c, dir)));
     trace.iter().enumerate().for_each(|(i, call)| match call {
         FsCall::Rename { to, .. } => assert!(synced_dir_after(i, to), "rename at {i} has no directory fsync: {trace:?}"),
         FsCall::HardLink { to, .. } => assert!(synced_dir_after(i, to), "hard link at {i} has no directory fsync: {trace:?}"),
@@ -433,7 +487,11 @@ pub fn assert_trace_properties(trace: &[FsCall]) {
 
 #[cfg(test)]
 mod tests {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
     use super::*;
+    use crate::durable::replace_in;
 
     fn p(s: &str) -> PathBuf {
         PathBuf::from(s)
@@ -570,5 +628,145 @@ mod tests {
         assert_eq!(fs.read_bounded(&p("/d/a"), 3).unwrap_err().kind(), io::ErrorKind::FileTooLarge);
         assert_eq!(fs.remove_file(&p("/d/x")).unwrap_err().kind(), io::ErrorKind::NotFound);
         assert_eq!(fs.rename(&p("/d/x"), &p("/d/y")).unwrap_err().kind(), io::ErrorKind::NotFound);
+    }
+
+    fn rename(from: &str, to: &str) -> FsCall {
+        FsCall::Rename { from: p(from), to: p(to) }
+    }
+
+    fn sync(dir: &str) -> FsCall {
+        FsCall::SyncDir(p(dir))
+    }
+
+    /// Asserts that `trace` breaks only the rule on a durable replace's next change, at `expected` (replace, change).
+    fn assert_only_an_early_change(trace: &[FsCall], expected: (usize, usize)) {
+        assert_changes_and_writes_are_synced(trace);
+        assert_eq!(change_before_replace_sync(trace), Some(expected), "{trace:?}");
+        let refused = std::panic::catch_unwind(|| assert_trace_properties(trace)).unwrap_err();
+        let message = refused.downcast_ref::<String>().unwrap();
+        assert!(message.contains("a durable replace has no directory fsync before"), "{message}");
+    }
+
+    #[test]
+    fn trace_properties_refuse_two_durable_replaces_that_share_an_fsync() {
+        // The real writer makes the calls, so a change to how it names its temporary files fails this test.
+        let fs = FaultFs::new();
+        ["a", "b"].iter().for_each(|name| replace_in(&fs, &p("/d"), name, b"new").unwrap());
+        let mut trace = fs.trace();
+        assert_trace_properties(&trace);
+        let first_sync = trace.iter().position(|call| *call == sync("/d")).unwrap();
+        trace.remove(first_sync);
+        // Each replace creates, writes and fsyncs its temporary file, then renames it.
+        assert_only_an_early_change(&trace, (3, 7));
+    }
+
+    #[test]
+    fn trace_properties_refuse_any_change_before_a_durable_replace_is_synced() {
+        let changes = [
+            rename("/d/x", "/d/y"),
+            rename("/d/x", "/e/x"),
+            rename("/e/x", "/d/x"),
+            FsCall::HardLink {
+                from: p("/e/x"),
+                to: p("/d/x"),
+            },
+            FsCall::RemoveFile(p("/d/x")),
+        ];
+        changes.into_iter().for_each(|change| {
+            let replace = rename("/d/.a.tmp", "/d/a");
+            let syncs = [sync("/d"), sync("/e")];
+            let early: Vec<_> = [replace.clone(), change.clone()].into_iter().chain(syncs.clone()).collect();
+            assert_only_an_early_change(&early, (0, 1));
+            let in_order: Vec<_> = [replace, sync("/d"), change].into_iter().chain(syncs).collect();
+            assert_trace_properties(&in_order);
+        });
+    }
+
+    #[test]
+    fn another_directory_neither_breaks_nor_meets_the_durable_replace_rule() {
+        let replace = || rename("/d/.a.tmp", "/d/a");
+        let elsewhere = [
+            rename("/e/.a.tmp", "/e/a"),
+            sync("/e"),
+            FsCall::RemoveFile(p("/d/sub/x")),
+            sync("/d/sub"),
+            FsCall::HardLink {
+                from: p("/d/a"),
+                to: p("/e/b"),
+            },
+            sync("/e"),
+        ];
+        let unbroken: Vec<_> = [replace()].into_iter().chain(elsewhere).chain([sync("/d")]).collect();
+        assert_trace_properties(&unbroken);
+        let unmet = [replace(), sync("/e"), FsCall::RemoveFile(p("/d/x")), sync("/d")];
+        assert_only_an_early_change(&unmet, (0, 2));
+    }
+
+    #[test]
+    fn trace_properties_accept_an_approval_whose_publish_shares_one_fsync() {
+        // The renames and directory fsyncs `config approve` makes: the pending config, the reserved version, the staged
+        // approval and the commit, each a durable replace, then the publish.
+        let trace = [
+            rename("/etc/.config.toml.pending.tmp", "/etc/config.toml.pending"),
+            sync("/etc"),
+            rename("/state/.approval.age.tmp", "/state/approval.age"),
+            sync("/state"),
+            rename("/etc/.config.toml.sig.staged.tmp", "/etc/config.toml.sig.staged"),
+            sync("/etc"),
+            rename("/state/.approval.age.tmp", "/state/approval.age"),
+            sync("/state"),
+            rename("/etc/config.toml.pending", "/etc/config.toml"),
+            rename("/etc/config.toml.sig.staged", "/etc/config.toml.sig"),
+            sync("/etc"),
+        ];
+        assert_trace_properties(&trace);
+    }
+
+    #[test]
+    fn a_last_durable_replace_still_needs_a_directory_fsync() {
+        let trace = [rename("/d/.a.tmp", "/d/a"), sync("/d"), rename("/d/.b.tmp", "/d/b")];
+        assert_eq!(change_before_replace_sync(&trace), None);
+        let refused = std::panic::catch_unwind(|| assert_trace_properties(&trace)).unwrap_err();
+        let message = refused.downcast_ref::<String>().unwrap();
+        assert!(message.starts_with("rename at 2 has no directory fsync"), "{message}");
+    }
+
+    #[test]
+    fn a_rename_is_a_durable_replace_only_from_its_own_temporary_name() {
+        let replaced = rename("/d/.a.tmp", "/d/a");
+        assert_eq!(replaced_in(&replaced), Some(p("/d").as_path()));
+        let others = [
+            ("/d/.other.tmp", "/d/a"),
+            ("/d/.a.age.tmp", "/d/a"),
+            ("/d/.a.tmp", "/d/a.age"),
+            ("/d/a.tmp", "/d/a"),
+            ("/d/.a.tmp~", "/d/a"),
+            ("/d/.a.partial", "/d/a"),
+            ("/e/.a.tmp", "/d/a"),
+            ("/d/.a.tmp", "/d/e/a"),
+            ("/d/.a.tmp", "/"),
+        ];
+        others.iter().for_each(|(from, to)| {
+            assert_eq!(replaced_in(&rename(from, to)), None, "{from} to {to}");
+        });
+        assert_trace_properties(&[rename("/d/.other.tmp", "/d/a"), FsCall::RemoveFile(p("/d/x")), sync("/d")]);
+        assert_trace_properties(&[rename("/e/.a.tmp", "/d/a"), FsCall::RemoveFile(p("/d/x")), sync("/d")]);
+    }
+
+    #[test]
+    fn durable_replace_names_need_not_be_utf_8() {
+        let path = |name: &[u8]| p("/d").join(OsStr::from_bytes(name));
+        let to = path(b"\xff");
+        let replaced = FsCall::Rename {
+            from: path(b".\xff.tmp"),
+            to: to.clone(),
+        };
+        assert_eq!(replaced_in(&replaced), Some(p("/d").as_path()));
+        // Both names read the same when converted lossily.
+        let other = FsCall::Rename {
+            from: path(b".\xfe.tmp"),
+            to,
+        };
+        assert_eq!(replaced_in(&other), None);
     }
 }
