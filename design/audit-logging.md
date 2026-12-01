@@ -221,7 +221,7 @@ These are the fields more than one event uses:
 | `config_digest` | string | A config digest, as `blake2b:` and 64 lowercase hex digits |
 | `file` | string | A state or config file name, or a migration bundle entry's name; never a path |
 | `step` | string | A fixed step label, such as an approval step, an init step, a reset step (`begin`, `remove`, `finish`), an approver change step (`read_back`, `tpm_helper`, `key_file`, `key_check`, `approval_state`), an export step (`check`, `snapshot`, `seal`, `transfer`), or a recovery unlock step (`open`, `enroll`, `passphrase`, `retire`) |
-| `refusal` | string | Why an admin connection, request, command, migration authorization or host unlock was refused, or ended without doing what it was asked (`cancelled`): a fixed label |
+| `refusal` | string | Why an admin connection, request, command, migration authorization or host unlock was refused, or ended without doing what it was asked: a fixed label, such as `wrong_state`, `cancelled` or `provider_request_failed` |
 | `unavailable_reason` | string | An unavailable reason: `locked`, `policy_invalid`, `checking` or `recovery_needed` |
 | `detail` | string | A check failure's detail: fixed phrases with versions and configured names only |
 | `error_kind` | string | A [library error's](#library-errors) fixed kind label |
@@ -241,11 +241,10 @@ person reading the file or a tool that renders it, so:
   config is validated ([§18](iron-vault-specification.md#18-logging)), as the policy crate's name
   types already do;
 - a caller-controlled value that must be logged goes through the policy crate's escaping (`display::escaped`), which
-  also escapes non-ASCII, so a format character such as U+202E cannot reorder what a reader sees. That function is
-  `pub(crate)` today; the first ticket that logs a caller-controlled value from the binary exports it.
+  also escapes non-ASCII, so a format character such as U+202E cannot reorder what a reader sees.
 
-Provider text that an audit event logs, such as `credential.login`'s `display_name`, goes through the same escaping, so
-a provider can't change what a reader sees either.
+`credential.login`'s `display_name` is provider text and goes through `display::escaped` too. The approval summary puts
+its provider text through `display::quoted`, which also adds quotes and escapes any inside the text.
 
 The request event logs one caller-controlled value, `http_method`; its other fields are configured names, numbers,
 fixed labels and the request ID. hyper's parser admits only RFC 9110 token characters in a method, so it holds no

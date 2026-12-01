@@ -45,8 +45,8 @@ whether the recipient counts toward the [independence rule](#independence-rule).
 
 Codes 4 and 5 are reserved now so that later epics need no new format version: this release refuses them when it reads
 an inventory, and the epic that enrolls one makes the decoder accept it. Code 6 is accepted: the Compose epic enrolls
-it. A code above 6 is unknown. The role names are
-also the labels the CLI prints and the audit log records.
+it. A code above 6 is unknown. The CLI prints the role names, and the audit log records each one as a snake_case label,
+such as `host_unlock`.
 
 `added` is in no class because the service cannot tell who holds the key or whether it is independent of the
 operational path: it may be another copy of the same machine. Only a key the service generated and revealed offline
@@ -392,8 +392,9 @@ in the command's own.
 ### `recipient add --host-unlock <age1…>`
 
 The same exchange as `recipient add <age1…>`, in the same states, with the label rule every recipient follows. The
-entry's role is `host-unlock` rather than `added`, so the summary, the completion notice and `recipient.added` name
-that role. It re-enrols host unlock after the host unlock identity is lost with its TPM, the motherboard, a TPM clear
+entry's role is `host-unlock` rather than `added`, so the summary and the completion notice name that role, and
+`recipient.added` records it as `host_unlock`. It re-enrols host unlock after the host unlock identity is lost with
+its TPM, the motherboard, a TPM clear
 or a change to the bound PCR: the host provisions a new identity, whose recipient key the provisioning script prints,
 and the owner enrolls it with this command. Once a restart reaches Ready with no `unlock`, the unlock handoff holds the
 new identity, so part 1 of the [independence rule](#independence-rule) no longer keeps the old `host-unlock` recipient,

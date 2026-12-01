@@ -52,7 +52,7 @@ These mean the same, with the same type, in every event that has them:
 | `config_digest` | string | `blake2b:` and 64 hex digits |
 | `file` | string | A state or config file name, never a path |
 | `step` | string | A fixed step label |
-| `refusal` | string | Why something was refused, or ended without doing what it was asked (`cancelled`): a fixed label |
+| `refusal` | string | Why something was refused, or ended without doing what it was asked: a fixed label, such as `wrong_state`, `cancelled` or `provider_request_failed` |
 | `unavailable_reason` | string | `locked`, `policy_invalid`, `checking` or `recovery_needed` |
 | `detail` | string | A check failure's detail: fixed phrases with versions and configured names only |
 | `error_kind` | string | A library error's fixed kind label, never its text |
