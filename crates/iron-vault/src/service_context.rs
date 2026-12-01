@@ -259,8 +259,8 @@ pub enum LockOutcome {
 pub struct LockResult {
     /// How far the lock drain cleared the vault identity and the serving snapshots.
     pub outcome: LockOutcome,
-    /// `true` if and only if the owner-lock file was written. When `false` the service is Locked now, but a restart may
-    /// host-unlock it again.
+    /// `true` if and only if the owner-lock file was written. When `false` the service is Locked now, but the write
+    /// failed or could not be confirmed, so a restart may host-unlock it again.
     pub persisted: bool,
 }
 
@@ -269,8 +269,8 @@ pub struct LockResult {
 pub struct Unlocked {
     /// The state the config check settled the service in: Ready or Unavailable.
     pub state: ServiceState,
-    /// `true` if and only if the owner-lock file is gone. When `false` the vault is open now, but the next start stays
-    /// Locked.
+    /// `true` if and only if the owner-lock file is gone. When `false` the vault is open now, but the removal failed or
+    /// could not be confirmed, so the next start may skip host unlock and go to Locked.
     pub owner_lock_removed: bool,
 }
 
@@ -616,8 +616,8 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
     ///
     /// Under the service-wide lock, once the state check allows the lock and before the withdrawal, it writes the
     /// owner-lock file, so that a crash, a restart or a reboot does not undo the lock by host unlock. If the write
-    /// fails, the lock still happens: the failure is logged at WARN and the result says the lock will not survive a
-    /// restart.
+    /// fails or cannot be confirmed, the lock still happens: that is logged at WARN, and the result says the lock may
+    /// not survive a restart.
     pub async fn lock(&self, drain: Duration) -> Result<LockResult, IllegalTransition> {
         let (mut withdrawn, identity, persisted) = self.withdraw_for_lock().await?;
         let snapshots = withdrawn.released(drain).await;

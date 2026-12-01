@@ -270,9 +270,9 @@ package):
 
 - **`lock` writes it**, with `durable_replace`, under the service-wide lock and before it withdraws the serving
   snapshot, so a crash at any later point still leaves it. It does so in every profile, so the state directory's
-  contents do not depend on the profile; only the profiles that try host unlock read it. If the write fails, `lock`
-  still clears the vault, logs the failure at WARN, and its result says the lock will not survive a restart; the CLI
-  prints that on stderr.
+  contents do not depend on the profile; only the profiles that try host unlock read it. If the write fails
+  or can't be confirmed, `lock` still clears the vault, logs that at WARN, and says so in its result. The CLI warns on
+  stderr that a restart or reboot may open the vault unattended if host unlock is set up.
 - **`reset` writes it too**, the same way, before it withdraws the serving snapshot, and from Locked as well. A crash
   before the discard begins then cannot let host unlock reopen the vault. If the write fails, `reset` logs the failure
   at WARN and continues. Its discard removes the file, but a reset that stops before that can leave it.
@@ -280,7 +280,8 @@ package):
   `owner_locked` and goes to Locked. The check lists the state directory and never opens the file. If it fails for any
   reason but a missing state directory, the file counts as present, so the check fails closed.
 - **A passphrase `unlock` removes it**, with `durable_remove`, once the vault identity has unwrapped and before the
-  answer. If the removal fails, the unlock still succeeds, the next start stays Locked, and the CLI says so.
+  answer. If the removal fails or can't be confirmed, the unlock still goes ahead, and the owner is told that the
+  next start may skip host unlock and go to Locked.
 - **A [recovery unlock](recovery-unlock.md) removes it too**, the same way, once its last write step has finished: the
   owner is present. `recovery check` leaves the service's state alone and does not touch it. Host unlock never removes
   it.

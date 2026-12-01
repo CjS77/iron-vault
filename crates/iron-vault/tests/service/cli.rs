@@ -311,16 +311,19 @@ impl AdminHandler for FixedRecoveryUnlock {
     }
 }
 
+/// The exact warning both unlocks print for `owner_lock_removed` `false`.
+const OWNER_LOCK_KEPT: &str = "iron-vault: warning: removing the owner-lock file failed or could not be confirmed, so the next start \
+                               may skip host unlock and go to Locked; see the service log";
+
 #[tokio::test]
 async fn unlock_recovery_reports_ready_and_warns_for_each_flag_that_is_0() {
     let ready = "the vault is unlocked with the recovery key and has a new vault passphrase: the service is Ready\n";
-    let lock_kept =
-        "iron-vault: warning: the owner-lock file could not be removed, so the next start will stay Locked; see the service log\n";
+    let lock_kept = format!("{OWNER_LOCK_KEPT}\n");
     let not_recorded = "iron-vault: warning: the key was proved, but the check time was not saved, so recovery reminders still count from \
                         the last recorded check\n";
     let cases = [
         (true, true, String::new()),
-        (false, true, lock_kept.to_owned()),
+        (false, true, lock_kept.clone()),
         (true, false, not_recorded.to_owned()),
         (false, false, format!("{lock_kept}{not_recorded}")),
     ];
@@ -1189,12 +1192,12 @@ async fn sigint_at_a_switchable_prompt_restores_echo_and_veol() {
 }
 
 #[tokio::test]
-async fn unlock_warns_on_stderr_when_the_owner_lock_file_could_not_be_removed() {
+async fn unlock_warns_on_stderr_when_the_owner_lock_file_may_still_be_there() {
     let (output, _) = scripted_unlock(AdminResponse::Unlock { owner_lock_removed: false }).await;
     let (stdout, stderr) = (text(&output.stdout), text(&output.stderr));
     assert_eq!(output.status.code(), Some(0), "stderr: {stderr}");
     assert_eq!(stdout, "the vault is unlocked: the service is Ready\n");
-    assert!(stderr.contains("the next start will stay Locked"), "{stderr}");
+    assert_eq!(stderr, format!("{OWNER_LOCK_KEPT}\n"));
 }
 
 /// A test-only `lock` handler that answers with a fixed result.
@@ -1215,7 +1218,7 @@ impl AdminHandler for FixedLock {
 }
 
 #[tokio::test]
-async fn lock_warns_on_stderr_when_the_lock_will_not_survive_a_restart_and_still_exits_zero() {
+async fn lock_warns_on_stderr_when_the_lock_may_not_survive_a_restart_and_still_exits_zero() {
     let dir = TempDir::new();
     let handlers = Handlers::default().with(
         AdminCommand::Lock,
@@ -1228,5 +1231,9 @@ async fn lock_warns_on_stderr_when_the_lock_will_not_survive_a_restart_and_still
     let (stdout, stderr) = (text(&output.stdout), text(&output.stderr));
     assert_eq!(output.status.code(), Some(0), "stderr: {stderr}");
     assert_eq!(stdout, "locked\n");
-    assert!(stderr.contains("the lock will not survive a restart"), "{stderr}");
+    assert_eq!(
+        stderr,
+        "iron-vault: warning: the lock may not survive a restart: writing the owner-lock file failed or could not be confirmed. If \
+         host unlock is set up, a restart or reboot may open the vault unattended. Don't restart the service; see its log\n"
+    );
 }

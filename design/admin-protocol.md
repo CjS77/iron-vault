@@ -175,14 +175,14 @@ The success result:
 | Tag | Field | Value |
 |---|---|---|
 | 2 | cleared | flag: `1` when every snapshot was released within the drain and the vault identity was cleared, `0` when a request still held a snapshot or the identity |
-| 3 | persisted | flag: `1` when the owner-lock file was written, `0` when the write failed and the lock will not survive a restart |
+| 3 | persisted | flag: `1` when the owner-lock file was written, `0` when the write failed or could not be confirmed, so the lock may not survive a restart |
 
 `cleared` `0` is a success, not an error: the service is Locked and admits nothing, but a request that ignored its
 cancellation still holds secrets until it ends, and the service logs how many. `persisted` `0` is a success too. The
 CLI prints `locked` for any result, then on stderr a warning for `cleared` `0` that secrets may remain in memory, and a
-warning for `persisted` `0` that the lock will not survive a restart; all exit with code `0`. Only a Ready or
-Unavailable service locks: in any other state the command fails with `wrong-state`, and a Locked service has nothing to
-lock and writes nothing.
+warning for `persisted` `0` that a restart or reboot may open the vault unattended if host unlock is set up; all exit
+with code `0`. Only a Ready or Unavailable service locks: in any other state the command fails with `wrong-state`, and a
+Locked service has nothing to lock and writes nothing.
 
 #### config approve
 
@@ -286,17 +286,18 @@ message gives the seconds left, rounded up. The service stays Locked, and the re
    is logged at WARN with the error kind only.
 4. The service moves to Checking and runs the config check. Ready answers with a success whose result is the flag below.
    Unavailable answers `unlocked-unavailable`, and the message names the redacted reason (`policy invalid` or
-   `recovery needed`), never the check's detail, which goes to the log at WARN; when the owner-lock file could not be
-   removed, the message ends by saying the next start stays Locked.
+   `recovery needed`), never the check's detail, which goes to the log at WARN; when removing the owner-lock file
+   failed or could not be confirmed, the message ends by saying that the next start may skip host unlock and go to
+   Locked.
 
 The success result:
 
 | Tag | Field | Value |
 |---|---|---|
-| 2 | owner_lock_removed | flag: `1` when the owner-lock file is gone (removed, or never there), `0` when the removal failed and the next start stays Locked until another `unlock` |
+| 2 | owner_lock_removed | flag: `1` when the owner-lock file is gone (removed, or never there), `0` when the removal failed or could not be confirmed, so the next start may skip host unlock and go to Locked |
 
 The CLI prints `the vault is unlocked: the service is Ready`, and for `0` also a warning on stderr that the next start
-will stay Locked; both exit with code `0`.
+may skip host unlock and go to Locked; both exit with code `0`.
 
 Each state change is recorded at INFO as the audit event `service.lock-transition` under the target `iron-vault.audit`,
 with `from_state` and `to_state` and nothing the owner typed ([audit events](audit-logging.md#audit-events)). scrypt and the config check take a few seconds, inside the CLI's 60-second timeout.

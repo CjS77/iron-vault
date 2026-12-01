@@ -91,14 +91,14 @@ The success result:
 
 | Tag | Field | Value |
 |---|---|---|
-| 2 | owner_lock_removed | flag, as `unlock`'s: `1` when the [owner-lock file](tpm-unlock.md#lock-across-restarts) is gone, `0` when its removal failed and the next start stays Locked |
+| 2 | owner_lock_removed | flag, as `unlock`'s: `1` when the [owner-lock file](tpm-unlock.md#lock-across-restarts) is gone, `0` when its removal failed or could not be confirmed, so the next start may skip host unlock and go to Locked |
 | 3 | vault ID | byte value, exactly 16 bytes: the ID in the manifest the recovery key opened |
 | 4 | recorded | flag: `1` when the [recovery check record](recovery.md#the-recovery-check-record) was written, `0` when its write failed |
 
 The CLI prints `the vault is unlocked with the recovery key and has a new vault passphrase: the service is Ready` and
-exits `0`. For `owner_lock_removed` `0` it also warns on stderr, as `unlock` does, that the next start stays Locked; for
-`recorded` `0`, that the key was proved but reminders still count from the last recorded check. Errors go to stderr
-with exit code 1. Like every client command that carries a key, it disables core dumps first.
+exits `0`. For `owner_lock_removed` `0` it also warns on stderr, as `unlock` does, that the next start may skip host
+unlock and go to Locked; for `recorded` `0`, that the key was proved but reminders still count from the last recorded
+check. Errors go to stderr with exit code 1. Like every client command that carries a key, it disables core dumps first.
 
 ### Error codes
 

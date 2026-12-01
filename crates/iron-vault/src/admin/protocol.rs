@@ -686,13 +686,13 @@ pub enum AdminResponse {
         /// request that ignored its cancellation may still hold them, and the service has logged how many.
         cleared: bool,
         /// `true` if and only if the owner-lock file was written, so the lock survives a crash or restart. When `false`,
-        /// a restart may undo the lock by host unlock.
+        /// the write failed or could not be confirmed, and a restart may undo the lock by host unlock.
         persisted: bool,
     },
     /// `unlock` completed: the vault is open and the service is Ready.
     Unlock {
-        /// `true` if and only if the owner-lock file is gone. When `false`, the next start stays Locked until another
-        /// `unlock`.
+        /// `true` if and only if the owner-lock file is gone. When `false`, its removal failed or could not be
+        /// confirmed, and the next start may skip host unlock and go to Locked.
         owner_lock_removed: bool,
     },
     /// `unlock --recovery` completed: the vault is open with the recovery key, a new vault passphrase is in force and

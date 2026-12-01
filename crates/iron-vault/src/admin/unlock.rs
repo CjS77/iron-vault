@@ -83,7 +83,7 @@ impl<F: StoreFs + Send + Sync + 'static> Unlock<F> {
 }
 
 /// Returns the response for the state a successful unlock settled in: Ready succeeds; Unavailable names its redacted
-/// reason and, when the owner-lock file could not be removed, says the next start stays Locked.
+/// reason and, when removing the owner-lock file failed or could not be confirmed, ends with [`OWNER_LOCK_KEPT`].
 fn settled(unlocked: Unlocked) -> AdminResponse {
     match unlocked.state {
         ServiceState::Ready => AdminResponse::Unlock {
@@ -100,8 +100,10 @@ fn settled(unlocked: Unlocked) -> AdminResponse {
     }
 }
 
-/// What the owner reads when a passphrase `unlock` or `unlock --recovery` could not remove the owner-lock file.
-pub(super) const OWNER_LOCK_KEPT: &str = "; the owner-lock file could not be removed, so the next start stays Locked";
+/// What the owner reads after an Unavailable state when removing the owner-lock file failed or could not be confirmed,
+/// for a passphrase `unlock` or `unlock --recovery`.
+pub(super) const OWNER_LOCK_KEPT: &str = "; removing the owner-lock file failed or could not be confirmed, so the next start may skip \
+                                          host unlock and go to Locked; see the service log";
 
 pub(super) fn refused(refusal: UnlockRefusal) -> AdminResponse {
     match refusal {
@@ -131,3 +133,6 @@ pub(super) fn state_name(state: ServiceState) -> String {
 fn error(code: ErrorCode, message: String) -> AdminResponse {
     AdminResponse::Error { code, message }
 }
+
+#[cfg(test)]
+mod tests;

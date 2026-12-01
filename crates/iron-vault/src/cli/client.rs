@@ -180,8 +180,9 @@ pub fn lock(socket: Option<&Path>) -> Exit {
             }
             if !persisted {
                 eprintln!(
-                    "iron-vault: warning: the lock will not survive a restart: the owner-lock file could not be written; \
-                     see the service log"
+                    "iron-vault: warning: the lock may not survive a restart: writing the owner-lock file failed or could not be \
+                     confirmed. If host unlock is set up, a restart or reboot may open the vault unattended. Don't restart the \
+                     service; see its log"
                 );
             }
             Exit::Success
@@ -224,9 +225,9 @@ pub(super) fn answered(
     }
 }
 
-/// The warning `unlock` and `unlock --recovery` give when the owner-lock file could not be removed.
-const OWNER_LOCK_KEPT: &str =
-    "iron-vault: warning: the owner-lock file could not be removed, so the next start will stay Locked; see the service log";
+/// The warning `unlock` and `unlock --recovery` give when removing the owner-lock file failed or could not be confirmed.
+const OWNER_LOCK_KEPT: &str = "iron-vault: warning: removing the owner-lock file failed or could not be confirmed, so the next start \
+                               may skip host unlock and go to Locked; see the service log";
 
 /// Runs `unlock`, answering the service's passphrase prompt from the owner console, and reports the state it left the
 /// service in: Ready on stdout, or the service's error, which names an Unavailable state's redacted reason, on stderr.

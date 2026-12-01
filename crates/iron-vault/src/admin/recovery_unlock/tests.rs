@@ -25,5 +25,11 @@ fn an_unavailable_settle_names_the_state_and_a_kept_owner_lock_as_unlock_does() 
     let base = "the vault unlocked with the recovery key and has a new vault passphrase, but the config check failed: the service is \
                 Unavailable (policy invalid)";
     assert_eq!(unavailable(true), base);
-    assert_eq!(unavailable(false), format!("{base}{OWNER_LOCK_KEPT}"));
+    assert_eq!(
+        unavailable(false),
+        format!(
+            "{base}; removing the owner-lock file failed or could not be confirmed, so the next start may skip host unlock and go to \
+             Locked; see the service log"
+        )
+    );
 }
