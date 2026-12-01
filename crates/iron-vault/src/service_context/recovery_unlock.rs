@@ -17,7 +17,8 @@
 //!
 //! Cancel-safe in the same sense as `unlock`: a future dropped before the blocking task starts leaves no write. One
 //! dropped after it starts lets the writes finish but never moves to Checking, so the service stays Locked with the new
-//! passphrase in force, the owner-lock file gone and both attempt counts cleared; a passphrase `unlock` then opens it.
+//! passphrase in force, the owner-lock file gone unless its removal failed, and both attempt counts cleared. `unlock` or
+//! `unlock --recovery` can then open it.
 
 use std::sync::Arc;
 

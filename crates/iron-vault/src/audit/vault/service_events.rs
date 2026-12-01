@@ -63,8 +63,9 @@ impl AuditEvent for UnlockRefused<'_> {
     }
 }
 
-/// `vault.host-unlock`: a Protected or Container service tried the unlock handoff while Starting. It never holds the
-/// handoff's bytes or its recipient key. Its outcome is `host_unlock_outcome`, since `outcome` is the request event's.
+/// `vault.host-unlock`: a Protected or Container service attempted a host unlock while Starting, even if the owner-lock
+/// or memory check stopped it before the handoff. It never holds the handoff's bytes or its recipient key. Its outcome
+/// is `host_unlock_outcome`, since `outcome` is the request event's.
 #[derive(Debug, Clone, Copy)]
 pub struct HostUnlock {
     /// What the attempt came to; a refusal names its fixed reason in `refusal`.

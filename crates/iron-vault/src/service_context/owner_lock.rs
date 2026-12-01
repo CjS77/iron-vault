@@ -20,8 +20,7 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
     /// failure is logged.
     ///
     /// Not cancel-safe in one benign way: a future dropped while the write runs can leave the file beside a service
-    /// that was not locked, which only makes the next start stay Locked until a passphrase unlock
-    /// or a recovery unlock.
+    /// that was not locked, which only makes a start that finds it skip host unlock and go to Locked.
     pub(super) async fn write_owner_lock(&self) -> bool {
         let (locks, setup) = (Arc::clone(&self.locks), Arc::clone(&self.setup));
         let written = tokio::task::spawn_blocking(move || write_owner_lock(&locks.state, &setup.fs)).await;

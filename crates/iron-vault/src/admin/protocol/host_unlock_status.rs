@@ -9,7 +9,7 @@
 //! value      outcome
 //! (empty)    no host unlock tried
 //! 01         unlocked
-//! 02         absent: no host unlock credential
+//! 02         absent: no handoff and no valid unseal-failure file
 //! 03         unseal failed
 //! 04         owner-locked: the owner-lock file was found, or the check for it failed
 //! 05 rr      refused, for reason rr: 00 memory unprotected, 01 untrusted, 02 unreadable, 03 not an identity,

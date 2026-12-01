@@ -566,7 +566,7 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
     /// Cancel-safe: dropping this future during scrypt leaves the service Locked, and dropping it once the service has
     /// entered Checking leaves a task of its own to finish the check, as [`enter_checking`](Self::enter_checking) does.
     /// A future dropped after the owner-lock file is removed but before the service settles leaves it Locked with the
-    /// file gone, so the next start host-unlocks; that is benign, because the passphrase was right.
+    /// file gone, so the next start can host-unlock; that is benign, because the passphrase was right.
     pub async fn unlock(&self, passphrase: Passphrase) -> Result<Unlocked, UnlockRefusal> {
         let service_wide = Arc::clone(&self.service_wide).lock_owned().await;
         let mut inner = Arc::clone(&self.inner).lock_owned().await;

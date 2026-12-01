@@ -387,7 +387,7 @@ fn begin(state: &StateDirLock, config: &ConfigDirLock, fs: &impl StoreFs) -> Res
     })
 }
 
-/// One recipient `init` enrols: its identity, role and default label.
+/// One recipient `init` or `import` enrols: its identity, role and default label.
 type Enrolment<'a> = (&'a RecipientIdentity, RecipientRole, &'static str);
 
 /// Runs step 2, and import's step 6, and returns the roles enrolled.

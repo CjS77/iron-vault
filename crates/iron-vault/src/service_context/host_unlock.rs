@@ -40,15 +40,16 @@ use crate::unlock_handoff::{HandoffError, read_handoff, unseal_failed_present};
 pub enum HostUnlockOutcome {
     /// The handoff unwrapped the vault identity, and the config check followed.
     Unlocked,
-    /// Neither the handoff nor the unseal-failure file was there: a machine never provisioned for host unlock.
+    /// No handoff and no valid unseal-failure file were found, as on a machine not provisioned for host unlock.
     Absent,
-    /// No handoff was there, but the handoff unit left the unseal-failure file: its unseal failed, as after a `dbx`
-    /// or KEK update changes PCR 7. The file is a diagnostic only; the service goes to Locked, as for `Absent`.
+    /// No handoff was there, but the handoff unit left the unseal-failure file. Any failure of that unit leaves it, such
+    /// as a failed unseal after a `dbx` or KEK update changes PCR 7. The file is a diagnostic only; the service
+    /// goes to Locked, as for `Absent`.
     UnsealFailed,
     /// An earlier `lock`, or a `reset` that stopped early, left the owner-lock file, so the handoff and the memory guard
     /// were never reached. A failed check counts as finding the file, unless the state directory is missing.
     OwnerLocked,
-    /// The handoff was there, or memory was not locked, and the vault stayed shut.
+    /// The attempt was refused for this reason, before or after the handoff was read, and the vault stayed shut.
     Refused(HostUnlockRefusal),
 }
 
