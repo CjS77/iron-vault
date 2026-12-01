@@ -7,15 +7,22 @@
 //! [§16](../../../design/iron-vault-specification.md#16-administration-recovery-and-migration)).
 //!
 //! [`crate::InitializationState`] and the `init.unfinished` marker live in `initialization`; this module runs the steps
-//! between writing the marker and removing it. Each numbered step is durable before the next starts, so a failure at
-//! any step after the first leaves a directory that reads Unfinished, which the next initialization discards:
+//! between writing the marker and removing it. Each numbered step is durable before the next starts. Right after a
+//! failure at steps 2 to 9 the vault reads Unfinished, with two exceptions. After
+//! [`InitStateError::FinishUncertain`] it reads Initialized, but may read Unfinished after power loss. If a failed
+//! step 8 leaves `config.toml.sig.staged` with no config file beside it, it reads Unrecognized, and `init` and
+//! `import` refuse it. A failed discard or first marker write can leave Uninitialized or Unfinished. The next `init`
+//! or `import` discards an Unfinished vault
+//! ([vault initialization](../../../design/vault-initialization.md#discarding-an-unfinished-initialization)).
+//!
+//! The write order:
 //!
 //! ```text
 //! step  InitStep            durable change
 //! ────  ──────────────────  ──────────────────────────────────────────────────────────────────────────────
 //!   -   Discard             an unfinished run's files, then init.unfinished; or a leftover recovery.toml and
 //!                           locked-by-owner
-//!   1   Begin               init.unfinished, unless the discard   a refusal here changes nothing
+//!   1   Begin               init.unfinished, unless the discard   a refused directory is unchanged
 //!                           wrote it
 //!   2   IdentityEnvelope    identity.age, then recipients.age     each recipient must unwrap the vault identity
 //!   3   PassphraseEnvelope  operational.age
@@ -58,11 +65,11 @@ use crate::{
 pub use keys::{NewVaultKeys, SealingKeys};
 pub use passphrases::{InitPassphrases, InitPassphrasesError, MIN_PASSPHRASE_CHARS, WhichPassphrase};
 
-/// Names one step of the write order, or the discard of an unfinished initialization that comes before step 1.
+/// Names one step of the write order, or the discard of an unfinished vault that comes before step 1.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InitStep {
-    /// Removing the files an unfinished initialization wrote, then writing `init.unfinished`; or removing a leftover
-    /// `recovery.toml` or `locked-by-owner` from an Uninitialized directory.
+    /// Removing the files an unfinished initialization or import wrote, then writing `init.unfinished`; or removing a
+    /// leftover `recovery.toml` or `locked-by-owner` from an Uninitialized directory.
     Discard,
     /// Step 1: writing `init.unfinished` in an Uninitialized directory, or refusing a directory `init` must not write to.
     Begin,
@@ -105,7 +112,7 @@ impl InitStep {
 impl fmt::Display for InitStep {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let what = match self {
-            Self::Discard => "discarding the unfinished initialization, a leftover recovery check record or a stale owner-lock file",
+            Self::Discard => "discarding the unfinished vault, a leftover recovery check record or a stale owner-lock file",
             Self::Begin => "writing init.unfinished",
             Self::IdentityEnvelope => "writing and checking the identity envelope and the recipient inventory",
             Self::PassphraseEnvelope => "writing the passphrase envelope",
@@ -238,7 +245,8 @@ pub struct InitializedVault {
     /// The unfinished run discarded before step 1, for the `vault.init-discarded` or `migration.import-discarded`
     /// audit event.
     pub discarded: Option<Discarded>,
-    /// The roles of the recipients enrolled, in the order `identity.age` was wrapped for them: kinds, never keys.
+    /// The roles of the recipients enrolled, in enrolment order: operational, recovery, then host unlock if enrolled.
+    /// Kinds, never keys.
     pub recipients: Vec<RecipientRole>,
 }
 
@@ -253,13 +261,16 @@ impl InitializedVault {
     }
 }
 
-/// Initializes a vault in the locked state and config directories: discards an unfinished initialization, then runs
+/// Initializes a vault in the locked state and config directories: discards an unfinished vault, then runs
 /// the write order from `init.unfinished` to its removal, approving the initial config as version 1.
 ///
 /// The caller holds the service-wide lock, has revealed the recovery key and had the owner confirm saving it, and passes
-/// the admission pause guard the approval's commit requires. A refusal at step 1 changes nothing. A failure at any
-/// later step leaves the directories Unfinished, for the next initialization to discard. Every key and both
-/// passphrases are dropped on return.
+/// the admission pause guard the approval's commit requires. Refusing the directories, or failing to read their
+/// state, changes nothing. Right after a failure at steps 2 to 9 the vault reads Unfinished, with two exceptions. After
+/// [`InitStateError::FinishUncertain`] it reads Initialized, but may read Unfinished after power loss. If a failed
+/// step 8 leaves `config.toml.sig.staged` with no config file beside it, it reads Unrecognized, and `init` and
+/// `import` refuse it. A failed discard or first marker write can leave Uninitialized or Unfinished. The next `init`
+/// or `import` discards an Unfinished vault. Every key and both passphrases are dropped on return.
 pub fn initialize<F: StoreFs>(
     state: &StateDirLock,
     config: &ConfigDirLock,

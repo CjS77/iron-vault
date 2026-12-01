@@ -7,7 +7,7 @@
 //! [§16](../../../design/iron-vault-specification.md#16-administration-recovery-and-migration) steps 4 and 5).
 //!
 //! ```text
-//!  1  discard leftovers, write import.unfinished   ← after this, a failure leaves the vault Unfinished
+//!  1  discard leftovers, write import.unfinished
 //!  2  record-<record ID>-<digest prefix>.age
 //!                                   the bundle's bytes, ascending record ID
 //!  3  approver-<approver ID>.age    the envelope inside each bundled approver key
@@ -21,9 +21,12 @@
 //! ```
 //!
 //! [`crate::begin_import`] and [`crate::finish_import`] write and remove the marker; this module runs the steps between.
-//! Each step is durable before the next starts, so a failure at any step after the first leaves a directory that reads
-//! Unfinished, which the next `import` or `init` discards. The manifest, the approval state and the config are the
-//! bundle's bytes and are never re-sealed, so no counter or state generation changes on the way.
+//! Each step is durable before the next starts. Right after a failure at steps 2 to 10 the vault reads Unfinished, except
+//! after [`InitStateError::ImportFinishUncertain`]: it reads Initialized, but may read Unfinished after power loss. A failed
+//! discard or first marker write can leave Uninitialized or Unfinished. The next `import` or `init` discards an
+//! Unfinished vault ([unfinished import](../../../design/migration-bundle.md#the-unfinished-import)). The manifest,
+//! the approval state and the config are the bundle's bytes and are never re-sealed, so no counter or state generation
+//! changes on the way.
 
 #[cfg(test)]
 mod tests;
@@ -235,7 +238,8 @@ pub struct ImportedVault {
     pub highest_reserved: u64,
     /// The committed config digest, which `config.toml` matches.
     pub config_digest: ConfigDigest,
-    /// The roles of the recipients enrolled, in the order `identity.age` was wrapped for them: kinds, never keys.
+    /// The roles of the recipients enrolled, in enrolment order: operational, recovery, then host unlock if enrolled.
+    /// Kinds, never keys.
     pub recipients: Vec<RecipientRole>,
     /// The unfinished run discarded before step 1, for the `vault.init-discarded` or `migration.import-discarded` log.
     pub discarded: Option<Discarded>,
@@ -244,9 +248,11 @@ pub struct ImportedVault {
 /// Imports a verified migration bundle into the locked state and config directories: discards an unfinished vault, then
 /// runs the write order from `import.unfinished` to its removal.
 ///
-/// The caller holds the service-wide lock, has revealed the recovery key and has the owner's `yes`. A refusal at step 1
-/// changes nothing; a failure at any later step leaves the directories Unfinished, for the next import to discard. The
-/// keys and the vault passphrase are dropped on return.
+/// The caller holds the service-wide lock, has revealed the recovery key and has the owner's `yes`. Refusing the
+/// directories, or failing to read their state, changes nothing. Right after a failure at steps 2 to 10 the vault reads
+/// Unfinished, except after [`InitStateError::ImportFinishUncertain`]: it reads Initialized, but may read Unfinished
+/// after power loss. A failed discard or first marker write can leave Uninitialized or Unfinished. The next `import`
+/// or `init` discards an Unfinished vault. The keys and the vault passphrase are dropped on return.
 pub fn import_vault<F: StoreFs>(
     state: &StateDirLock,
     config: &ConfigDirLock,

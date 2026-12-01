@@ -355,7 +355,7 @@ const fn unconfirmed(creating: Creating) -> &'static str {
 }
 
 /// Returns `init-failed`, naming the step. Only when the commit point's unlink landed and its directory fsync failed is
-/// the outcome unknown; any other failure leaves the vault Unfinished, which a re-run discards.
+/// the outcome unknown; after any other failure the recovery key is dead.
 fn failed(failure: &InitError) -> AdminResponse {
     let advice = match failure.cause() {
         InitFailure::State(InitStateError::FinishUncertain { .. }) => UNCONFIRMED_RECOVERY_KEY.to_owned(),

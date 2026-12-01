@@ -156,7 +156,7 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
 }
 
 /// Returns a failed step's two names, built in one place so they cannot drift apart: the log's (`3`, or `discard` for
-/// the discard of an unfinished initialization) and the owner's (`step 3`, or `the discard`).
+/// the discard before step 1) and the owner's (`step 3`, or `the discard`).
 pub fn step_names(step: InitStep) -> (String, String) {
     step.number().map_or_else(
         || ("discard".to_owned(), "the discard".to_owned()),

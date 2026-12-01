@@ -184,7 +184,7 @@ After the admin request, in order:
    `Type yes once you have saved the recovery key`. Any answer but exactly `yes` ends with `declined`.
 5. **Writes.** The service tries the service-wide lock and fails at once with `busy` if it is taken; it never waits.
    It then checks again that it is Locked (`wrong-state` otherwise) and that the initialization state is
-   Uninitialized or Unfinished (`already-initialized` otherwise), discards an unfinished initialization, then runs the
+   Uninitialized or Unfinished (`already-initialized` otherwise), discards an unfinished vault, then runs the
    [write order](#write-order). A failure ends with `init-failed`, which names the failed step by its number, or
    `discard` for a failure of the discard.
 6. The success result: the vault ID and the committed version, 1.
@@ -338,8 +338,10 @@ Notes on the steps:
   requests. The guard is dropped after the commit, without `resume` or `fail`, so the holder keeps refusing with
   `locked`. No config check runs: the commit's read-back verification of the published pair is the check, and the
   first config check runs at `unlock`.
-- **Step 9** is the only durable change that turns Unfinished into Initialized. A failure before it leaves the vault
-  Unfinished, so a re-run discards it. If the unlink lands but the state directory's fsync fails, the vault reads
+- **Step 9** is the only durable change that turns Unfinished into Initialized. A failure at steps 2 to 8, or a failed
+  unlink at step 9, leaves the vault Unfinished, so a re-run discards it. There is one exception: if a failed step 8
+  leaves `config.toml.sig.staged` with no config file beside it, the vault reads Unrecognized, and `init` and `import`
+  refuse it. If step 9's unlink lands but the state directory's fsync fails, the vault reads
   Initialized now and may read Unfinished after a power loss; the service answers `init-failed` naming step 9, and the
   message gives the [unknown-outcome advice](#failing-after-the-reveal): keep the key until the re-run decides. Either
   way nothing is lost: the vault holds no credential until `add`, and `add`'s
