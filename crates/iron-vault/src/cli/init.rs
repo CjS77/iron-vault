@@ -5,7 +5,7 @@
 //! The recovery key is shown on the controlling terminal only, so the command checks for one before it sends the
 //! request: a CLI that could not show the key never has the service generate one. Once the key is shown, a command that
 //! ends without a service answer (a dropped or timed-out connection, or a signal) must still tell the owner what to do
-//! with it, because the service cannot answer a closed connection
+//! with it, because the service cannot answer a closed connection. An answer it did not expect gets the same advice
 //! ([vault initialization: failing after the reveal](../../../../design/vault-initialization.md#failing-after-the-reveal)).
 
 use std::path::Path;
@@ -82,7 +82,7 @@ enum Shower {
 }
 
 /// An owner console that passes everything through and remembers how far the owner got with the recovery key, for the
-/// advice the owner needs if the command ends without a service answer.
+/// advice the owner needs if the command ends without a service answer, or with one it did not expect.
 pub struct RecoveryKeyWatch<C> {
     console: C,
     stage: Stage,
@@ -115,7 +115,8 @@ impl<C> RecoveryKeyWatch<C> {
         }
     }
 
-    /// What to do with the recovery key if the command ends now without a service answer; `None` before it is shown.
+    /// What to do with the recovery key if the command ends now without a service answer, or with one it did not expect;
+    /// `None` before it is shown.
     pub fn advice(&self) -> Option<String> {
         match (self.shower, self.stage) {
             (_, Stage::Unseen) => None,

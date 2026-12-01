@@ -184,7 +184,8 @@ impl InitError {
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum InitFailure {
     /// Reading the initialization state, refusing it, discarding, or the marker's write or removal failed.
-    /// [`InitStateError::FinishUncertain`] at [`InitStep::Finish`] means the vault may read Unfinished after power loss.
+    /// At [`InitStep::Finish`] no cause proves that the marker is still there, so the outcome is unknown. After
+    /// [`InitStateError::FinishUncertain`] the vault reads Initialized now and may read Unfinished after power loss.
     #[error(transparent)]
     State(#[from] InitStateError),
     /// The recipient keys do not form a recipient set.

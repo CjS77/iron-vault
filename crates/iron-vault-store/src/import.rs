@@ -184,8 +184,9 @@ impl ImportError {
         self.step
     }
 
-    /// Returns why it failed. [`InitStateError::ImportFinishUncertain`] at [`ImportStep::Finish`] means the outcome is
-    /// unknown: the vault reads Initialized now and may read Unfinished after power loss.
+    /// Returns why it failed. At [`ImportStep::Finish`] no cause proves that the marker is still there, so the outcome is
+    /// unknown. After [`InitStateError::ImportFinishUncertain`] the vault reads Initialized now and may read Unfinished
+    /// after power loss.
     pub fn cause(&self) -> &ImportFailure {
         &self.cause
     }
