@@ -125,7 +125,7 @@ Meanwhile:
   service in a state that refuses it unless a `lock` came first;
 - `lock` cancels an approval that is still waiting at a prompt, which has reserved nothing and answers
   `approval-unavailable`, and then locks. A `lock` that arrives during step 1 waits for that step, and cancels the
-  approval at its first prompt. An approval past its passphrase prompt is not interrupted: `lock` waits for
+  approval at its first prompt. An approval past its approver prompt is not interrupted: `lock` waits for
   it, which takes seconds. A `lock` or a reload that waited checks `admin_allows` again once it holds the
   service-wide lock, because the approval may have left the service in a state that refuses it;
 - step 1 runs on a blocking task and doesn't hold the context's mutex, so requests, `ping` and `status` are answered

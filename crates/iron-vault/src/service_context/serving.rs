@@ -31,7 +31,7 @@ use crate::trusted_path_report::ServicePaths;
 /// The request server with the proxy handler, accepting on one listener set until it is stopped or rebuilt.
 ///
 /// Every request it serves takes its admission from the holder, so the same server answers `503` while the holder
-/// refuses and serves while it holds a snapshot. The connections are kept apart from the accept loop, so a rebuild
+/// refuses and serves while the holder has a snapshot. The connections are kept apart from the accept loop, so a rebuild
 /// can stop accepting without closing them.
 #[derive(Debug)]
 pub(super) struct Serving {

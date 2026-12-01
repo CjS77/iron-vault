@@ -34,7 +34,7 @@
 //! Checking and a failed check leave them as they are. Outside Ready they answer only `503` with the holder's
 //! reason, before any caller is identified ([glossary: *Listener provenance*](../../../design/glossary.md#terms)).
 //! None is open after a rebuild that ended without a result, until the next rebuild or a restart.
-//! Entering Ready rebuilds them from the verified config before the snapshot is served, so a socket the verified
+//! Each rebuild uses the verified config and comes before the snapshot is served, so a socket the verified
 //! config does not name is closed, with its connections, before the snapshot could serve through it. A listener that
 //! cannot be opened is left out and reported by `status` (see [`listener_failure`]). The connections of the listeners
 //! whose config is unchanged stay open, so re-entering Ready after a reload or an approval lets the requests admitted on

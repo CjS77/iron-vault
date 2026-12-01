@@ -98,8 +98,8 @@ vault routes only after the owner approves it once, on the destination:
   `unlock`, the config check finds the committed approval's config with no signature beside it, row 7 of the
   [recovery table](config-approval.md#recovery-table), and the service stays Unavailable with `PolicyInvalid`.
   Unavailable with `PolicyInvalid` offers `config approve` (`ServiceState::admin_allows`,
-  `crates/iron-vault/src/service_state.rs`). Until then the request listeners answer only `503`. A
-  service that starts after the import binds those that the unverified `config.toml` names, a provisional listener set
+  `crates/iron-vault/src/service_state.rs`). Until then the request listeners answer only `503`. A service that
+  starts after the import binds those that the unverified `config.toml` names, a provisional listener set
   (`ServiceState::listener_provenance`).
 - **One approval, at a new version.** The CLI writes its own copy of the config beside the bundle
   ([The config copy](#the-config-copy)) and prints the exact command, such as

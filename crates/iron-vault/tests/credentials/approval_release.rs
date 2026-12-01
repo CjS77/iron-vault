@@ -130,8 +130,8 @@ async fn the_next_version_after_a_restart_is_higher() {
     assert_eq!(approved_version(&next.response), 3);
 }
 
-/// A signer that fails after the version is reserved, as a TPM signer does when its helper call fails: the software signer
-/// the service uses opens its key before anything is reserved, so only the store can show this path.
+/// A signer that fails after the version is reserved, as a TPM signer does when its step 3 helper call fails. The software
+/// signer opens its key before anything is reserved, so it cannot show this failure; this signer runs in the store instead.
 struct RefusingSigner(PinnedApprover);
 
 impl ApprovalSigner for RefusingSigner {
