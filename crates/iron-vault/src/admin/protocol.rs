@@ -1029,12 +1029,13 @@ pub enum ErrorCode {
     /// `login`: the pasted address carries an `error`, so the provider granted nothing; the message is fixed and never
     /// repeats the pasted value.
     ConsentRefused = 57,
-    /// `login`: the token request or the account request was not sent, failed or was refused, its response did not
-    /// parse, or the token answer has no refresh token or breaks an account record's rule. The message names the
-    /// request (token or account) and the HTTP status, error kind or rule, never a response byte.
+    /// `login`: the token request or the account request was not sent, failed or was refused, or the token response did
+    /// not parse, has no refresh token or breaks an account record's rule. The message names the request (token or
+    /// account) and the HTTP status, error kind or rule, never a response byte.
     ProviderRequestFailed = 58,
-    /// `login`: the provider's response does not verify an account by the definition's mechanism, or the wall clock
-    /// could not be read to check an `id_token`'s expiry; the message names the check that failed.
+    /// `login`: by the definition's mechanism, the `id_token` is missing or does not verify an account, or the account
+    /// response did not parse or does not verify one; or the wall clock could not be read to check an `id_token`'s
+    /// expiry. The message names the check that failed.
     AccountUnverified = 59,
     /// `login`: the verified display name is not the requested account, ignoring ASCII case; the message names the
     /// verified display name.
