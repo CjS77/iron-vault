@@ -211,12 +211,16 @@ async fn goaway_for_a_protocol_error_is_a_safe_502() {
 
 /// The client sends a refused request once and reports the refusal, however safe reqwest would judge a re-send.
 /// `reqwest_retry_control.rs` shows that reqwest's default policy does re-send both refusals.
+///
+/// The upstream reads each connection until the client closes it, so once none is open it has counted any second head
+/// sent on one. A connection accepted after that would not be seen.
 async fn assert_sent_once(refusal: Refusal) {
     let (error, upstream) = failure(H2Reply::Refuse(refusal)).await;
 
     assert_safe_502(error);
+    eventually(|| (upstream.open_connections() == 0).then_some(())).await;
     assert_eq!(upstream.connections(), 1, "a retry over a new connection");
-    assert!(upstream.request_heads() <= 1, "{} request heads", upstream.request_heads());
+    assert_eq!(upstream.request_heads(), 1, "request heads");
 }
 
 #[tokio::test]
