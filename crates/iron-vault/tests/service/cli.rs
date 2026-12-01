@@ -1188,7 +1188,7 @@ async fn sigint_at_a_switchable_prompt_restores_echo_and_veol() {
 }
 
 #[tokio::test]
-async fn lock_and_unlock_warn_on_stderr_when_the_owner_lock_file_could_not_be_changed() {
+async fn unlock_warns_on_stderr_when_the_owner_lock_file_could_not_be_removed() {
     let (output, _) = scripted_unlock(AdminResponse::Unlock { owner_lock_removed: false }).await;
     let (stdout, stderr) = (text(&output.stdout), text(&output.stderr));
     assert_eq!(output.status.code(), Some(0), "stderr: {stderr}");

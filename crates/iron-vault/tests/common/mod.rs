@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Shared helpers for the upstream client's integration tests: a recording TLS test upstream, in HTTP/1.1 and HTTP/2
-//! modes, and checked requests built through the public policy API.
+//! Helpers the integration test binaries share: harnesses that run the real service or its request path, clients that
+//! drive them, test upstreams and other stand-ins for what the service talks to, filesystems that fail or block on
+//! demand, and the smaller fixtures, readers and assertions the tests need. Each submodule's doc says what it provides.
 
-// Each test binary compiles its own copy of this module and uses a different part of it.
+// Each test binary that includes this module compiles its own copy and uses only part of it.
 #![allow(dead_code)]
 // Workspace lints deny these outside tests, and clippy treats only `#[test]` functions as tests; these helpers run only
 // under the test harness, where a panic is a test failure.
@@ -35,5 +36,5 @@ pub fn unprotected_memory() -> MemoryProtection {
     MemoryProtection::Unavailable(LockUnavailable::LimitTooLow { limit_bytes: 65_536 })
 }
 
-/// How long a test waits for one response, or for a test upstream to record something, before failing.
+/// How long a test waits for something it expects, such as a response or a record in a test upstream, before failing.
 pub const WAIT: std::time::Duration = std::time::Duration::from_secs(10);
