@@ -300,10 +300,10 @@ The endings are:
 only that file keeps the vault from reading Initialized, and no error from step 9 proves that it is still there:
 
 - If something else had already removed it, the unlink fails, the message says
-  `cannot remove state file init.unfinished: it does not exist`, and no directory fsync follows. The key opens the
-  vault.
+  `cannot remove state file init.unfinished: it does not exist`, and no directory fsync follows. If the vault files
+  are still there, the key opens the vault.
 - Any other unlink error names the cause, not what is on disk. The service does not look for the file afterwards,
-  because a cached read would not prove that it is there.
+  because a cached read would not prove that it is on disk.
 
 If `init.unfinished` is still there, the kept key opens nothing. Keeping it until a new run succeeds costs little, but
 discarding a key that works can lose the only recovery key.

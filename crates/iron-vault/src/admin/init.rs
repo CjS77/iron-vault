@@ -356,8 +356,9 @@ const fn unconfirmed(creating: Creating) -> &'static str {
 }
 
 /// Returns `init-failed`, naming the step. After a failure at the last step, it says to keep the recovery key: that step
-/// only removes the marker, and no error from it proves the marker is still there. A marker read back would not prove it
-/// either, so nothing is read. Before the last step the marker keeps the vault from standing, so the key is dead.
+/// only removes the marker, and no error from it proves the marker is still there. A marker read back would not prove
+/// that it is on disk, so nothing is read. Before the last step the key is treated as dead: either this run has written
+/// none of its vault files, or only something outside the service could have removed its marker.
 fn failed(failure: &InitError) -> AdminResponse {
     let advice = match failure.step() {
         InitStep::Finish => UNCONFIRMED_RECOVERY_KEY.to_owned(),
@@ -372,7 +373,7 @@ fn failed(failure: &InitError) -> AdminResponse {
 pub(super) fn dead_after_failure(creating: Creating) -> String {
     format!(
         "run `iron-vault {}` again, which first discards an unfinished vault if there is one; if it answers \
-         `already-initialized`, that run changed nothing; {DEAD_RECOVERY_KEY}",
+         `already-initialized`, that run changed nothing. For the run that failed here, {DEAD_RECOVERY_KEY}",
         creating.name()
     )
 }

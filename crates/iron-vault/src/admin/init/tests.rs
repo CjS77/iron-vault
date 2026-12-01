@@ -63,7 +63,8 @@ fn a_failed_write_step_is_named_by_number_and_the_key_is_dead() {
         "{text}"
     );
     let advice = "; run `iron-vault init` again, which first discards an unfinished vault if there is one; if it answers \
-                  `already-initialized`, that run changed nothing; the recovery key shown opens nothing: discard it";
+                  `already-initialized`, that run changed nothing. For the run that failed here, the recovery key shown \
+                  opens nothing: discard it";
     assert!(text.ends_with(advice), "{text}");
 }
 

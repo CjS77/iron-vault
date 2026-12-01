@@ -124,13 +124,13 @@ impl<C> RecoveryKeyWatch<C> {
                 "init ended before the recovery key was confirmed, so the service wrote nothing; {DEAD_RECOVERY_KEY}"
             )),
             (Shower::Init, Stage::Confirmed) => Some(format!(
-                "init ended without an answer after `yes`, so the vault may or may not be written: {UNCONFIRMED_RECOVERY_KEY}"
+                "init ended without a usable answer after `yes`, so the vault may or may not be written: {UNCONFIRMED_RECOVERY_KEY}"
             )),
             (Shower::Import, Stage::Shown) => Some(format!(
                 "import ended before the recovery key was confirmed, so the service wrote nothing; {DEAD_RECOVERY_KEY}"
             )),
             (Shower::Import, Stage::Confirmed) => Some(format!(
-                "import ended without an answer after `yes`, so the vault may or may not be written: {UNCONFIRMED_IMPORT_KEY}"
+                "import ended without a usable answer after `yes`, so the vault may or may not be written: {UNCONFIRMED_IMPORT_KEY}"
             )),
             (Shower::Rotation, Stage::Shown) => Some(format!(
                 "recipient add ended before the vault passphrase was sent, so nothing was enrolled; {DEAD_RECOVERY_KEY}"
