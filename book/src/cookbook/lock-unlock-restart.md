@@ -194,8 +194,8 @@ usually opens the vault instead.
      `unlock --recovery`, this `unlock` needs the new vault passphrase.
   3. Check for warnings again. If `lock` warned and you want the service to stay Locked, follow the steps for `lock`
      above. If `unlock` or error `16` still mentions the file, go back to step 1.
-- **`unlock` is refused with `memory-unprotected`** (protected install only). The service could not lock its memory.
-  The [installation guide](../installation/linux-install.md#install) says how to fix the limit.
+- **`unlock` is refused with `memory-unprotected`** (protected or container install). The service could not lock its
+  memory. The error says how to fix the limit, and [errors](../reference/errors.md#unlock) has more.
 
 ## Reference
 
