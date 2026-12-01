@@ -20,8 +20,8 @@ use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
 
 use iron_vault_kinds::{
-    AuthorizationCode, LoginState, OAuthAccount, PasteError, PkceVerifier, RANDOM_LEN, RefreshMarker, Scope, TokenResponse,
-    VerifiedAccount, consent_url, read_userinfo, verify_id_token,
+    AuthorizationCode, LoginState, MAX_EXPIRES_IN, OAuthAccount, PasteError, PkceVerifier, ProviderError, RANDOM_LEN, RefreshMarker, Scope,
+    TokenResponse, TokenResponseError, VerifiedAccount, consent_url, read_userinfo, verify_id_token,
 };
 use iron_vault_policy::{
     AccountMechanism, ClientCredentials, CredentialName, ProviderDefinition, ProviderRequestPlan, Redirect, ScopeRequirement,
@@ -467,7 +467,22 @@ async fn redeem_code(
     match (response.status(), TokenResponse::parse(response.body())) {
         (status, Ok(tokens)) if status.is_success() => Ok(tokens),
         (status, Ok(_)) => Err(failed("token", format!("HTTP {}", status.as_u16()))),
-        (status, Err(error)) => Err(failed("token", format!("HTTP {}: {error}", status.as_u16()))),
+        (status, Err(error)) => Err(failed("token", format!("HTTP {}: {}", status.as_u16(), without_values(&error)))),
+    }
+}
+
+/// The text of `error` without the values it copies from the token response: an `expires_in` number and a
+/// [`ProviderError::Other`] code, which could be a token. Each variant is listed, so a new one does not compile until
+/// someone decides what the owner sees.
+fn without_values(error: &TokenResponseError) -> String {
+    use ProviderError::{BadRefreshToken, InvalidGrant, Other, Unreadable};
+    use TokenResponseError as E;
+    match error {
+        E::ExpiresIn(_) => format!("the token response's expires_in is out of range; it must be from 1 to {MAX_EXPIRES_IN}"),
+        E::Refused(Other(_)) => "the provider refused the request".to_owned(),
+        E::TooLong | E::Malformed | E::Missing(_) | E::Field(_) | E::Refused(InvalidGrant | BadRefreshToken | Unreadable) => {
+            error.to_string()
+        }
     }
 }
 
@@ -616,7 +631,8 @@ fn not_ready(why: &str) -> Stop {
     )
 }
 
-/// A provider request that failed or was refused. The message names the request and the status or error kind only.
+/// A provider request that failed or was refused. The message names the request, and the status, error kind or rule in
+/// `what`, which must hold no value copied from the response.
 fn failed(request: &str, what: String) -> Stop {
     refused(ErrorCode::ProviderRequestFailed, format!("the {request} request failed: {what}"))
 }

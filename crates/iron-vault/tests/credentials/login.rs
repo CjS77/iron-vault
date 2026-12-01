@@ -27,7 +27,7 @@ use iron_vault::service_context::ServiceContext;
 use iron_vault::service_state::ServiceState;
 use iron_vault::serving_snapshot::Admission;
 use iron_vault::upstream::client::UpstreamClient;
-use iron_vault_kinds::{CredentialMaterial, OAuthClient, PkceVerifier, RefreshMarker};
+use iron_vault_kinds::{CredentialMaterial, OAuthClient, PkceVerifier, ProviderError, RefreshMarker};
 use iron_vault_policy::{CredentialName, Port, ProviderDefinition};
 use iron_vault_store::{CredentialRecord, PermittedOrigins, RecordId, StateFileName};
 use secrecy::{ExposeSecret, SecretString};
@@ -253,6 +253,14 @@ impl LoggedIn {
         match &self.response {
             Some(AdminResponse::Login(result)) => result,
             other => panic!("expected `login` to succeed, got {other:?}"),
+        }
+    }
+
+    /// The whole message of the error the login ended with.
+    fn message(&self) -> &str {
+        match &self.response {
+            Some(AdminResponse::Error { message, .. }) => message,
+            other => panic!("expected an error, got {other:?}"),
         }
     }
 
@@ -627,6 +635,26 @@ async fn a_pasted_address_with_an_error_ends_the_login() {
     assert_eq!(logged_refusal(&logs, "gmail_denied"), "consent_refused");
 }
 
+#[tokio::test]
+async fn the_message_for_a_pasted_error_is_fixed() {
+    let logs = captured_logs();
+    let paste: Paste = |consent| {
+        format!(
+            "{}?error=ya29.MADE-UP-PASTED-TOKEN-5d20&state={}",
+            param(consent, "redirect_uri"),
+            param(consent, "state")
+        )
+    };
+
+    let logged_in = refused_at_the_paste("gmail_pasted_error", paste).await;
+
+    assert_eq!(logged_in.error(), ErrorCode::ConsentRefused);
+    assert_eq!(logged_in.message(), "consent was refused at the provider; nothing was written");
+    assert!(!logged_in.shown().contains("MADE-UP-PASTED"), "{}", logged_in.shown());
+    assert_eq!(logged_refusal(&logs, "gmail_pasted_error"), "consent_refused");
+    assert!(!logs.text().contains("MADE-UP-PASTED"), "{}", logs.text());
+}
+
 /// A google login whose token answer is `answer`, asking for `account`; it writes nothing, and revokes the new grant
 /// only once its account is verified.
 async fn refused_after_redemption(credential: &str, answer: String, account: &str) -> LoggedIn {
@@ -671,6 +699,63 @@ async fn a_requested_scope_left_ungranted_is_refused() {
     let logged_in = refused_after_redemption("gmail_scopes", answer, "naomi@example.com").await;
 
     assert_eq!(logged_in.error(), ErrorCode::ScopesMissing);
+}
+
+/// The whole message of a google login whose token request is answered `answer` under `status`. It writes nothing, and
+/// neither the owner nor the log sees `value`, which `answer` holds.
+async fn refused_token_request(credential: &str, status: u16, answer: &str, value: &str) -> String {
+    assert!(answer.contains(value), "{answer}");
+    let logs = captured_logs();
+    let fixture = Fixture::new().await;
+    let service = fixture.ready().await;
+    enroll(&service, "google_client", ProviderDefinition::shipped("google").unwrap()).await;
+    let reply = Reply::Respond {
+        status,
+        headers: Vec::new(),
+        body: answer.as_bytes().to_vec(),
+    };
+    let provider = Provider::start_on(fixture.ca(), &PROVIDER_HOSTS, reply, None).await;
+    let request = login(credential, "google_client", &[GMAIL], "gmail.googleapis.com", "naomi@example.com");
+
+    let logged_in = run(&service, &provider, request, Some(consented)).await;
+
+    assert_eq!(provider.requests().len(), 1, "{:?}", provider.requests());
+    assert!(record_named(&fixture, credential).is_none());
+    assert_eq!(logged_in.error(), ErrorCode::ProviderRequestFailed);
+    assert_eq!(logged_refusal(&logs, credential), "provider_request_failed");
+    let (text, shown) = (logs.text(), logged_in.shown());
+    assert!(!shown.contains(value), "{value} was shown:\n{shown}");
+    assert!(!text.contains(value), "{value} reached the log:\n{text}");
+    assert_no_login_secret(&logged_in, &logs, &provider);
+    logged_in.message().to_owned()
+}
+
+#[tokio::test]
+async fn a_refused_token_request_does_not_show_a_token_sent_as_its_error_code() {
+    // Within the limits on a code that is kept: RFC 6749's error characters, and at most 64 bytes.
+    let token = "ya29.MADE-UP-ERROR-TOKEN-c81f";
+    assert_eq!(ProviderError::from_code(token), ProviderError::Other(token.to_owned()));
+    let answer = format!(r#"{{"error":"{token}"}}"#);
+
+    let message = refused_token_request("gmail_code_400", 400, &answer, token).await;
+    assert_eq!(message, "the token request failed: HTTP 400: the provider refused the request");
+
+    // GitHub answers some errors with HTTP 200.
+    let message = refused_token_request("gmail_code_200", 200, &answer, token).await;
+    assert_eq!(message, "the token request failed: HTTP 200: the provider refused the request");
+}
+
+#[tokio::test]
+async fn an_out_of_range_expires_in_is_refused_without_showing_its_number() {
+    let number = "730194628551";
+    let answer = format!(r#"{{"access_token":"{ACCESS_TOKEN}","expires_in":{number},"refresh_token":"{REFRESH_TOKEN}"}}"#);
+
+    let message = refused_token_request("gmail_expires_in", 200, &answer, number).await;
+
+    assert_eq!(
+        message,
+        "the token request failed: HTTP 200: the token response's expires_in is out of range; it must be from 1 to 31622400"
+    );
 }
 
 #[tokio::test]
