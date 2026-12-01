@@ -45,10 +45,10 @@ use tokio::task::JoinHandle;
 const PENDING_TEMP: &str = ".config.toml.pending.tmp";
 
 /// How long the service has to answer while its blocking work is held. It is under [`WAIT`], when the gate gives up.
-const PROMPTLY: Duration = Duration::from_secs(5);
+pub(super) const PROMPTLY: Duration = Duration::from_secs(5);
 
 /// Sends `request`, which asks for nothing, on a fresh admin connection.
-async fn ask(admin: &Path, request: AdminRequest) -> AdminResponse {
+pub(super) async fn ask(admin: &Path, request: AdminRequest) -> AdminResponse {
     let mut stream = UnixStream::connect(admin).await.unwrap();
     send(&mut stream, &Frame::Request(request)).await;
     converse(&mut stream, &[]).await.response
@@ -75,7 +75,7 @@ async fn assert_responsive(fixture: &Fixture, admin: &Path) {
 }
 
 /// Opens the gate, which must still be holding the work.
-fn open(release: mpsc::Sender<()>) {
+pub(super) fn open(release: mpsc::Sender<()>) {
     release
         .send(())
         .expect("the gate gave up before the test opened it: the held work blocked the runtime thread");
@@ -90,7 +90,7 @@ async fn held_approval(admin: &Path, fs: &GatedFs, config: &str) -> (UnixStream,
     (stream, release)
 }
 
-fn assert_approved(approved: &Exchanged, version: u64) {
+pub(super) fn assert_approved(approved: &Exchanged, version: u64) {
     assert_eq!(approved.prompts, the_two_prompts(version));
     assert!(
         matches!(&approved.response, AdminResponse::ConfigApprove(result) if result.version == version),

@@ -10,6 +10,8 @@ mod common;
 mod add;
 mod approval_release;
 mod approval_review_held;
+mod approval_write_faults;
+mod approval_write_held;
 mod caller_token;
 mod config_approve;
 mod credential_commands;
