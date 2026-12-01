@@ -15,7 +15,7 @@ StandardError=inherit
 # The resource manager only, never /dev/tpm0.
 DevicePolicy=closed
 DeviceAllow=/dev/tpmrm0 rw
-# Ends an instance stuck in the TPM; the service waits no longer than this for an answer.
+# Ends a slow instance, such as one stuck in the TPM. The service limits each read or write on the socket, not the whole call.
 RuntimeMaxSec=30
 LimitCORE=0
 UMask=0077
