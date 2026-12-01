@@ -420,13 +420,19 @@ pub(super) fn events_for(logs: &Captured, event: &str, credential: &str) -> Vec<
         .collect()
 }
 
-pub(super) fn refusal_reason(logs: &Captured, credential: &str) -> String {
+/// The `refusal` of the one `credential.login-refused` event for `credential`.
+pub(super) fn logged_refusal(logs: &Captured, credential: &str) -> String {
     let refused = events_for(logs, "credential.login-refused", credential);
     let [event] = refused.as_slice() else {
         panic!("expected one refusal event for {credential}: {}", logs.text());
     };
-    assert_audit_record(event, "WARN", &["credential", "client", "reason"]);
-    event["reason"].as_str().unwrap().to_owned()
+    assert_audit_record(event, "WARN", &["credential", "client", "refusal"]);
+    event["refusal"].as_str().unwrap().to_owned()
+}
+
+/// The `refusal` label for `code`.
+pub(super) fn refusal_label(code: ErrorCode) -> String {
+    code.name().replace('-', "_")
 }
 
 #[tokio::test]
@@ -485,9 +491,9 @@ async fn google_signs_in_by_its_id_token_and_writes_the_account_record() {
     let [event] = added.as_slice() else {
         panic!("expected one login event: {}", logs.text());
     };
-    assert_audit_record(event, "INFO", &["credential", "client", "display_name", "outcome"]);
+    assert_audit_record(event, "INFO", &["credential", "client", "display_name", "login_outcome"]);
     assert_eq!(
-        (event["client"].as_str(), event["outcome"].as_str()),
+        (event["client"].as_str(), event["login_outcome"].as_str()),
         (Some("google_client"), Some("added"))
     );
     assert_no_login_secret(&logged_in, &logs, &provider);
@@ -580,7 +586,7 @@ async fn a_pasted_address_with_another_state_ends_the_login() {
     let logged_in = refused_at_the_paste("gmail_state", paste).await;
 
     assert_eq!(logged_in.error(), ErrorCode::StateMismatch);
-    assert_eq!(refusal_reason(&logs, "gmail_state"), ErrorCode::StateMismatch.name());
+    assert_eq!(logged_refusal(&logs, "gmail_state"), "state_mismatch");
 }
 
 #[tokio::test]
@@ -597,7 +603,7 @@ async fn a_pasted_address_with_an_error_ends_the_login() {
     let logged_in = refused_at_the_paste("gmail_denied", paste).await;
 
     assert_eq!(logged_in.error(), ErrorCode::ConsentRefused);
-    assert_eq!(refusal_reason(&logs, "gmail_denied"), ErrorCode::ConsentRefused.name());
+    assert_eq!(logged_refusal(&logs, "gmail_denied"), "consent_refused");
 }
 
 /// A google login whose token answer is `answer`, asking for `account`; it writes nothing, and revokes the new grant
@@ -615,7 +621,7 @@ async fn refused_after_redemption(credential: &str, answer: String, account: &st
     assert_eq!(provider.revocations().len(), usize::from(verified));
     assert!(record_named(&fixture, credential).is_none());
     assert!(events_for(&logs, "credential.login", credential).is_empty());
-    assert_eq!(refusal_reason(&logs, credential), logged_in.error().name());
+    assert_eq!(logged_refusal(&logs, credential), refusal_label(logged_in.error()));
     assert_no_login_secret(&logged_in, &logs, &provider);
     logged_in
 }
@@ -665,7 +671,7 @@ async fn the_prompt_deadline_closes_the_exchange_and_sends_nothing() {
     assert_eq!(logged_in.prompts, [paste_prompt()]);
     assert!(provider.requests().is_empty());
     assert!(record_named(&fixture, "gmail_late").is_none());
-    assert_eq!(refusal_reason(&logs, "gmail_late"), "cancelled");
+    assert_eq!(logged_refusal(&logs, "gmail_late"), "cancelled");
 }
 
 #[tokio::test]
@@ -738,7 +744,7 @@ async fn an_account_another_record_holds_with_the_same_client_is_refused() {
     assert_eq!(logged_in.error(), ErrorCode::AccountTaken);
     assert!(record_named(&fixture, "gmail_second").is_none());
     assert_account_record(&fixture, "gmail_first", client, &GOOGLE_GRANTED);
-    assert_eq!(refusal_reason(&logs, "gmail_second"), ErrorCode::AccountTaken.name());
+    assert_eq!(logged_refusal(&logs, "gmail_second"), "account_taken");
     assert_eq!(service.state().await, ServiceState::Ready);
     assert_no_login_secret(&logged_in, &logs, &provider);
 }

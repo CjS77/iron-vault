@@ -514,7 +514,7 @@ fn open_identity_with(dest: &Dest, secret: &str) -> VaultIdentity {
 fn host_unlock_imports(logs: &Captured) -> usize {
     logs.events("migration.imported")
         .iter()
-        .filter(|record| record["recipients"] == "operational,recovery,host-unlock")
+        .filter(|record| record["recipient_roles"] == "operational,recovery,host_unlock")
         .count()
 }
 

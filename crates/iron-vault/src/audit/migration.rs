@@ -14,6 +14,7 @@
 use iron_vault_store::migration_bundle::EntryName;
 use iron_vault_store::{ErrorKindLabel, ImportFailure, ImportStep, ImportedVault, SnapshotError, SnapshotStep, SnapshotSummary};
 
+use super::recipient::role_labels;
 use super::{AUDIT_TARGET, AuditEvent, EventName, count_of};
 use crate::migration_authorization::{MethodName, MigrationOperation, MigrationRefusal};
 
@@ -142,7 +143,7 @@ impl AuditEvent for Imported<'_> {
             approvers = count_of(vault.approvers),
             committed_version = vault.committed_version.get(),
             highest_reserved = vault.highest_reserved,
-            recipients = vault.recipients.iter().map(|role| role.name()).collect::<Vec<_>>().join(",").as_str(),
+            recipient_roles = role_labels(&vault.recipients).as_str(),
             "vault imported",
         );
     }

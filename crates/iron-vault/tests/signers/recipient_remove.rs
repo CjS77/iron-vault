@@ -292,8 +292,15 @@ async fn removing_an_added_recipient_rewraps_the_envelope_and_says_old_copies_st
             .join(StateFileName::staged_recipient_inventory().to_string())
             .exists()
     );
-    assert!(logs.has_field("recipient.removed", "recipient", &added_key(&laptop).to_string()));
-    assert!(logs.has_field("recipient.removed", "recipient_role", "added"));
+    let removed = logs.events("recipient.removed");
+    let own = removed
+        .iter()
+        .find(|record| record["recipient"] == added_key(&laptop).to_string().as_str());
+    let own = own.expect("no record for this key");
+    assert_eq!(
+        (own["recipient_role"].as_str(), own["recipients"].as_u64()),
+        (Some("added"), Some(2))
+    );
 }
 
 #[tokio::test]

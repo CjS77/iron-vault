@@ -28,7 +28,8 @@ use tokio::net::UnixStream;
 
 use super::login::{
     CLIENT_ID, GMAIL, GOOGLE_GRANTED, LoggedIn, Provider, REFRESH_TOKEN, assert_account_record, assert_no_login_secret, consented, enroll,
-    events_for, google_claims, jwt, login, name, paste_prompt, record_named, refusal_reason, run, run_held, run_present, token_answer,
+    events_for, google_claims, jwt, logged_refusal, login, name, paste_prompt, record_named, refusal_label, run, run_held, run_present,
+    token_answer,
 };
 use super::revocation::{assert_revoked_token, rm};
 
@@ -78,7 +79,7 @@ pub(super) fn account_record(fixture: &Fixture, credential: &str) -> CredentialR
 /// signs in under a name of its own.
 fn logged_outcome(logs: &common::approval_harness::Captured, credential: &str) -> String {
     let events = events_for(logs, "credential.login", credential);
-    events.last().expect("no login event")["outcome"].as_str().unwrap().to_owned()
+    events.last().expect("no login event")["login_outcome"].as_str().unwrap().to_owned()
 }
 
 fn asked_for_presence(logged_in: &LoggedIn) -> bool {
@@ -101,7 +102,7 @@ async fn the_same_account_signed_in_again_replaces_the_record_without_presence()
     assert_eq!(logged_in.prompts, [paste_prompt()]);
     assert_ne!(account_record(&fixture, CREDENTIAL).id(), before, "the record kept its ID");
     assert_account_record(&fixture, CREDENTIAL, client, &GOOGLE_GRANTED);
-    assert_eq!(logged_outcome(&logs, CREDENTIAL), "same-account");
+    assert_eq!(logged_outcome(&logs, CREDENTIAL), "same_account");
     assert_eq!(service.state().await, ServiceState::Ready);
     assert_no_login_secret(&logged_in, &logs, &provider);
 }
@@ -132,7 +133,7 @@ async fn another_account_with_owner_presence_replaces_the_record() {
     };
     assert_eq!(account.account().subject(), "2222");
     assert_account_record(&fixture, CREDENTIAL, client, &GOOGLE_GRANTED);
-    assert_eq!(logged_outcome(&logs, CREDENTIAL), "account-changed");
+    assert_eq!(logged_outcome(&logs, CREDENTIAL), "account_changed");
     logs.assert_no_passphrase();
     assert_no_login_secret(&logged_in, &logs, &provider);
 }
@@ -152,7 +153,7 @@ async fn another_account_without_owner_presence_leaves_the_record_as_it_was() {
     assert_eq!(logged_in.error(), ErrorCode::ApprovalDenied, "{logged_in:?}");
     assert_eq!(account_record(&fixture, CREDENTIAL).id(), before.id());
     assert_account_record(&fixture, CREDENTIAL, client, &GOOGLE_GRANTED);
-    assert_eq!(refusal_reason(&logs, CREDENTIAL), ErrorCode::ApprovalDenied.name());
+    assert_eq!(logged_refusal(&logs, CREDENTIAL), "approval_denied");
     assert_eq!(service.state().await, ServiceState::Ready);
     logs.assert_no_passphrase();
     assert_no_login_secret(&logged_in, &logs, &provider);
@@ -251,7 +252,7 @@ async fn another_client_needs_owner_presence() {
         logged_in.notices
     );
     assert_account_record(&fixture, CREDENTIAL, other, &GOOGLE_GRANTED);
-    assert_eq!(logged_outcome(&logs, CREDENTIAL), "account-changed");
+    assert_eq!(logged_outcome(&logs, CREDENTIAL), "account_changed");
 }
 
 #[tokio::test]
@@ -385,7 +386,7 @@ fn assert_never_redeemed(held: &LoggedIn, logs: &Captured, provider: &Provider, 
     );
     assert_eq!(held.prompts, [paste_prompt()]);
     assert!(provider.requests().is_empty(), "{:?}", provider.requests());
-    assert_eq!(refusal_reason(logs, credential), code.name());
+    assert_eq!(logged_refusal(logs, credential), refusal_label(code));
     assert_no_login_secret(held, logs, provider);
     assert!(!format!("{}{}", held.shown(), logs.text()).contains(MEANWHILE_REFRESH));
 }

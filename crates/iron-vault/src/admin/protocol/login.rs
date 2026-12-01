@@ -33,8 +33,8 @@ pub struct LoginResult {
     pub outcome: LoginOutcome,
 }
 
-/// How a `login` changed the account record under its name; the value is its byte on the wire, and the name is the
-/// `credential.login` audit event's outcome.
+/// How a `login` changed the account record under its name; the value is its byte on the wire. The `credential.login`
+/// audit event has labels of its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LoginOutcome {
     /// The name held no record; a new account record was written.
@@ -50,7 +50,7 @@ pub enum LoginOutcome {
 }
 
 impl LoginOutcome {
-    /// Returns the outcome's name, as the CLI prints it and the audit event records it: for example `same-account`.
+    /// Returns the outcome's name, as the CLI prints it: for example `same-account`.
     pub const fn name(self) -> &'static str {
         match self {
             Self::Added => "added",

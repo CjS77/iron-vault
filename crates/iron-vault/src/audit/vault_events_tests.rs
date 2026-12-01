@@ -16,7 +16,7 @@ use super::route::*;
 use super::tests::{approver, assert_names_the_approver, record_of};
 use super::vault::*;
 use super::{AuditEvent, EventName, RequestId};
-use crate::admin::protocol::{AdminCommand, FrameError};
+use crate::admin::protocol::{AdminCommand, ErrorCode, FrameError, LoginOutcome};
 use crate::admin::revocation::RevocationFailure;
 use crate::hardening::{LockUnavailable, MemoryProtection};
 use crate::peer::PeerIdentity;
@@ -43,10 +43,10 @@ fn initialization_events_carry_ids_step_labels_and_kinds_only() {
             recipients: &roles,
         },
         "INFO",
-        &["vault_id", "recipients"],
+        &["vault_id", "recipient_roles"],
     );
     assert_eq!(initialized["vault_id"], id.to_string().as_str());
-    assert_eq!(initialized["recipients"], "operational,recovery,host-unlock");
+    assert_eq!(initialized["recipient_roles"], "operational,recovery,host_unlock");
     let files = ["init.unfinished".to_owned(), "identity.age".to_owned()];
     assert_eq!(
         record_of(InitDiscarded { files: &files }, "WARN", &["files"])["files"],
@@ -310,6 +310,56 @@ fn an_oauth_client_enrollment_records_its_name_and_token_host_only() {
         &["credential", "token_host"],
     );
     assert_eq!(record["token_host"], "oauth2.googleapis.com");
+}
+
+fn login_record(display_name: &str, outcome: LoginOutcome) -> serde_json::Value {
+    let (account, client) = (credential(), "google_client".parse().unwrap());
+    let event = LoginAdded {
+        credential: &account,
+        client: &client,
+        display_name,
+        outcome,
+    };
+    record_of(event, "INFO", &["credential", "client", "display_name", "login_outcome"])
+}
+
+#[test]
+fn a_login_records_its_outcome_as_a_snake_case_label() {
+    [
+        (LoginOutcome::Added, "added"),
+        (LoginOutcome::SameAccount, "same_account"),
+        (LoginOutcome::AccountChanged, "account_changed"),
+        (LoginOutcome::Widened, "widened"),
+    ]
+    .into_iter()
+    .for_each(|(outcome, label)| assert_eq!(login_record("naomi@example.com", outcome)["login_outcome"], label));
+}
+
+#[test]
+fn a_logins_display_name_is_escaped() {
+    let record = login_record("caf\u{e9}\u{202e}\n@example.com", LoginOutcome::Added);
+    assert_eq!(record["display_name"], r"caf\u{e9}\u{202e}\n@example.com");
+}
+
+#[test]
+fn a_refused_login_records_a_snake_case_refusal() {
+    let (account, client) = (credential(), "google_client".parse().unwrap());
+    let refused = |refusal| LoginRefused {
+        credential: Some(&account),
+        client: Some(&client),
+        refusal,
+    };
+    [
+        (LoginRefusal::Answered(ErrorCode::WrongState), "wrong_state"),
+        (LoginRefusal::Answered(ErrorCode::AccountTaken), "account_taken"),
+        (LoginRefusal::Answered(ErrorCode::Busy), "busy"),
+        (LoginRefusal::Cancelled, "cancelled"),
+    ]
+    .into_iter()
+    .for_each(|(refusal, label)| {
+        let record = record_of(refused(refusal), "WARN", &["credential", "client", "refusal"]);
+        assert_eq!(record["refusal"], label);
+    });
 }
 
 #[test]
@@ -684,6 +734,35 @@ fn recipient_inventory_events_carry_fixed_labels_only() {
 }
 
 #[test]
+fn every_event_that_names_a_recipient_role_uses_its_snake_case_label() {
+    [
+        (RecipientRole::Operational, "operational"),
+        (RecipientRole::Recovery, "recovery"),
+        (RecipientRole::Added, "added"),
+        (RecipientRole::HostUnlock, "host_unlock"),
+    ]
+    .into_iter()
+    .for_each(|(role, label)| {
+        let (_, key) = iron_vault_store::RecoveryKey::generate();
+        let owner_label = RecipientLabel::new("laptop").unwrap();
+        let entry = RecipientEntry::new(key, role, owner_label, UtcSecond::from_unix_seconds(0).unwrap());
+        let (entry, recipients) = (&entry, 3);
+        let changed = ["recipient", "recipient_role", "recipient_label", "recipients"];
+        let checked = ForgetChecked {
+            recipient: entry.key(),
+            outcome: ForgetOutcome::StillEnrolled(entry),
+        };
+        [
+            record_of(Added { entry, recipients }, "INFO", &changed),
+            record_of(Removed { entry, recipients }, "INFO", &changed),
+            record_of(checked, "WARN", &["recipient", "forget_outcome", "recipient_role"]),
+        ]
+        .iter()
+        .for_each(|record| assert_eq!(record["recipient_role"], label, "{record}"));
+    });
+}
+
+#[test]
 fn a_removed_recipients_label_is_escaped() {
     let (_, key) = iron_vault_store::RecoveryKey::generate();
     let label = RecipientLabel::new("caf\u{e9} laptop").unwrap();
@@ -700,6 +779,7 @@ fn a_removed_recipients_label_is_escaped() {
     );
 
     assert_eq!(record["recipient_label"], "caf\\u{e9} laptop");
+    assert_eq!(record["recipients"].as_u64(), Some(2));
     // A control or format character never reaches the log: the label rule refuses it on construction.
     assert!(RecipientLabel::new("a\nb").is_err() && RecipientLabel::new("a\u{202e}b").is_err());
 }

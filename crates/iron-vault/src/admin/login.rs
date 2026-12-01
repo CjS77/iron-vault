@@ -41,7 +41,7 @@ use super::revocation::revoke_unheld;
 use super::server::{Exchange, ExchangeError};
 use super::unlock::state_name;
 use crate::audit::AuditEvent;
-use crate::audit::credential::LoginRefused;
+use crate::audit::credential::{LoginRefusal, LoginRefused};
 use crate::clock::WallClock;
 use crate::service_context::{
     AbandonedGrant, HeldAccount, LoginClient, LoginClientRefusal, NewAccount, ServiceContext, VaultChangeRefusal,
@@ -161,11 +161,11 @@ impl<F: StoreFs + Send + Sync + 'static> Login<F> {
             }
             other => other,
         };
-        let log = |reason: &str| {
+        let log = |refusal: LoginRefusal| {
             LoginRefused {
                 credential: credential.as_ref(),
                 client: client.as_ref(),
-                reason,
+                refusal,
             }
             .emit();
         };
@@ -305,16 +305,16 @@ impl<F: StoreFs + Send + Sync + 'static> Login<F> {
 }
 
 /// The login's answer, logging `credential.login-refused` through `log` when it ends without writing.
-fn answer(ended: Result<AdminResponse, Stop>, log: &dyn Fn(&str)) -> Result<AdminResponse, ExchangeError> {
+fn answer(ended: Result<AdminResponse, Stop>, log: &dyn Fn(LoginRefusal)) -> Result<AdminResponse, ExchangeError> {
     match ended {
         Ok(response) => Ok(response),
         Err(Stop::Refused(code, message)) => {
-            log(code.name());
+            log(LoginRefusal::Answered(code));
             Ok(error(code, message))
         }
         Err(Stop::Written(code, message)) => Ok(error(code, message)),
         Err(Stop::Exchange(fault)) => {
-            log("cancelled");
+            log(LoginRefusal::Cancelled);
             Err(fault)
         }
         // `run` has revoked the grant by now.

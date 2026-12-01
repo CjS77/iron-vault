@@ -332,11 +332,11 @@ async fn an_import_makes_a_locked_vault_with_the_sources_fields_and_unlock_leave
             "approvers",
             "committed_version",
             "highest_reserved",
-            "recipients",
+            "recipient_roles",
         ],
     );
     assert_eq!(imported[0]["vault_id"], source.vault_id.to_string().as_str());
-    assert_eq!(imported[0]["recipients"], "operational,recovery");
+    assert_eq!(imported[0]["recipient_roles"], "operational,recovery");
     assert_eq!(imported[0]["highest_reserved"].as_u64(), Some(source.highest_reserved));
     assert_no_secret_logged(&logs, &[&shown.reveals[0]]);
 }

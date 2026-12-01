@@ -7,10 +7,25 @@
 //! file's bytes.
 
 use iron_vault_store::{
-    ChangeCommitted, ChangeRecovery, ErrorKindLabel, InventoryDamage, RecipientChangeStep, RecipientEntry, RecipientKey,
+    ChangeCommitted, ChangeRecovery, ErrorKindLabel, InventoryDamage, RecipientChangeStep, RecipientEntry, RecipientKey, RecipientRole,
 };
 
 use super::{AUDIT_TARGET, AuditEvent, EventName};
+
+/// The recipient role as its fixed label; commands print [`RecipientRole::name`].
+const fn role_label(role: RecipientRole) -> &'static str {
+    match role {
+        RecipientRole::Operational => "operational",
+        RecipientRole::Recovery => "recovery",
+        RecipientRole::Added => "added",
+        RecipientRole::HostUnlock => "host_unlock",
+    }
+}
+
+/// The `recipient_roles` field's value: each role's label, in a `,` list.
+pub(super) fn role_labels(roles: &[RecipientRole]) -> String {
+    roles.iter().map(|role| role_label(*role)).collect::<Vec<_>>().join(",")
+}
 
 /// `recipient.inventory-damaged`: the inventory check found the recipient inventory missing or damaged, and wrote nothing.
 #[derive(Debug, Clone, Copy)]
@@ -63,7 +78,7 @@ impl AuditEvent for Added<'_> {
             target: AUDIT_TARGET,
             event = Self::NAME.as_str(),
             recipient = self.entry.key().to_string().as_str(),
-            recipient_role = self.entry.role().name(),
+            recipient_role = role_label(self.entry.role()),
             recipient_label = iron_vault_policy::escaped(self.entry.label().as_str()).as_str(),
             recipients = self.recipients,
             "recipient added",
@@ -88,7 +103,7 @@ impl AuditEvent for Removed<'_> {
             target: AUDIT_TARGET,
             event = Self::NAME.as_str(),
             recipient = self.entry.key().to_string().as_str(),
-            recipient_role = self.entry.role().name(),
+            recipient_role = role_label(self.entry.role()),
             recipient_label = iron_vault_policy::escaped(self.entry.label().as_str()).as_str(),
             recipients = self.recipients,
             "recipient removed",
@@ -131,7 +146,7 @@ impl AuditEvent for ForgetChecked<'_> {
                 event = Self::NAME.as_str(),
                 recipient = recipient.as_str(),
                 forget_outcome = "still_enrolled",
-                recipient_role = entry.role().name(),
+                recipient_role = role_label(entry.role()),
                 "retired machine's recipient is still enrolled",
             ),
             ForgetOutcome::Forgotten {

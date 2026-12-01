@@ -14,6 +14,7 @@ use iron_vault_policy::CredentialName;
 use iron_vault_store::{ApprovalStateError, ErrorKindLabel, RecipientRole, StateFileName, VaultError, VaultId, WriteError, WriteReport};
 
 use super::credential::ShortSecretWritten;
+use super::recipient::role_labels;
 use super::{AUDIT_TARGET, AuditEvent, EventName};
 
 /// `vault.initialized`: init's last step is durable.
@@ -33,7 +34,7 @@ impl AuditEvent for VaultInitialized<'_> {
             target: AUDIT_TARGET,
             event = Self::NAME.as_str(),
             vault_id = self.vault_id.to_string().as_str(),
-            recipients = self.recipients.iter().map(|role| role.name()).collect::<Vec<_>>().join(",").as_str(),
+            recipient_roles = role_labels(self.recipients).as_str(),
             "vault initialized",
         );
     }

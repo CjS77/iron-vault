@@ -344,6 +344,11 @@ async fn init_writes_a_vault_that_stays_locked_and_unlocks_to_ready_at_version_1
 
     let text = logs.text();
     assert!(logs.has_field("vault.initialized", "vault_id", &vault_id.to_string()), "{text}");
+    let initialized = logs.events("vault.initialized");
+    let own = initialized
+        .iter()
+        .find(|record| record["vault_id"] == vault_id.to_string().as_str());
+    assert_eq!(own.expect("no record for this vault")["recipient_roles"], "operational,recovery");
     ["config.version-reserved", "config.approval-completed"]
         .iter()
         .for_each(|event| assert!(logs.has_field(event, "version", "1"), "{event}"));

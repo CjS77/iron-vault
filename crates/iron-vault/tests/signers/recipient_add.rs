@@ -558,7 +558,7 @@ async fn host_unlock_enrols_the_key_with_the_host_unlock_role_after_the_vault_pa
     assert_eq!(listed, [(RecipientRole::HostUnlock, HOST_LABEL.to_owned())]);
     let recorded = served.events_for("recipient.added", &key);
     assert_eq!(recorded.len(), 1, "{recorded:?}");
-    assert_eq!(recorded[0]["recipient_role"], "host-unlock");
+    assert_eq!(recorded[0]["recipient_role"], "host_unlock");
 }
 
 #[tokio::test]

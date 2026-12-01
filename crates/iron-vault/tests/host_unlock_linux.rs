@@ -451,7 +451,7 @@ async fn init_host_unlock_then_a_restart_reaches_ready_with_no_unlock(profile: D
         [RecipientRole::Operational, RecipientRole::Recovery, RecipientRole::HostUnlock]
     );
     assert!(logs.has_field("vault.initialized", "vault_id", &vault_id.to_string()));
-    assert!(logs.has_field("vault.initialized", "recipients", "operational,recovery,host-unlock"));
+    assert!(logs.has_field("vault.initialized", "recipient_roles", "operational,recovery,host_unlock"));
     service.stop().await;
     drop(service);
 

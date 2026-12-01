@@ -263,7 +263,7 @@ pub(crate) mod tests {
         let record = parse(&out);
         assert_eq!(record["service"], "iron-vault");
         assert_eq!(record["service_version"], env!("CARGO_PKG_VERSION"));
-        assert_eq!(record["schema_version"], 1);
+        assert_eq!(record["schema_version"], 2);
         assert_eq!(record["deployment_profile"], "protected");
         assert_eq!(record["level"], "INFO");
         assert_eq!(record["event"], "service.started");

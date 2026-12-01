@@ -59,7 +59,7 @@ pub const AUDIT_TARGET: &str = "iron-vault.audit";
 /// The record schema's version, written as `schema_version` in every record. It rises when a field or event name is
 /// removed or renamed, a field's type or unit changes, or a label changes meaning, so a dashboard can pin the version
 /// it was written for.
-pub const SCHEMA_VERSION: u32 = 1;
+pub const SCHEMA_VERSION: u32 = 2;
 
 /// The fields the formatter adds to every record. An event that recorded one too would give its record a duplicate key.
 pub const CONSTANT_FIELDS: [&str; 4] = ["service", "service_version", "schema_version", "deployment_profile"];

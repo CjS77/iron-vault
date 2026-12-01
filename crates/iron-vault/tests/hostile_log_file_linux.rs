@@ -685,7 +685,7 @@ fn assert_fixed_fields(record: &serde_json::Value) {
         .for_each(|field| assert!(!record[field].is_null(), "{field} missing: {record}"));
     assert_eq!(record["service"], "iron-vault", "{record}");
     assert_eq!(record["service_version"], env!("CARGO_PKG_VERSION"), "{record}");
-    assert_eq!(record["schema_version"], 1, "{record}");
+    assert_eq!(record["schema_version"], 2, "{record}");
     assert_eq!(record["deployment_profile"], "development", "{record}");
     assert!(record["timestamp"].as_str().is_some_and(|stamp| stamp.ends_with('Z')), "{record}");
     assert!(

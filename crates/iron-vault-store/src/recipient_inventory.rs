@@ -102,7 +102,7 @@ impl RecipientRole {
             .find(|role| role.code() == code)
     }
 
-    /// Returns the name the CLI prints and the audit log records, such as `host-unlock`.
+    /// Returns the name the CLI prints, such as `host-unlock`. The audit log has labels of its own.
     pub fn name(self) -> &'static str {
         match self {
             Self::Operational => "operational",

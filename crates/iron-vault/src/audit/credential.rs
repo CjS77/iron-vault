@@ -7,7 +7,7 @@ use iron_vault_policy::{CredentialKind, CredentialName, Host, Port};
 use iron_vault_store::{ErrorKindLabel, RecordId};
 
 use super::{AUDIT_TARGET, AuditEvent, EventName};
-use crate::admin::protocol::LoginOutcome;
+use crate::admin::protocol::{ErrorCode, LoginOutcome};
 use crate::admin::revocation::RevocationFailure;
 use crate::standing::NeedsLoginCause;
 use crate::token_slots::RefreshFailure;
@@ -83,14 +83,15 @@ impl AuditEvent for OAuthClientAdded<'_> {
 }
 
 /// `credential.login`: a `login` committed its account record ([oauth.md § Audit events](../../../../design/oauth.md#audit-events)).
-/// It names the verified account's display name, which the provider proved; no token, code or verifier is logged.
+/// It names the verified account's display name, which is provider text; no token, code or verifier is logged.
 #[derive(Debug, Clone, Copy)]
 pub struct LoginAdded<'a> {
     /// The account record's configured name.
     pub credential: &'a CredentialName,
     /// The OAuth client record's configured name.
     pub client: &'a CredentialName,
-    /// The verified account's display name: Google's `email`, GitHub's `login`.
+    /// The verified account's display name: Google's `email`, GitHub's `login`. Written escaped, since the provider
+    /// chose it.
     pub display_name: &'a str,
     /// How the write changed the record under the name.
     pub outcome: LoginOutcome,
@@ -105,23 +106,51 @@ impl AuditEvent for LoginAdded<'_> {
             event = Self::NAME.as_str(),
             credential = self.credential.as_str(),
             client = self.client.as_str(),
-            display_name = self.display_name,
-            outcome = self.outcome.name(),
+            display_name = iron_vault_policy::escaped(self.display_name).as_str(),
+            login_outcome = login_outcome_label(self.outcome),
             "login signed an account in and wrote its record",
         );
     }
 }
 
-/// `credential.login-refused`: a `login` ended without writing. The reason is the error code it answered, or `cancelled`
-/// when the exchange ended at a prompt or notice with no answer. A name that broke its rule is not logged.
+/// The login's outcome as its fixed label; the admin protocol and the CLI use [`LoginOutcome::name`].
+const fn login_outcome_label(outcome: LoginOutcome) -> &'static str {
+    match outcome {
+        LoginOutcome::Added => "added",
+        LoginOutcome::SameAccount => "same_account",
+        LoginOutcome::AccountChanged => "account_changed",
+        LoginOutcome::Widened => "widened",
+    }
+}
+
+/// Why a `login` ended without writing.
+#[derive(Debug, Clone, Copy)]
+pub enum LoginRefusal {
+    /// It answered with this error code.
+    Answered(ErrorCode),
+    /// The exchange ended at a prompt or notice with no answer.
+    Cancelled,
+}
+
+impl LoginRefusal {
+    /// The `refusal` label: the error code's name in snake_case, since the admin protocol's is kebab-case, or `cancelled`.
+    fn label(self) -> String {
+        match self {
+            Self::Answered(code) => code.name().replace('-', "_"),
+            Self::Cancelled => "cancelled".to_owned(),
+        }
+    }
+}
+
+/// `credential.login-refused`: a `login` ended without writing. A name that broke its rule is not logged.
 #[derive(Debug, Clone, Copy)]
 pub struct LoginRefused<'a> {
     /// The account record's name, when it follows the name rule.
     pub credential: Option<&'a CredentialName>,
     /// The client record's name, when it follows the name rule.
     pub client: Option<&'a CredentialName>,
-    /// Why the login ended: an admin error code's name, or `cancelled`.
-    pub reason: &'a str,
+    /// Why the login ended.
+    pub refusal: LoginRefusal,
 }
 
 impl AuditEvent for LoginRefused<'_> {
@@ -133,7 +162,7 @@ impl AuditEvent for LoginRefused<'_> {
             event = Self::NAME.as_str(),
             credential = self.credential.map(CredentialName::as_str),
             client = self.client.map(CredentialName::as_str),
-            reason = self.reason,
+            refusal = self.refusal.label().as_str(),
             "login ended without writing a record",
         );
     }
