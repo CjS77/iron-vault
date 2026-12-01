@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
-//! The store-owned files: every name the store writes in the state and config directories
+//! The named store-owned files: every name the store writes in the state and config directories, except temporary names
 //! ([removal order](../../../design/reset.md#removal-order)).
+//!
+//! The stale temporary file `.<name>.tmp` of each is store-owned too, but is not on these lists. In the state directory
+//! it is matched through [`StateFileName::from_temp_name`], which returns the file it belongs to. That accepts the
+//! temporary name of any valid state file name, so the caller passes the result to [`is_store_owned`] if it needs only
+//! the store's. In the config directory its name is compared with each [`ConfigFileName::temp_name`].
 //!
 //! The list is held here once, so the initialization state, every discard and reset agree on which files are the
 //! store's and which are foreign. A design that adds a state file adds one line to [`STATE_FILES`], and reset then
@@ -46,8 +51,8 @@ pub(crate) const STATE_FILES: [OwnedStateFile; 14] = [
 ];
 
 /// The store-owned state files whose presence alone is no vault. `recovery.toml` is the record of a vault already gone,
-/// and the owner-lock file says only that the owner locked; `init` removes both. Stale temp files are not vault files
-/// either.
+/// and the owner-lock file says only that the owner locked; `init` and `import` remove both. Stale temp files are not
+/// vault files either.
 const NOT_VAULT_FILES: [fn() -> StateFileName; 2] = [StateFileName::recovery_check_record, StateFileName::owner_lock];
 
 /// The config files, in the order every discard removes them: all signatures before any config.
@@ -72,7 +77,10 @@ impl OwnedStateFile {
     }
 }
 
-/// Returns `true` if and only if the store writes a state file named `name`.
+/// Returns `true` if and only if `name` is on the [`STATE_FILES`] list.
+///
+/// A stale temporary file is store-owned too, but never matches here, since no [`StateFileName`] starts with `.`. It is
+/// matched through [`StateFileName::from_temp_name`], by checking the file name that returns.
 pub(crate) fn is_store_owned(name: &StateFileName) -> bool {
     STATE_FILES.iter().any(|entry| entry.matches(name))
 }

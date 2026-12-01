@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Writes, removes and reads the owner-lock file
 //! ([TPM unlock: `lock` across restarts](../../../../design/tpm-unlock.md#lock-across-restarts)). `lock` and `reset`
-//! write it, a passphrase `unlock` removes it, and startup reads it before host unlock, so an owner's `lock` stands
-//! across a restart.
+//! write it, a passphrase unlock or a recovery unlock removes it, and startup reads it before host unlock, so an
+//! owner's `lock` stands across a restart. The store removes it for `init`, `import` and `reset`.
 //!
 //! Each caller already holds the service-wide lock, so the store's single-writer rule holds. A failed write or removal
 //! never stops the command that asked for it: the owner's lock or unlock matters more than the file, so the failure is
@@ -20,7 +20,8 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
     /// failure is logged.
     ///
     /// Not cancel-safe in one benign way: a future dropped while the write runs can leave the file beside a service
-    /// that was not locked, which only makes the next start stay Locked until a passphrase `unlock`.
+    /// that was not locked, which only makes the next start stay Locked until a passphrase unlock
+    /// or a recovery unlock.
     pub(super) async fn write_owner_lock(&self) -> bool {
         let (locks, setup) = (Arc::clone(&self.locks), Arc::clone(&self.setup));
         let written = tokio::task::spawn_blocking(move || write_owner_lock(&locks.state, &setup.fs)).await;

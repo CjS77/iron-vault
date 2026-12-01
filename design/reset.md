@@ -341,7 +341,7 @@ Under the service-wide lock, after `reset.unfinished` is durable:
    `init.unfinished`, `import.unfinished`, the owner-lock file `locked-by-owner`, and the stale temp files. The
    identity envelope goes first so a crash leaves no file that a recovery key opens.
 3. **The config directory**, each with an unlink and then the config directory's fsync: `config.toml.sig` and
-   `config.toml.sig.staged`, then `config.toml.pending` and `config.toml`, then the stale temp files. Signatures go
+   `config.toml.sig.staged`, then `config.toml` and `config.toml.pending`, then the stale temp files. Signatures go
    before configs, as in `init`'s [discard](vault-initialization.md#discarding-an-unfinished-initialization).
 4. **`reset.unfinished`**, at [step 7](#the-exchange).
 
@@ -448,8 +448,9 @@ event carries a secret, a typed confirmation or any file's contents.
   with a handoff refuses the handoff and stays Locked, and a new `init --host-unlock` or `import --host-unlock` enrols
   the same host unlock identity again.
 - **The owner-lock file `locked-by-owner`**. `lock` writes it in the state directory so that a crash or reboot
-  does not undo an explicit lock: while it exists, host unlock at startup is skipped, and a passphrase `unlock` clears
-  it. It is store-owned and reset removes it with the other state files, so a new vault starts without it. Reset's
+  does not undo an explicit lock: while it exists, host unlock at startup is skipped, and a passphrase unlock or a
+  recovery unlock clears it. It is store-owned and reset removes it with the other state files, so a new vault starts
+  without it. Reset's
   withdrawal is `lock`'s, so it writes the file as `lock` does, in every state it runs from, and a reset that fails at
   `begin` leaves the vault locked, with the file, as `lock` would.
 - **Linux package** ([linux-package.md](linux-package.md)). Purge still removes the directories by hand; reset is

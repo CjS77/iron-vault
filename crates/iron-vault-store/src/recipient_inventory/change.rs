@@ -35,9 +35,12 @@ pub enum RecipientChangeRefusal {
     /// The key to remove is not enrolled.
     #[error("no enrolled recipient has this key")]
     NotEnrolled,
-    /// The entry to add has the `operational` role. Only `init` enrolls it, with the key `operational.age` opens; a
-    /// second one could take the first one's place.
-    #[error("only init enrolls an operational recipient")]
+    /// The entry to add has the `operational` role. No `recipient` command adds one, since it could take the place of the
+    /// one `operational.age` opens. Only these do:
+    ///
+    /// - `init` and `import`, which enroll a new vault's first one;
+    /// - a recovery unlock, which adds a new one, writes an `operational.age` that opens it, then retires the others.
+    #[error("no recipient command adds an operational recipient; only init, import and a recovery unlock do")]
     AddsOperational,
     /// The key to remove is the `operational` recipient's, which passphrase unlock and migration authorization go
     /// through. It is never removed, and no other recipient takes its place.

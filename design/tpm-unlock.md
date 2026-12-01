@@ -273,6 +273,9 @@ package):
   contents do not depend on the profile; only the profiles that try host unlock read it. If the write fails, `lock`
   still clears the vault, logs the failure at WARN, and its result says the lock will not survive a restart; the CLI
   prints that on stderr.
+- **`reset` writes it too**, the same way, before it withdraws the serving snapshot, and from Locked as well. A crash
+  before the discard begins then cannot let host unlock reopen the vault. If the write fails, `reset` logs the failure
+  at WARN and continues. Its discard removes the file, but a reset that stops before that can leave it.
 - **Startup reads it first.** If anything is at that name, whatever its type, the service skips host unlock, records
   `owner_locked` and stays Locked. A file it cannot inspect counts as present, so the check fails closed.
 - **A passphrase `unlock` removes it**, with `durable_remove`, once the vault identity has unwrapped and before the
@@ -285,8 +288,8 @@ package):
   `init` and `import` remove a stale one when they write a new vault; reset removes it with the other store-owned
   files ([Interactions](#interactions)); a migration bundle never carries it.
 
-`lock` is still allowed only from Ready or Unavailable. A Locked service has nothing to clear, and it writes no file
-([open question 4](#open-questions)).
+`lock` is still allowed only from Ready or Unavailable. In Locked, `lock` has nothing to clear and writes no
+file ([open question 4](#open-questions)).
 
 The service account can delete the file. That gives a compromised service nothing: it can already read the handoff,
 which stays on its ramfs for the whole boot.
@@ -341,8 +344,8 @@ These follow the Compose profile ([lifetime](docker-compose.md#lifetime), [failu
 
 - The handoff stays on its ramfs until shutdown, so a crashed service restarts unattended, as §15 asks of a healthy
   TPM service, unless the owner locked it.
-- After an explicit `lock` the service stays Locked until a passphrase `unlock`, across crashes, restarts and reboots
-  ([`lock` across restarts](#lock-across-restarts)).
+- After an explicit `lock` the service stays Locked until a passphrase unlock or a recovery unlock, across crashes,
+  restarts and reboots ([`lock` across restarts](#lock-across-restarts)).
 - A missing, unsafe or wrong handoff leaves the service Locked with passphrase `unlock` working, and is not counted
   toward the [passphrase attempt limit](migration-authorization.md#passphrase-attempt-limit).
 - A failed unseal leaves no handoff and an unseal-failure file, so the service records `unseal_failed`
@@ -591,7 +594,7 @@ release check should expect Ready in lockout again.
 | An ordinary account reads the intermediate identity | The handoff is the service account's `0400` in a root `0711` ramfs; the blob is root `0600` in a root `0700` directory | A member of the `tss` group can open `/dev/tpmrm0` (`tss:tss 0660` on Ubuntu) but cannot read the sealed blob |
 | An account that can open the TPM denies unattended unlock | None: Linux leaves the owner and lockout authorizations empty, and the helper sets neither | A `tss` member can clear the TPM, or set an owner authorization so the primary key cannot be made again; either ends unattended unlock until re-provisioning. A `tss` member can also put the TPM in [lockout](#power-loss-and-dictionary-attack-state) with wrong authorizations, which stops the unseal until the counter decays. In every case the vault waits Locked, not stranded |
 | Repeated unclean power loss stops unattended unlock | None in v259: the unseal authorizes a key that is not `noDA` | Each unclean power loss after a boot's unseal can count one try; enough of them put the TPM in lockout until the counter decays. Credentials pinned to the SRK (systemd 262) would remove it |
-| A crash or reboot undoes an explicit `lock` | The [owner-lock file](#lock-across-restarts) keeps host unlock off until a passphrase `unlock` | The service account or root can delete it; the service account can already read the handoff |
+| A crash or reboot undoes an explicit `lock` | The [owner-lock file](#lock-across-restarts) keeps host unlock off until a passphrase unlock or a recovery unlock | The service account or root can delete it; the service account can already read the handoff |
 | A thief boots a stolen server from a trusted image | None: §14 accepts it for a server | The administrator declares `--server`, and the [acceptance record](#the-acceptance-record) says so |
 | A thief boots a stolen laptop | The pre-boot secret protects the disk that holds the sealed blob | A laptop whose disk is unencrypted, or opened with no person present, after the administrator accepts `--portable`'s warning; a key slot added after provisioning, which the one-time check never sees |
 | A Secure Boot update ends unattended unlock | Passphrase `unlock` and the recovery key; `unseal_failed` in `status`; documented re-provisioning | A server waits Locked until someone comes |

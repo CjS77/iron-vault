@@ -27,7 +27,8 @@
 //!   active by [`publish`].
 //! - **Lifecycle:** [`initialize`] for `init`, [`stream_export_snapshot`], [`migration_bundle`] and [`import_vault`]
 //!   for migration, [`discard_vault`] for `reset`, [`check_recovery_key`] for `recovery check`,
-//!   [`replace_operational_identity`] for a recovery unlock, and [`write_owner_lock`] for `lock`.
+//!   [`replace_operational_identity`] for a recovery unlock, [`write_owner_lock`] for `lock` and `reset`, and
+//!   [`remove_owner_lock`] for a passphrase unlock and a recovery unlock.
 //! - **Durable writes:** [`durable_replace`] and [`durable_remove`], so a crash leaves the old file or the new one.
 
 mod approval;

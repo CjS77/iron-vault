@@ -2,8 +2,17 @@
 //! The owner-lock file: the empty state file `locked-by-owner` that makes an explicit `lock` outlast a crash, a restart
 //! and a reboot ([`lock` across restarts](../../../design/tpm-unlock.md#lock-across-restarts)).
 //!
-//! The store only writes, removes and tests for the file. The service decides when: `lock` and `reset` write it, a
-//! passphrase `unlock` removes it, and startup skips host unlock while it is there.
+//! `lock` and `reset` write the file before they withdraw the vault, and startup skips host unlock while it is there.
+//! These remove it:
+//!
+//! - a passphrase unlock, once the vault identity has unwrapped;
+//! - a recovery unlock, at its last step, once the new passphrase is in force;
+//! - `init` and `import`: from an Uninitialized directory before they write their marker, and from an Unfinished one as
+//!   part of its discard;
+//! - `reset`, in its discard, so a finished reset leaves none.
+//!
+//! The service decides when to call [`write_owner_lock`], and [`remove_owner_lock`] for the two unlocks. The store
+//! itself removes the file for the other commands.
 
 use std::ffi::OsStr;
 use std::io;
@@ -15,7 +24,10 @@ pub fn write_owner_lock(lock: &StateDirLock, fs: &impl StoreFs) -> Result<(), Wr
     durable_replace(lock, fs, &StateFileName::owner_lock(), b"")
 }
 
-/// Removes the owner-lock file durably and says whether it was there. `unlock` and `init` call it.
+/// Removes the owner-lock file durably and says whether it was there.
+///
+/// Both unlocks call it, and `init` and `import` do from an Uninitialized directory. Every discard, `reset`'s included,
+/// removes the file with its other files instead.
 pub fn remove_owner_lock(lock: &StateDirLock, fs: &impl StoreFs) -> Result<bool, WriteError> {
     match durable_remove(lock, fs, &StateFileName::owner_lock()) {
         Ok(()) => Ok(true),

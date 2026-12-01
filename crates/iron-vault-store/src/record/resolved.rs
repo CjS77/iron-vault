@@ -11,9 +11,14 @@ use crate::permitted_origins::PermittedOrigins;
 /// The slot value and scrub patterns a credential record's kind produced, with a borrow of the same record's
 /// permitted origins.
 ///
-/// Only [`CredentialRecord::resolve`](crate::CredentialRecord::resolve) builds one, from its own material and its own
-/// origins, so the value the final check sees and the destinations it compares against cannot come from different
-/// records. There is no `Clone`, so the secret is not copied further, and `Debug` shows the resolution's redacted form.
+/// Only two methods build one, each with its own record's origins, so the value the final check sees and the
+/// destinations it compares against cannot come from different records:
+///
+/// - [`CredentialRecord::resolve`](crate::CredentialRecord::resolve) takes the value from its record's own material;
+/// - [`CredentialRecord::resolve_token`](crate::CredentialRecord::resolve_token) takes it from an access token, and
+///   refuses one issued for another record. Its scrub patterns also cover the client record's secret.
+///
+/// There is no `Clone`, so the secret is not copied further, and `Debug` shows the resolution's redacted form.
 #[derive(Debug)]
 pub struct ResolvedCredential<'a> {
     resolution: Resolution,

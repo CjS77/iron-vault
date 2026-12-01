@@ -143,8 +143,8 @@ impl StateFileName {
 
     /// Returns the name of the owner lock file, `locked-by-owner`.
     ///
-    /// The file is empty. While anything is at this name, a starting service skips host unlock. `lock` writes it and a
-    /// passphrase `unlock` removes it.
+    /// The file is empty. While anything is at this name, a starting service skips host unlock. `lock` and `reset`
+    /// write it. A passphrase unlock, a recovery unlock, `init`, `import` and `reset` remove it.
     pub fn owner_lock() -> Self {
         Self("locked-by-owner".to_owned())
     }

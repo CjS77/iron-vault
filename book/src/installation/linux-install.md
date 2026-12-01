@@ -345,7 +345,7 @@ sudo iron-vault status        # service: ready, host unlock: unlocked
 ```
 
 `lock` still wins: a service its owner locked stays Locked across a crash, a restart and a reboot until a passphrase
-`unlock` ([lock, unlock and restart](../cookbook/lock-unlock-restart.md#a-lock-survives-a-restart)).
+`unlock` or `unlock --recovery` ([lock, unlock and restart](../cookbook/lock-unlock-restart.md#a-lock-survives-a-restart)).
 
 ### Before a Secure Boot key or firmware update
 

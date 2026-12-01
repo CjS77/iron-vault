@@ -61,7 +61,7 @@ fn parse_octal(digits: &[u8]) -> Option<u32> {
 }
 
 /// Builds a header from the name, the fixed fields, the size and the checksum. Every entry name is at most
-/// [`NAME_LEN`] bytes (the longest, an approver's, is 49), so no name is ever cut here.
+/// [`NAME_LEN`] bytes (the longest, a record's, is 64), so no name is ever cut here.
 fn ustar_header(name: &[u8], size: u32) -> [u8; BLOCK_LEN] {
     let mut header = [0; BLOCK_LEN];
     header[..NAME_LEN].iter_mut().zip(name).for_each(|(slot, byte)| *slot = *byte);

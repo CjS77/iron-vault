@@ -104,8 +104,8 @@ host unlock: unlocked
   `sudo iron-vault unlock`, fix the cause, and restart the service. `untrusted` can also mean the handoff changed while
   the service was opening it, as when the handoff unit is restarted by hand while the service starts. If so, let the
   unit finish before you restart the service.
-- **`host unlock: owner_locked`.** An earlier `lock` is still in force. A passphrase `unlock` clears it
-  ([lock, unlock and restart](lock-unlock-restart.md#a-lock-survives-a-restart)).
+- **`host unlock: owner_locked`.** An earlier `lock` is still in force. A passphrase `unlock` or `unlock --recovery`
+  clears it ([lock, unlock and restart](lock-unlock-restart.md#a-lock-survives-a-restart)).
 - **The helper fails with an error from `systemd-creds`.** Another operating system may have set the TPM's owner password.
 
 ## Reference

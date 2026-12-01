@@ -36,12 +36,12 @@ whether the recipient counts toward the [independence rule](#independence-rule).
 
 | Code | Role | Class | What it is | Enrolled by |
 |---|---|---|---|---|
-| `1` | `operational` | unlock | The operational identity, opened by the vault passphrase through `operational.age` | `init` |
-| `2` | `recovery` | recovery | An offline recovery key the service generated and showed once | `init`, `recipient add --recovery` |
+| `1` | `operational` | unlock | The operational identity, opened by the vault passphrase through `operational.age` | `init`, `import`, a [recovery unlock](recovery-unlock.md) |
+| `2` | `recovery` | recovery | An offline recovery key the service generated and showed once | `init`, `import`, `recipient add --recovery` |
 | `3` | `added` | none | A recipient key the owner supplied, such as a destination device for the alternate migration path ([§16](iron-vault-specification.md#16-administration-recovery-and-migration)) | `recipient add <age1…>` |
 | `4` | `tpm` | unlock | Reserved: a TPM-sealed intermediate identity ([§14](iron-vault-specification.md#14-recipients-startup-and-memory)) | the TPM epic |
 | `5` | `hardware` | unlock | Reserved: a hardware-key intermediate identity ([future spec §2.1](future-specifications.md#21-hardware-key-recipients-signers-and-touch-confirmation)) | the hardware-key phase |
-| `6` | `host-unlock` | unlock | The intermediate identity of a host unlock adapter, read from the unlock handoff ([§17](iron-vault-specification.md#17-docker-remote-servers-and-appliances)) | `init --host-unlock` in a build that is not dev-mode, `recipient add --host-unlock <age1…>` |
+| `6` | `host-unlock` | unlock | The intermediate identity of a host unlock adapter, read from the unlock handoff ([§17](iron-vault-specification.md#17-docker-remote-servers-and-appliances)) | `init --host-unlock` or `import --host-unlock` in a build that is not dev-mode, `recipient add --host-unlock <age1…>` |
 
 Codes 4 and 5 are reserved now so that later epics need no new format version: this release refuses them when it reads
 an inventory, and the epic that enrolls one makes the decoder accept it. Code 6 is accepted: the Compose epic enrolls

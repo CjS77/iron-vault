@@ -153,7 +153,7 @@ writes its own copy.
 | `recovery.toml` | When `recovery check` last proved the recovery key. Holds no secret. |
 | `init.unfinished` | An empty marker of an `init` that has not finished. `init` run again discards it. |
 | `import.unfinished` | An empty marker of an `import` that has not finished. While it is there `unlock` refuses; `import` or `init` run again discards it. |
-| `locked-by-owner` | An empty file that `lock` writes and a passphrase `unlock` removes. While it is there, a starting service skips host unlock and stays Locked, so a lock survives a restart. `init` and `reset` remove it. |
+| `locked-by-owner` | An empty file that `lock` and `reset` write, and a passphrase `unlock` or `unlock --recovery` removes. While it is there, a starting service skips host unlock and stays Locked, so a lock survives a restart. `init`, `import` and `reset` remove it too. |
 | `lock` | The lock that keeps one writer at a time. |
 | `.<name>.tmp` | A temporary file a durable write uses before its rename. |
 

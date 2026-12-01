@@ -143,9 +143,9 @@ HTTP/1.1 200 OK
 
 ## A lock survives a restart
 
-After `lock`, a restart, crash or reboot leaves the service Locked until a passphrase `unlock`, even with a host unlock
-(Docker Compose, or [TPM unlock](tpm-unlock.md)). The log has `vault.host-unlock` with `host_unlock_outcome`
-`owner_locked`. The [owner-lock file](../reference/files.md#the-state-directory) holds this state.
+After `lock`, a restart, crash or reboot leaves the service Locked until a passphrase `unlock` or `unlock --recovery`,
+even with a host unlock (Docker Compose, or [TPM unlock](tpm-unlock.md)). The log has
+`vault.host-unlock` with `host_unlock_outcome` `owner_locked`. The [owner-lock file](../reference/files.md#the-state-directory) holds this state.
 
 ## In a protected install
 
