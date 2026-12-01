@@ -125,8 +125,10 @@ move with a [migration bundle](move-vault.md); the destination needs a software 
   switch to the software approver.
 - **`approval-unavailable`.** The helper refused for a reason other than the PIN or a lockout; the message names the helper's
   status: `not this TPM`, dictionary-attack settings too weak (raise the interval to 600 seconds or more), or a TPM error.
-- **`approver-kind-unavailable`.** This install does not offer the kind, or the helper cannot start. The usual cause is no
-  `/dev/tpmrm0`, or a udev rule that does not give the `tss` group that device.
+- **`approver-kind-unavailable`.** This install does not offer the kind, or the helper refused, cannot start or returned an
+  unusable key; the message says which. When the helper cannot start, the usual cause is no `/dev/tpmrm0`, or a udev
+  rule that does not give the `tss` group that device. An unusable key is a fault in the helper or the TPM, and trying
+  again may not help: use a software approver until it is fixed.
 
 The [errors reference](../reference/errors.md#tpm-approvers) lists the codes.
 

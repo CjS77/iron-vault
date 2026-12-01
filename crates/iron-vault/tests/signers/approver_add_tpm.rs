@@ -33,7 +33,7 @@ use iron_vault::service_context::ServiceContext;
 use iron_vault::service_state::ServiceState;
 use iron_vault_policy::{CredentialKind, Port};
 use iron_vault_store::{ApprovalEnvelope, ApproverId, OsFs, SignerKind, open_approval_state, verify_approval};
-use iron_vault_tpm_protocol::Response;
+use iron_vault_tpm_protocol::{Response, TpmKeyParts};
 use std::time::Duration;
 use tokio::net::UnixStream;
 
@@ -50,10 +50,14 @@ async fn ready(fixture: &Fixture, socket: &Path) -> (Arc<ServiceContext>, PathBu
 }
 
 async fn add_tpm(path: &Path, answers: &[Answer<'_>]) -> Exchanged {
+    add_tpm_labelled(path, "laptop TPM", answers).await
+}
+
+async fn add_tpm_labelled(path: &Path, label: &str, answers: &[Answer<'_>]) -> Exchanged {
     let mut stream = UnixStream::connect(path).await.unwrap();
     let request = AdminRequest::ApproverAdd {
         kind: RequestedSignerKind::Tpm,
-        label: "laptop TPM".to_owned(),
+        label: label.to_owned(),
     };
     send(&mut stream, &Frame::Request(request)).await;
     converse_switching(&mut stream, answers).await
@@ -298,6 +302,70 @@ async fn a_helper_refusal_at_create_enrolls_nothing_and_writes_no_blob() {
         "{refused:?}"
     );
     assert_eq!((stub.calls(), state_files(&fixture)), (vec!["create"], before));
+}
+
+/// The stand-in's answer is well framed, but its public key is not a point on the curve.
+#[tokio::test]
+async fn an_unusable_public_key_from_the_helper_is_kind_unavailable_and_changes_nothing() {
+    let logs = captured_logs();
+    let fixture = Fixture::new().await;
+    let created = Response::Created {
+        key: TpmKeyParts {
+            primary_name: vec![1; 34],
+            public: vec![2; 90],
+            private: vec![3; 100],
+        },
+        public_key: [4; 65],
+    };
+    let script = Script {
+        create: Some(created),
+        ..Script::default()
+    };
+    let stub = serve_stub(&fixture.path("helper.sock"), script);
+    let (_service, path, _stop) = ready(&fixture, &fixture.path("helper.sock")).await;
+    let before = state_files(&fixture);
+
+    let refused = enroll(&path, [PIN, PIN]).await;
+
+    assert!(
+        matches!(&refused.response, AdminResponse::Error { code: ErrorCode::ApproverKindUnavailable, message }
+            if message.contains("returned an unusable public key") && message.ends_with("nothing was committed")),
+        "{refused:?}"
+    );
+    assert_eq!((stub.calls(), state_files(&fixture)), (vec!["create"], before));
+    // Every test logs into this one buffer and the record names no approver, so another test's helper refusal can match the
+    // first check. No test may record `approver_invalid`, so the second check rules it out for this one.
+    let records = logs.events("approver.change-failed");
+    assert!(
+        records.iter().any(|record| {
+            record["change"] == "add"
+                && record["step"] == "tpm_helper"
+                && record["error_kind"] == "tpm_helper"
+                && record["committed"] == "no"
+        }),
+        "{records:?}"
+    );
+    assert!(
+        records.iter().all(|record| record["error_kind"] != "approver_invalid"),
+        "{records:?}"
+    );
+}
+
+#[tokio::test]
+async fn an_invalid_label_is_refused_before_any_prompt_and_the_helper_is_not_asked() {
+    let fixture = Fixture::new().await;
+    let stub = serve_stub(&fixture.path("helper.sock"), Script::default());
+    let (_service, path, _stop) = ready(&fixture, &fixture.path("helper.sock")).await;
+    let before = state_files(&fixture);
+
+    let refused = add_tpm_labelled(&path, "bad\nlabel", &[]).await;
+
+    assert_eq!(
+        (error_code(&refused.response), refused.prompts.len()),
+        (ErrorCode::ApproverInvalid, 0),
+        "{refused:?}"
+    );
+    assert_eq!((stub.calls(), state_files(&fixture)), (vec![], before));
 }
 
 #[tokio::test]

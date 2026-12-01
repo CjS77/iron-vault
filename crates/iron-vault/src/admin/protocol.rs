@@ -984,8 +984,8 @@ pub enum ErrorCode {
     /// approver first. Nothing was changed.
     ApproverInUse = 43,
     /// `approver add`: this install does not offer that signer kind, or cannot make that kind of signer now because the
-    /// TPM signing helper refused or could not be reached; the message names the helper's status; nothing was changed.
-    /// A lockout is [`TpmLockedOut`](Self::TpmLockedOut).
+    /// TPM signing helper refused, could not be reached or returned an unusable key; the message names the helper's
+    /// status or what else went wrong; nothing was changed. A lockout is [`TpmLockedOut`](Self::TpmLockedOut).
     ApproverKindUnavailable = 44,
     /// `export`: the snapshot checks found damage before any prompt; or the snapshot or the transfer failed after the
     /// authorization was consumed, a transfer deadline passed, or a `lock` cancelled it between frames; the message

@@ -67,8 +67,8 @@ pub enum ApproverRefusal {
     /// `approver remove` named the approver that signed the active approval.
     #[error("this approver signed the active approval")]
     InUse,
-    /// The TPM signing helper refused or could not be reached while enrolling a TPM approver; the message names its
-    /// status. Nothing was committed.
+    /// The TPM signing helper refused, could not be reached or returned an unusable key while enrolling a TPM approver;
+    /// the message says which. Nothing was committed.
     #[error("{0}")]
     KindUnavailable(String),
     /// The TPM was in dictionary-attack lockout, or the lockout reserve withheld the try, while enrolling a TPM
@@ -367,7 +367,8 @@ impl<F: StoreFs + Send + Sync + 'static> ApproverChangePlan<'_, F> {
     }
 
     /// Runs steps 7 and 8 for `tpm`, as [`Self::enroll_software`] does, with the helper at `socket` making the key
-    /// under `pin`. A helper that refuses or cannot be reached is [`ApproverRefusal::KindUnavailable`].
+    /// under `pin`. A helper that refuses (other than for a lockout), cannot be reached or returns an unusable key is
+    /// [`ApproverRefusal::KindUnavailable`].
     pub async fn enroll_tpm(
         self,
         proof: OwnerPresence,

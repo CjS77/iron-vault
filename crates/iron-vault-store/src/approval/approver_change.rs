@@ -142,8 +142,9 @@ pub enum ApproverChangeError {
     /// The generated key does not make a valid approver. Nothing was written.
     #[error("the generated approver is invalid: {0}; nothing was written")]
     ApproverInvalid(ApprovalStateError),
-    /// The TPM signing helper refused or could not be reached while creating the key or signing the read-back check.
-    /// The approval state is as it was; a key blob may be left as an orphan.
+    /// The TPM signing helper refused or could not be reached while creating the key or signing the read-back check, or
+    /// the key it returned is unusable. The approval state is as it was. A failed check may leave the key blob as an
+    /// orphan; an unusable key is refused before its blob is written.
     #[error("the TPM signing helper cannot enroll the key: {0}; nothing was committed")]
     TpmHelper(TpmHelperFailure),
     /// The key could not be generated or sealed. Nothing was written.

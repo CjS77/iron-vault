@@ -24,12 +24,13 @@ use crate::approval::{
 use crate::durable::{ReadError, durable_replace, read_state_file};
 use crate::{StateDirLock, StateFileName, StoreFs, UtcSecond, VaultId};
 
-/// Why the TPM signing helper did not make or use a key: its refusal by status, or that it could not be reached. The
-/// message names the status, never anything the owner typed.
+/// Why the TPM signing helper did not make or use a key: its refusal by status, that it could not be reached, or that
+/// the key it returned is unusable. The message names the status or the fault, never key bytes or anything the owner
+/// typed.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 #[error("{message}")]
 pub struct TpmHelperFailure {
-    /// What the helper said, by status.
+    /// The helper's status, or what else went wrong.
     pub message: String,
     /// The whole seconds to wait when the failure is the TPM's lockout, or the
     /// [lockout reserve](../../../../../design/tpm-approval-signer.md#lockout-reserve) withholding the try; `None` for
@@ -97,7 +98,7 @@ impl<F: StoreFs> ApproverChanges<'_, F> {
         let id = ApproverId::generate();
         let created = helper.create(id).map_err(ApproverChangeError::TpmHelper)?;
         let key = ApproverPublicKey::new(SignatureAlgorithm::EcdsaP256, created.public_key.to_vec())
-            .map_err(ApproverChangeError::ApproverInvalid)?;
+            .map_err(|e| ApproverChangeError::TpmHelper(TpmHelperFailure::new(format!("returned an unusable public key: {e}"))))?;
         let approver = PinnedApprover::new(id, SignerKind::Tpm, key, label, now).map_err(ApproverChangeError::ApproverInvalid)?;
         let bytes = created
             .blob

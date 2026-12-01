@@ -273,8 +273,9 @@ which [§12](iron-vault-specification.md#12-configuration-approval-and-reload) l
 
 **Enroll, for `tpm`:** the helper makes the key and the service writes its blob, `approver-<approver ID>.tpm`, before
 the commit point, as [tpm-approval-signer.md](tpm-approval-signer.md#enrollment) lays out. A helper that refuses or is
-unreachable at the create or the read-back signature ends the change with `approver-kind-unavailable`; the blob written
-by then is an orphan. Remove deletes the `.tpm` file in place of the `.age` file.
+unreachable at the create or the read-back signature, or whose create returns an unusable key, ends the change with
+`approver-kind-unavailable`; a blob written by then is an orphan. An unusable key is refused before its blob is
+written. Remove deletes the `.tpm` file in place of the `.age` file.
 
 ## Software signer keys
 
@@ -475,7 +476,7 @@ Five codes are new, the next free numbers after 39:
 | `41` | `unknown-approver` | `approver remove`: no pinned approver has this ID; nothing was changed |
 | `42` | `approver-set-invalid` | `approver add`: 16 approvers are already pinned; `approver remove`: it is the last approver; `export`: no `software` approver is pinned; nothing was changed |
 | `43` | `approver-in-use` | `approver remove`: this approver signed the active approval; the message says to approve the config with another approver first; nothing was changed |
-| `44` | `approver-kind-unavailable` | `approver add`: this install does not offer that signer kind (`tpm` needs the `Protected` profile and the helper's socket, `hardware` is not built yet), or cannot make that kind of signer now because the TPM signing helper refused or could not be reached; the message names the helper's status (a lockout is `tpm-locked-out`, 51); nothing was changed |
+| `44` | `approver-kind-unavailable` | `approver add`: this install does not offer that signer kind (`tpm` needs the `Protected` profile and the helper's socket, `hardware` is not built yet), or cannot make that kind of signer now because the TPM signing helper refused, could not be reached or returned an unusable key; the message names the helper's status or what else went wrong (a lockout is `tpm-locked-out`, 51); nothing was changed |
 
 `tpm-locked-out` (51, [tpm-approval-signer.md](tpm-approval-signer.md#prompt-and-proof)) covers a TPM lockout at the prompt or at enrollment.
 

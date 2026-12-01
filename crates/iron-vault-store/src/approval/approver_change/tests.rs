@@ -497,6 +497,8 @@ fn a_removal_whose_commit_fsync_fails_reports_unknown_and_keeps_the_key_file_for
 struct FakeHelper {
     key: p256::ecdsa::SigningKey,
     fail_create: bool,
+    /// Returned by `create` in place of the key's own point.
+    public_key: Option<[u8; 65]>,
     fail_sign: bool,
     wrong_signer: bool,
 }
@@ -506,6 +508,7 @@ impl FakeHelper {
         Self {
             key: p256::ecdsa::SigningKey::from_slice(&[7; 32]).unwrap(),
             fail_create: false,
+            public_key: None,
             fail_sign: false,
             wrong_signer: false,
         }
@@ -522,10 +525,10 @@ impl TpmHelper for FakeHelper {
             public: vec![2; 90],
             private: vec![3; 100],
         };
-        let public_key = self.key.verifying_key().to_encoded_point(false).as_bytes().try_into().unwrap();
+        let own_key = self.key.verifying_key().to_encoded_point(false).as_bytes().try_into().unwrap();
         Ok(CreatedTpmKey {
             blob: TpmKeyBlob::new(*id.as_bytes(), parts),
-            public_key,
+            public_key: self.public_key.unwrap_or(own_key),
         })
     }
 
@@ -550,6 +553,14 @@ impl Setup {
             UtcSecond::EPOCH,
             helper,
         )
+    }
+
+    /// Every file in the state directory with its contents.
+    fn files(&self) -> Vec<(PathBuf, Option<Vec<u8>>)> {
+        let names = self.fs.list_dir(self.lock.dir()).unwrap();
+        let mut paths: Vec<_> = names.iter().map(|name| self.dir.path().join(name)).collect();
+        paths.sort();
+        paths.into_iter().map(|path| (path.clone(), self.fs.contents(&path))).collect()
     }
 
     fn tpm_blob_ids(&self) -> Vec<ApproverId> {
@@ -592,6 +603,35 @@ fn a_helper_refusal_at_create_writes_nothing() {
     assert_eq!(failed.step(), ApproverChangeStep::TpmHelper);
     assert!(setup.mutations(before).is_empty());
     assert_eq!(setup.load().approvers().len(), 1);
+}
+
+#[test]
+fn an_unusable_public_key_from_the_helper_fails_at_the_helper_step_and_writes_nothing() {
+    let off_the_curve = [4; 65];
+    let not_uncompressed_sec1 = [0; 65];
+    for public_key in [off_the_curve, not_uncompressed_sec1] {
+        let mut setup = Setup::new();
+        let (files, in_memory, calls) = (setup.files(), setup.state.clone(), setup.fs.trace().len());
+        assert!(files.iter().all(|(_, contents)| contents.is_some()) && files.len() >= 2);
+
+        let failed = setup
+            .enroll_tpm(&mut FakeHelper {
+                public_key: Some(public_key),
+                ..FakeHelper::new()
+            })
+            .unwrap_err();
+
+        assert_eq!(failed.step(), ApproverChangeStep::TpmHelper);
+        assert_eq!(failed.error_kind_label().as_str(), "tpm_helper");
+        assert_eq!(failed.may_have_committed(), MayHaveCommitted::No);
+        assert_eq!(
+            failed.to_string(),
+            "the TPM signing helper cannot enroll the key: returned an unusable public key: EcdsaP256 approver public key is \
+             unusable: NotAPoint; nothing was committed"
+        );
+        assert!(setup.mutations(calls).is_empty());
+        assert_eq!((setup.files(), &setup.state), (files, &in_memory));
+    }
 }
 
 #[test]

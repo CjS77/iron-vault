@@ -354,8 +354,9 @@ checked by the [PIN rules](#the-approval-pin). A `lock` at either prompt cancels
 
 A failure before the commit point leaves the approval state as it was and at most an orphan `.tpm` file, which the
 next `approver add` or `approver remove` removes at its step 3. The TPM holds nothing to clean up. A helper refusal at
-step 1 or 3 answers `approver-kind-unavailable` (44), whose meaning widens to "this install cannot make that kind of
-signer now", with a message naming the helper's status; `tpm-locked-out` comes back as itself.
+step 1 or 3, or an unusable key from the create, answers `approver-kind-unavailable` (44), whose meaning widens to "this
+install cannot make that kind of signer now", with a message naming the helper's status or saying that the key is
+unusable; `tpm-locked-out` comes back as itself. An unusable key is refused before step 2, so it leaves no file.
 
 **Remove** is unchanged, with the `.tpm` file in place of the `.age` file; `approver.removed` reports `key_file` as
 it does now.
