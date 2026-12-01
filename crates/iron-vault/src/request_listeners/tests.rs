@@ -994,10 +994,13 @@ async fn adopted_listeners_report_the_address_and_path_their_sockets_are_bound_t
 
     let listeners = RequestListeners::open(&config, &dir.paths(DeploymentProfile::Protected), sockets.into()).unwrap();
 
-    assert_eq!(
-        entries(&listeners),
-        [unix_entry("local", &bound), tcp_entry("loopback", tcp, false)]
-    );
+    let open = entries(&listeners);
+    assert_eq!(open, [unix_entry("local", &bound), tcp_entry("loopback", tcp, false)]);
+    // Paths spelled with `/` and `//` compare equal, so this compares the text.
+    let BoundEndpoint::UnixSocket(Some(path)) = &open[0].endpoint else {
+        panic!("{open:?}")
+    };
+    assert_eq!(path.to_string(), bound.to_str().unwrap());
 }
 
 #[tokio::test]
