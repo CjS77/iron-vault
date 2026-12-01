@@ -347,21 +347,25 @@ Unfinished:
   the bundle's copy, and the bundle and the source still hold it. The Unfinished notice names `config.toml` when one is
   there, so the owner knows that file goes too. The discard also removes `.config.toml.tmp`, which step 5's durable replace leaves
   when power is lost before its rename and which the next import's replace would refuse to reuse; the `files` field names it when it
-  was there. The marker stays, so a crash during the discard reads Unfinished again.
+  was there. The marker stays while these files are removed, so a discard that stops at one of them reads Unfinished.
+  Once every removal has succeeded, the discard ends with the
+  [marker write](vault-initialization.md#discarding-an-unfinished-initialization), as `init`'s does, even when
+  `import.unfinished` is already there. So the marker is durable before step 2 writes a file. If this write fails, the
+  import ends at the discard, not step 1.
 - **Either command discards either kind.** `import` and `init` each discard an unfinished initialization and an
-  unfinished import. When the kind changes, the discard ends by removing the other command's marker durably, which
-  leaves Uninitialized, and the command's step 1 then writes its own. A crash between the two reads Uninitialized,
-  which either command starts from.
+  unfinished import. When the kind changes, the discard removes the other command's marker durably after the files and
+  before the marker write. A process that ends between the two, or a marker write that fails before its rename, leaves
+  Uninitialized, which either command starts from.
 
 ### Write order
 
 Every write happens after the owner's `yes` at the recovery key confirmation, under the service-wide lock, after the
-second state check. Each step is durable before the next starts, and every file is written with `durable_replace`,
+second state check. Each step's writes are durable before the next starts, and every file is written with `durable_replace`,
 which fsyncs the file, renames it and fsyncs its directory ([open question 5](#open-questions)).
 
 | Step | What the service does | Durable change |
 |---|---|---|
-| 1 | Removes a leftover `recovery.toml` and a stale owner-lock file `locked-by-owner` on Uninitialized, as `init` does ([recovery.md](recovery.md#initialization), [vault-initialization.md](vault-initialization.md#discarding-an-unfinished-initialization)), or discards an unfinished vault. Writes the empty file `import.unfinished`. | `import.unfinished` |
+| 1 | Removes a leftover `recovery.toml` and a stale owner-lock file `locked-by-owner` on Uninitialized, as `init` does ([recovery.md](recovery.md#initialization), [vault-initialization.md](vault-initialization.md#discarding-an-unfinished-initialization)), or discards an unfinished vault. Writes the empty file `import.unfinished`; after a discard, this write is part of the discard. | `import.unfinished` |
 | 2 | Writes every record file, in ascending record ID, the bundle's bytes. | `record-<record ID>-<digest prefix>.age` |
 | 3 | Writes every approver key file, in ascending approver ID: the envelope inside its bundled approver key. | `approver-<approver ID>.age` |
 | 4 | Writes `approval.age`, the bundle's bytes. | `approval.age` |

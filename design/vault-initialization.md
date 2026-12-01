@@ -312,7 +312,7 @@ store function built on it, so each is whole or absent after a crash.
 
 | Step | What the service does | Durable change |
 |---|---|---|
-| 1 | Writes the empty file `init.unfinished` in the state directory. From here on the state directory reads Unfinished until step 9. | `init.unfinished` |
+| 1 | Writes the empty file `init.unfinished` in the state directory, unless the [discard](#discarding-an-unfinished-initialization) has just written it. From here on the state directory reads Unfinished until step 9. | `init.unfinished` |
 | 2 | Wraps the vault identity for the recipient set {operational recipient key, recovery recipient key}, plus the host unlock recipient key with `--host-unlock`, with `wrap_identity` and writes it. Then reads `identity.age` back and unwraps it with `unwrap_identity` once with each identity, and requires every one to give the generated vault identity (same public key). Then writes the [recipient inventory](recipients.md#initialization) with `write_recipient_inventory`: the `operational` and `recovery` entries, labelled `vault passphrase` and `recovery key`, and with `--host-unlock` a `host-unlock` entry labelled `host unlock`, the init time, the vault ID generated with the keys and the digest of the envelope as read back. Reads it back and requires that it opens with the vault identity and equals what was written. The recovery and host unlock identities are dropped. | `identity.age`, then `recipients.age` |
 | 3 | Seals the operational identity to the vault passphrase with `seal_passphrase_envelope` and writes it. The operational identity is dropped. | `operational.age` |
 | 4 | Seals the software signer key to the approval passphrase with `seal_signer_key` and writes it with `write_signer_key`, named by the approver ID generated with the keys. The signer key is dropped. | `approver-<approver ID>.age` |
@@ -357,9 +357,9 @@ initialization writes, each durably, and only those present:
 - in the state directory: `recovery.toml`, `locked-by-owner`, `approval.age`, `manifest.age`, the approver key envelope
   (`approver-<approver ID>.age`), `operational.age`, `recipients.age` and `identity.age`, each with `durable_remove`.
 
-`init.unfinished` stays, and step 1 then rewrites it, so a crash during the discard leaves the state Unfinished and
-the next init discards again. Nothing else is left to touch: the state is Unfinished only if the state directory holds
-nothing but the lock file, temp files, `init.unfinished` and files removed here, and only if the config files pass the
+`init.unfinished` stays while these files are removed, so a discard that stops at one of them leaves the state
+Unfinished and the next init discards again. Nothing else is left to touch: the state is Unfinished only if the state
+directory holds nothing but the lock file, temp files, `init.unfinished` and files removed here, and only if the config files pass the
 [config test](#the-config-test). So the discard removes a config file only when its bytes are the initial
 config (or it is a signature beside one), and a config file with any other bytes is never deleted: it makes the
 state Unrecognized, and init refuses before any prompt.
@@ -368,12 +368,18 @@ The config test is why the discard can delete config files at all. Init starts o
 config directory holds none of the four, or from Unfinished, where each is init's own, because step 8 is the only
 writer and writes the initial config alone.
 
+**The marker write.** Once every removal has succeeded, the discard ends by writing the command's own marker with
+`durable_replace`, even when that marker is already there: the run that left it may have failed at the marker's
+directory fsync. So the marker is durable before step 2 writes a file. If this write fails, the discard fails, and the
+command ends at `discard`, not step 1. A removal that fails stops the discard before this write. A leftover temp file
+can make the write fail on every run; see the [file format](storage-formats.md#unfinished-initialization-file).
+
 **Either command discards either kind.** `init` and `import` each discard an unfinished initialization and an
 unfinished import. [An import's discard](migration-bundle.md#the-unfinished-import) removes the files an import writes,
-and `config.toml` whatever its bytes. When the kind changes, the discard ends by removing the other command's marker
-durably, which leaves Uninitialized, and the command's step 1 then writes its own: a crash between the two reads
-Uninitialized, which either command starts from. The log names what was discarded, not who discarded it:
-`vault.init-discarded` for an unfinished initialization and `migration.import-discarded` for an unfinished import.
+and `config.toml` whatever its bytes. When the kind changes, the discard removes the other command's marker durably
+after the files and before the marker write. A process that ends between the two, or a marker write that fails before
+its rename, leaves Uninitialized, which either command starts from. The log names what was discarded, not who
+discarded it: `vault.init-discarded` for an unfinished initialization and `migration.import-discarded` for an unfinished import.
 
 **Counters.** Discarding `approval.age` discards approval counters, which
 [§12](iron-vault-specification.md#12-configuration-approval-and-reload) says start at zero "only when creating a new

@@ -7,8 +7,8 @@
 //! [§16](../../../design/iron-vault-specification.md#16-administration-recovery-and-migration)).
 //!
 //! [`crate::InitializationState`] and the `init.unfinished` marker live in `initialization`; this module runs the steps
-//! between writing the marker and removing it. Each step is durable before the next starts, so a failure at any step
-//! after the first leaves a directory that reads Unfinished, which the next initialization discards:
+//! between writing the marker and removing it. Each numbered step is durable before the next starts, so a failure at
+//! any step after the first leaves a directory that reads Unfinished, which the next initialization discards:
 //!
 //! ```text
 //! step  InitStep            durable change
