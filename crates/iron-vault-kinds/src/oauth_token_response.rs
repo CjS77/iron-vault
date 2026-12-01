@@ -56,7 +56,9 @@ pub enum ProviderError {
     InvalidGrant,
     /// GitHub's `bad_refresh_token`, its answer for a refresh token it no longer accepts.
     BadRefreshToken,
-    /// Any other code, such as `access_denied`. It holds only RFC 6749's error characters, so it is safe to show.
+    /// Any other code, such as `access_denied`, copied from a response or a pasted address. It is 1 to 64 of RFC 6749's
+    /// error characters, so it holds no control or non-ASCII character. A token can fit those limits, and `Display` and
+    /// `Debug` show the code.
     Other(String),
     /// A code outside RFC 6749's error characters or longer than 64 bytes, which is not kept.
     Unreadable,
@@ -89,7 +91,10 @@ pub enum TokenResponseError {
     Refused(ProviderError),
 }
 
-/// The response as written. Tokens borrow from the body, so they are never copied outside a `SecretString`.
+/// The response as written. Each token field borrows from the body, so it can't hold a string the JSON escapes.
+/// When serde_json reads one there, it unescapes it into its scratch buffer and, if all of it decodes, quotes it in its
+/// error. `error` and `scope` are copied into plain `String`s, escaped or not, since serde borrows a `Cow` only under
+/// `#[serde(borrow)]`. An error about a value of the wrong type can quote that value too. None of these copies is wiped.
 #[derive(Deserialize)]
 struct RawTokenResponse<'a> {
     error: Option<Cow<'a, str>>,
