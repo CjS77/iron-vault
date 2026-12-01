@@ -156,11 +156,19 @@ byte.
 ### Size limit
 
 A record file, `record-<record id>-<digest prefix>.age` (named as in the [manifest](#manifest-payload-v1)), is at most `MAX_RECORD_FILE_LEN` (64 KiB) on disk, and its payload at most
-64 KiB. A static or Basic record is a name of at most 64 bytes, a few origins of at most 263 bytes each and a key or
-username and password, so it is a few KiB even with dozens of origins. Sealed, an OAuth account record at every
-field's bound, with 48 scopes and 48 origins, is about 45 KiB, and a client record with its secret at the bound and a
-definition of over 12 KiB is about 23 KiB. The limit leaves room for later kinds' keys and certificates. A longer file is a damaged record
-and is never read in full.
+64 KiB. A longer file is a damaged record and is never read in full. So a vault write refuses a record whose sealed
+bytes are over the limit, before it writes any file, and the vault stays as it was. `age` adds a random number of bytes
+to each file, so the same record's sealed length varies by up to about 200 bytes: a record that close to the limit may
+be refused once and fit the next time.
+
+A static or Basic record is a name of at most 64 bytes, a few origins of at most 263 bytes each and a key or username
+and password. With the keys and passwords providers issue, it is a few KiB even with dozens of origins. But its format
+sets no bound on a key, username or password, and each can be nearly 64 KiB as typed at its prompt, so a long one can
+pass the limit. Sealed, an OAuth account record at every field's bound, with 48 scopes and 48 origins, is about 45 KiB,
+and a client record with its secret at the bound and a definition of over 12 KiB is about 23 KiB. The
+number of scopes in an account record has no bound, so with thousands of them a refresh write can pass the limit, for
+example when the new refresh token is longer. It then fails as any other failed write does
+([oauth.md](oauth.md#rotating-refresh)). The limit leaves room for later kinds' keys and certificates.
 
 ### Versions
 

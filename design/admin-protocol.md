@@ -348,8 +348,8 @@ before any prompt. The rules for the name and the origins (for kind `3`, the nam
 checked before any prompt too, so an argument that breaks one is refused before the owner types a secret. The other
 checks run after the prompts, so the owner may be asked for material that is not then stored. First, the material must
 follow its rules. Then the service takes the service-wide lock, answering `busy` while an approval, another vault write
-or a reload holds it, and checks that it is still Ready. A name already in the manifest and a failed write are found
-only then. The write goes through a vault opened for it alone, not the one
+or a reload holds it, and checks that it is still Ready. A name already in the manifest, a record too large to store and a
+failed write are found only then. The write goes through a vault opened for it alone, not the one
 serving requests, so the new credential takes effect from the next approval: no active route can name it before then.
 `status` lists it as healthy at once.
 
@@ -358,7 +358,7 @@ serving requests, so the new credential takes effect from the next approval: no 
 | Code | When |
 |---|---|
 | `name-taken` | the name is in the manifest, healthy or damaged |
-| `credential-invalid` | the name, an origin or the material breaks its rule; the message names the rule, never a typed byte |
+| `credential-invalid` | the name, an origin or the material breaks its rule; the message names the rule, never a typed byte. Or the record is too large to store (over 64 KiB sealed); nothing was written |
 | `vault-write-failed` | writing the record or the manifest failed; the message says whether the write may have committed |
 
 #### replace
@@ -390,7 +390,8 @@ The exchange, after the request:
 7. **Material.** The secret prompts for the new kind, as for `add`. Material that breaks its rule ends the exchange
    with `credential-invalid`.
 8. The service checks again that it is Ready and that no `lock` and `unlock` ran during the prompts (`wrong-state`),
-   then writes the new record and the manifest. The old record file is removed after the commit.
+   then writes the new record and the manifest. A new record too large to store ends the exchange with
+   `credential-invalid`, with nothing written. The old record file is removed after the commit.
 9. The service runs the config check, and answers once it ends.
 
 A damaged record can be replaced: that is how it is repaired. The success result:
@@ -408,7 +409,7 @@ The old record ID was shown in the summary. Errors specific to `replace`:
 | `approval-denied` | owner presence failed |
 | `approval-unavailable` | owner presence could not be checked, or a `lock` cancelled the change at the passphrase prompt; nothing was written |
 | `wrong-state` | a `lock` cancelled the change at a secret prompt, or a `lock` and `unlock` ran during the prompts; nothing was written |
-| `credential-invalid` | the name, an origin or the material breaks its rule; the message names the rule, never a typed byte. Or the record is an OAuth account record that loaded |
+| `credential-invalid` | the name, an origin or the material breaks its rule; the message names the rule, never a typed byte. Or the new record is too large to store (over 64 KiB sealed); nothing was written. Or the record is an OAuth account record that loaded |
 | `vault-write-failed` | writing the record or the manifest failed; the message says whether the write may have committed, and, when it may have, the state the config check left |
 | `committed-not-active` | the change committed, but the config check after it left the service Unavailable; the message names the redacted reason |
 
@@ -1133,7 +1134,7 @@ the message itself, and neither the code nor the message ever contains owner inp
 | `18` | `passphrase-rejected` | `init`, `approver add`, `export`, `import`, `recovery unlock`: a chosen passphrase, or the new TPM approval PIN of `approver add`, broke a rule; the message names the rule, never the input |
 | `19` | `init-failed` | `init`: nothing was written, because the initialization state or the service clock could not be read, the keys could not be generated, or the host unlock flag was set and the service has no host unlock identity to enrol, and the message names the cause; or a write failed, and the message names the step, says to re-run `init`, which discards the unfinished vault, and says to discard the recovery key shown. At step 9, or when the write's task ended without a result, the outcome is unknown, so the message says to keep the key until the re-run decides |
 | `20` | `name-taken` | `add`: the name is already in the manifest, healthy or damaged; `add` never overwrites; `login`: the name holds a record that is damaged or is not an OAuth account record, or was taken after its code was redeemed |
-| `21` | `credential-invalid` | `add`, `replace`: the name, an origin or the material breaks its rule; `add`: an OAuth client's provider definition breaks a rule; `rm`: the name breaks its rule; `replace`: the record is an OAuth account record that loaded; `login`: the name, a scope or an origin breaks its rule or the client's provider definition; the message names the rule, never a typed byte |
+| `21` | `credential-invalid` | `add`, `replace`: the name, an origin or the material breaks its rule, or the record is too large to store (over 64 KiB sealed); `add`: an OAuth client's provider definition breaks a rule; `rm`: the name breaks its rule; `replace`: the record is an OAuth account record that loaded; `login`: the name, a scope or an origin breaks its rule or the client's provider definition; the message names the rule, never a typed byte |
 | `22` | `vault-write-failed` | `add`, `replace`, `rm`, `recipient add`, `recipient remove`, `login`: the vault write failed, or a check before it could not be made, as when `replace`, `rm` or a `login` over an account record cannot read the host's account list; `login`: the account record under the name changed during the login, or one appeared before its code was redeemed; `recipient list`, `recipient add`, `recipient remove`, `forget-machine`: the [inventory check](recipients.md#the-inventory-check) could not settle a staged recipient change, or did not finish; `approver add`, `approver remove`: the approval state did not [read back](approval-signers.md#reading-the-approval-state-back) before any prompt, or the approver change failed. When a change may have committed, the message says so |
 | `23` | `unknown-credential` | `replace`, `rm`: the manifest holds no credential of that name |
 | `24` | `credential-in-use` | `replace`, `rm`: a route of the active config uses the name and would not activate after the change, or the record is an OAuth account record's client record; the message names each route and, for `replace`, why, or the account record; `login`: a route that uses the account record would not activate with the requested origins |

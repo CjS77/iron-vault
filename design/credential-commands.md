@@ -167,7 +167,7 @@ remove credential old_key
 | 5 | The current record is not an OAuth account record that loaded; then the vault change summary | Vault change summary | `credential-invalid` |
 | 6 | Owner presence | as `replace` | `approval-denied`, `approval-unavailable` |
 | 7 | The secret prompts for the kind, as for `add` | | `credential-invalid` |
-| 8 | The service is still Ready, with the check generation recorded in step 2; then `Vault::replace` | as `replace`, then `Vault::remove` | `wrong-state`, `vault-write-failed` |
+| 8 | The service is still Ready, with the check generation recorded in step 2; then `Vault::replace` | as `replace`, then `Vault::remove` | `wrong-state`, `vault-write-failed`; for `replace`, `credential-invalid` when the new record is too large to store |
 | 9 | Config check with `ServiceEvent::VaultChanged`, then release the lock | as `replace` | `committed-not-active` |
 
 A prompt that gets no owner input cancels the command before step 8, and nothing is written.
