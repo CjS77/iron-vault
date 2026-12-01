@@ -121,7 +121,7 @@ an error.
 | `2` | `config approve` | the proposed config bytes | the committed version, the config digest and the summary headline |
 | `3` | `caller-token` | none | a fresh [caller token](#caller-token), once |
 | `4` | `unlock` | none | whether the [owner-lock file](tpm-unlock.md#lock-across-restarts) is gone |
-| `5` | `lock` | none | whether every cached secret was confirmed cleared, and whether the owner-lock file was written |
+| `5` | `lock` | none | whether the vault identity and cached secrets were confirmed cleared, and whether the owner-lock file was written |
 | `6` | `status` | none | the [status report](#status) |
 | `7` | `init` | the [host unlock flag](#init) | the vault ID, the committed version and the recipient roles enrolled |
 | `8` | `add` | the credential name, kind and permitted origins, or for an OAuth client the provider definition | the [record ID](#add) |
@@ -153,7 +153,7 @@ check that the service is up and which profile it runs before the real commands 
 
 #### lock
 
-Clears the vault identity and every cached secret from the service's memory (spec [§16](iron-vault-specification.md#16-administration-recovery-and-migration), [§14](iron-vault-specification.md#14-recipients-startup-and-memory)) and moves the service
+Clears the vault identity and cached secrets from the service's memory (spec [§16](iron-vault-specification.md#16-administration-recovery-and-migration), [§14](iron-vault-specification.md#14-recipients-startup-and-memory)) and moves the service
 from Ready or Unavailable to Locked. It takes no arguments and no prompt. In order, the service stops admitting requests, withdraws the
 serving snapshot so requests running on it stop where the transport permits ([§12](iron-vault-specification.md#12-configuration-approval-and-reload)), and drops the approval state. It
 then waits for the last holder of the old snapshot, a request or a streaming response body, to release it (the *lock

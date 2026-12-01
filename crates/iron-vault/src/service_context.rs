@@ -595,8 +595,8 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
         })
     }
 
-    /// Locks the service on an explicit `lock`: Ready or Unavailable to Locked, clearing the vault identity and every
-    /// cached secret
+    /// Locks the service on an explicit `lock`: Ready or Unavailable to Locked, clearing the vault identity and cached
+    /// secrets
     /// ([spec §16](../../../design/iron-vault-specification.md#16-administration-recovery-and-migration),
     /// [§14](../../../design/iron-vault-specification.md#14-recipients-startup-and-memory)). The
     /// [spec §15](../../../design/iron-vault-specification.md#15-service-states-and-errors) diagram draws a lock only

@@ -155,7 +155,7 @@ impl Handlers {
 /// timeout, and longer than a cancelled request needs to unwind.
 const LOCK_DRAIN: Duration = Duration::from_secs(10);
 
-/// `lock`: clears the vault identity and every cached secret. Its response's `cleared` is `true` if and only if every
+/// `lock`: clears the vault identity and cached secrets. Its response's `cleared` is `true` if and only if every
 /// snapshot was released within the lock drain, and its `persisted` if and only if the owner-lock file was written.
 struct Lock<F> {
     service: Arc<ServiceContext<F>>,

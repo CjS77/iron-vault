@@ -212,8 +212,8 @@ pub(super) fn encode_status_result(report: &StatusReport) -> Vec<u8> {
     status::encode(COMMAND_STATUS, report)
 }
 
-/// Encodes `lock`'s success body: the command it answers, a flag set if and only if every cached secret was confirmed
-/// cleared, then a flag set if and only if the owner-lock file was written.
+/// Encodes `lock`'s success body: the command it answers, a flag set if and only if the vault identity and cached
+/// secrets were confirmed cleared, then a flag set if and only if the owner-lock file was written.
 pub(super) fn encode_lock_result(cleared: bool, persisted: bool) -> Vec<u8> {
     let mut out = Vec::new();
     fields::put(&mut out, TAG_COMMAND, &COMMAND_LOCK.to_be_bytes());

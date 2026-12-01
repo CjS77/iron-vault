@@ -113,7 +113,7 @@ pub enum AdminRequest {
     Status,
     /// Opens the vault with the passphrase the service prompts for; no arguments and no result. Command ID 4.
     Unlock,
-    /// Clears the vault identity and every cached secret from memory. Command ID 5.
+    /// Clears the vault identity and cached secrets from memory. Command ID 5.
     Lock,
     /// Creates the vault and approves the initial config as version 1; the service prompts for both passphrases and
     /// reveals the recovery key. Command ID 7.

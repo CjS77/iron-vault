@@ -2,13 +2,13 @@
 .el .ds Aq '
 .TH iron-vault-lock 1  "Iron Vault" "Iron Vault Manual"
 .SH NAME
-iron\-vault\-lock \- Clear the vault identity and every cached secret from the service\*(Aqs memory, leaving it Locked
+iron\-vault\-lock \- Clear the vault identity and cached secrets from the service\*(Aqs memory, leaving it Locked
 .SH SYNOPSIS
 \fBiron\-vault lock\fR [\fB\-\-admin\-socket\fR] [\fB\-h\fR|\fB\-\-help\fR] 
 .SH DESCRIPTION
-Clear the vault identity and every cached secret from the service\*(Aqs memory, leaving it Locked.
+Clear the vault identity and cached secrets from the service\*(Aqs memory, leaving it Locked.
 .PP
-The lock lasts across restarts: run `unlock` to end it.
+It warns if a request still holds secrets. It also writes the owner\-lock file. While that file is there, a service that starts goes to Locked and tries no host unlock. `lock` warns if the write failed or could not be confirmed: if host unlock is set up, a restart or reboot may then open the vault unattended. To open the vault again, run `unlock`.
 .SH OPTIONS
 .TP
 \fB\-\-admin\-socket\fR \fI<PATH>\fR

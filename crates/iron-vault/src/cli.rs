@@ -131,7 +131,8 @@ pub enum Command {
     /// Run the service until SIGTERM or SIGINT.
     ///
     /// In a protected installation systemd starts it as the `iron-vault` service account, so you never run it yourself.
-    /// It starts Locked: run `unlock` after each start.
+    /// Each start goes to Locked unless a host unlock opens the vault; development mode has no host unlock. If the
+    /// service is Locked, run `unlock`, or `init` if there is no vault yet.
     Serve {
         /// Write the log to stdout until an approved config names a destination, as the Docker image does. The service
         /// refuses it when stdout is the systemd journal.
@@ -162,9 +163,12 @@ pub enum Command {
         #[arg(long)]
         recovery: bool,
     },
-    /// Clear the vault identity and every cached secret from the service's memory, leaving it Locked.
+    /// Clear the vault identity and cached secrets from the service's memory, leaving it Locked.
     ///
-    /// The lock lasts across restarts: run `unlock` to end it.
+    /// It warns if a request still holds secrets. It also writes the owner-lock file. While that file is there, a
+    /// service that starts goes to Locked and tries no host unlock. `lock` warns if the write failed or could not be
+    /// confirmed: if host unlock is set up, a restart or reboot may then open the vault unattended. To open the vault
+    /// again, run `unlock`.
     Lock,
     /// Create the vault: the service prompts for the vault and approval passphrases, shows the recovery key once on the
     /// controlling terminal, and once you confirm you saved it, writes the vault and approves the initial config as

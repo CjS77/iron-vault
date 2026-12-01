@@ -8,7 +8,7 @@ iron\-vault\-serve \- Run the service until SIGTERM or SIGINT
 .SH DESCRIPTION
 Run the service until SIGTERM or SIGINT.
 .PP
-In a protected installation systemd starts it as the `iron\-vault` service account, so you never run it yourself. It starts Locked: run `unlock` after each start.
+In a protected installation systemd starts it as the `iron\-vault` service account, so you never run it yourself. Each start goes to Locked unless a host unlock opens the vault; development mode has no host unlock. If the service is Locked, run `unlock`, or `init` if there is no vault yet.
 .SH OPTIONS
 .TP
 \fB\-\-admin\-socket\fR \fI<PATH>\fR
