@@ -42,8 +42,9 @@ key as the argument.
 
 ## What it checks
 
-In this order, steps 2 to 4 under the service-wide lock the inventory check takes (tried, so `busy` at once if it is
-taken):
+In this order. The inventory check in step 2 runs under the service-wide lock (tried, so `busy` at once if it is
+taken) and releases it when it ends. Steps 2 and 3 use the one inventory it returns. Step 4 reads the recovery check
+record after the lock is released, without taking it again, as `status` does ([recovery.md](recovery.md#status)):
 
 1. **State and key.** The service is Ready, else `wrong-state`; the argument parses as an `age1…` recipient key, else
    `recipient-invalid`. The state can change before the lock is taken, so it is checked again under the lock.
