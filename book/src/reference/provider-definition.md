@@ -82,6 +82,12 @@ A name on the [Public Suffix List](https://publicsuffix.org/), bare or after `*.
 belong to many owners: `com`, `co.uk`, `github.io` and `googleapis.com` are all on it. The check uses the copy of the
 list built into Iron Vault and runs at enrollment only.
 
+A wildcard is also refused, with the same message, if a wildcard rule on the list makes the names it matches public
+suffixes: `*.compute.amazonaws.com` and `*.elb.amazonaws.com` are refused, although neither parent name is a public
+suffix. A rule for one particular name below the parent doesn't change the result: `*.amazonaws.com` is accepted
+although it matches the public suffix `us-east-1.amazonaws.com`, and `*.kawasaki.jp` is refused although an exception
+rule keeps `city.kawasaki.jp` from being one. To avoid matching such names, list each host in full.
+
 `login --origin` must match a resource host, and a route naming the account record may send its access token only to
 one of the record's origins.
 
@@ -144,5 +150,5 @@ and names the rule. Where the parser can place the fault, the message ends with 
 | another redirect | `redirect must be exactly http://127.0.0.1:<port>/, with a port from 1 to 65535 and nothing else` |
 | a parameter the service sets | `authorize_params sets "state", which the service sets itself` |
 | a malformed host pattern | `a resource host is a lowercase DNS name, or *. followed by one` |
-| a public suffix | `resource host co.uk names a public suffix, whose subdomains belong to many owners` |
+| a public suffix, by the [rules above](#resource-hosts) | `resource host co.uk names a public suffix, whose subdomains belong to many owners` |
 | refresh margin out of range | `refresh_margin_seconds is 10; it must be from 30 to 1800` |

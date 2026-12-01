@@ -627,7 +627,8 @@ resource_hosts = ["api.acme.example"]
 - **`revoke`**: the provider's [RFC 7009](https://www.rfc-editor.org/rfc/rfc7009) revocation endpoint, or
   `{ style = "none" }` if it has none, and the service will tell you to revoke at the provider.
 - **`resource_hosts`**: the API hosts an account's tokens may be sent to: a host name, or `*.` and a host name, which
-  matches exactly one more label. A public suffix such as `*.com` or `*.github.io` is refused.
+  matches exactly one more label. A public suffix such as `*.com` or `*.github.io` is refused, and so is
+  `*.compute.amazonaws.com` ([resource hosts](../reference/provider-definition.md#resource-hosts)).
 
 Enroll it from the file; a value with a `/` or ending in `.toml` is a path:
 

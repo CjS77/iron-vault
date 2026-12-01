@@ -103,6 +103,13 @@ copy of the list built into it by the [`psl`](https://crates.io/crates/psl) crat
 binary. That crate's releases follow the list, so it is bumped to its latest version before each release. The check runs
 at enrollment only, so a sealed definition doesn't change meaning when the list does.
 
+A wildcard is also refused if a wildcard rule on the list makes the names it matches public suffixes. The rule
+`*.compute.amazonaws.com` makes `x.compute.amazonaws.com` a public suffix but not `compute.amazonaws.com`, so checking
+only the name after `*.` would miss it. The service checks one sample name below the parent, with a first label that no
+rule names, so a rule for one particular name below the parent doesn't change the result. `*.amazonaws.com` is accepted
+although it matches the public suffix `us-east-1.amazonaws.com`, and `*.kawasaki.jp` is refused although an exception
+rule keeps `city.kawasaki.jp` from being a public suffix.
+
 The mechanisms are code, and there are few of them:
 
 | Mechanism | Values |
@@ -566,8 +573,8 @@ state, verifier, client secret or provider response body.
   endpoints means another client record, which needs owner presence at login.
 - **A hostile definition file.** Whoever enrolls a client is an admin principal, and the secret a bad file would
   leak is the one that admin types. The summary at enrollment shows every endpoint, the redirect and the resource
-  hosts, and the validation refuses a non-loopback redirect, a service-set consent parameter and a public-suffix
-  resource host.
+  hosts, and the validation refuses a non-loopback redirect, a service-set consent parameter and a resource
+  host that fails the public suffix check ([Provider definitions](#provider-definitions)).
 - **Sending the token elsewhere.** An access token goes only into a caller request that passed the final check against
   the account record's origins, which match the client record's `resource_hosts`, and once, at login, into the
   account request to the URL sealed in the client record's definition.
@@ -589,7 +596,8 @@ From [future spec §1.5](future-specifications.md#15-v1-release-checks), as this
 - A provider request to any URL not in the client record's definition is refused before it is sent.
 - A custom definition (a mock OIDC provider with `client_secret_basic`) enrolls, logs in and refreshes; a definition
   with an unknown field, an `http` endpoint, a redirect other than `http://127.0.0.1:<port>/`, a service-set
-  `authorize_params` key, or a public-suffix resource host (`*.com`, `*.github.io`) is refused; `*.example.com`
+  `authorize_params` key, or a public-suffix resource host (`*.com`, `*.github.io`,
+  `*.compute.amazonaws.com`) is refused; `*.example.com`
   admits `api.example.com` and refuses `a.b.example.com` at login; a rotating mock declared `never` ends in
   needs-login, never a wrong send.
 - A rotating mock whose completion write fails answers `503` until a retried write stores the new refresh token, even
