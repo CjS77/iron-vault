@@ -216,8 +216,8 @@ Wants=iron-vault-host-unlock.service
 After=iron-vault-host-unlock.service
 ```
 
-- **`Wants=`, not `Requires=`.** A failed handoff unit does not stop the service; it starts without a handoff, records
-  `vault.host-unlock` `unseal_failed`, and waits Locked for passphrase `unlock`.
+- **`Wants=`, not `Requires=`.** A failed handoff unit does not stop the service. If the service then starts without a
+  handoff, it goes to Locked and usually records `vault.host-unlock` `unseal_failed`.
 - **No enable step.** The service pulls the handoff unit in at every start. On a machine with no host unlock blob,
   `ConditionPathExists=` skips it, which is not a failure, so one unit file serves every install.
 - **`RemainAfterExit=yes`.** A service restart, by `Restart=on-failure`, an upgrade or `systemctl restart`, finds the

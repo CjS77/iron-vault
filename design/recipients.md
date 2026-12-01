@@ -64,8 +64,9 @@ Each recipient has a **recipient label**: owner text that says which device or c
 - no leading or trailing whitespace.
 
 Labels need not be unique: commands name a recipient by its key, never its label. The audit log writes a label through
-the policy crate's escaping, as it does every value an admin principal chose. `init` labels its two recipients
-`vault passphrase` and `recovery key`.
+the policy crate's escaping, as it does every value an admin principal chose. `init` and `import` label their
+operational recipient `vault passphrase`, their recovery recipient `recovery key` and, with `--host-unlock`, their host
+unlock recipient `host unlock`. A recovery unlock labels its new operational recipient `vault passphrase`.
 
 ## Recipient inventory
 

@@ -57,7 +57,7 @@ sealed for the transfer:
 | `config.toml.sig` | The destination approves the config for itself before it routes ([§16](iron-vault-specification.md#16-administration-recovery-and-migration) step 5; [The config](#the-config)). |
 | `config.toml.pending`, `config.toml.sig.staged` | Leftovers of an approval that never committed, on the source. |
 | Host unlock handoff, TPM-sealed material, listener TLS keys | Bound to the source host; [§16](iron-vault-specification.md#16-administration-recovery-and-migration) moves no non-exportable key. |
-| The owner-lock file (`locked-by-owner`), which TPM unlock adds to the state directory | It records an owner's `lock` on the source host; the destination starts with none. |
+| The owner-lock file (`locked-by-owner`), which TPM unlock adds to the state directory | It only stops host unlock at startup on the source host; `import` removes a stale one on the destination before it writes the vault. |
 
 **The exported identity envelope is not `identity.age`.** [§14](iron-vault-specification.md#14-recipients-startup-and-memory)
 forbids an scrypt stanza in `identity.age` beside other recipients, and
