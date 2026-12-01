@@ -120,7 +120,7 @@ the reason:
 | `untrusted` | The handoff or a directory above it has an unsafe owner, mode or type, or the handoff was replaced or changed between its check and its open. |
 | `unreadable` | The handoff, the vault's directories or `identity.age` could not be read, `identity.age` is malformed or altered, or the attempt stopped on an internal error. |
 | `not_an_identity` | The handoff is longer than 128 bytes or is not one `age` secret key. |
-| `not_initialized` | The vault is not initialized. This includes an unfinished `init`, `import` or `reset`, and unrecognized files. |
+| `not_initialized` | The vault is not initialized. This includes an unfinished `init`, `import` or `reset`, and directories where the service can't tell whether the files are a vault's ([foreign files](#the-state-directory)). |
 | `not_a_recipient` | The handoff's identity doesn't unwrap `identity.age`: its key is not one of the recipients that file is wrapped for, or the part for that key is damaged. |
 
 While the service is Locked, passphrase `unlock` is still offered when the vault is initialized, memory is locked and
