@@ -106,11 +106,28 @@ The Protected and Container profiles read one more file when it is there, the ho
 The file must be a regular file, never a symlink, and no directory above it may be writable by group or others, not
 even a sticky one such as `/tmp`. A file that breaks the rule is refused, not read.
 
-At startup a Protected or Container service reads this file. If the identity in it opens the vault, the service goes
-from Starting to Checking with no passphrase. If the file is missing, or is refused (an unsafe path, an unreadable file,
-a key that is not one of the vault's recipients, or memory not locked against swap), the service stays Locked and a
-passphrase `unlock` still works. Each start writes one `vault.host-unlock` record
-([audit log](audit-log.md#service-and-lock-state)).
+At startup a Protected or Container service first checks for the owner-lock file,
+[`locked-by-owner`](#the-state-directory). If the file is there, or the check fails for any reason but a missing state
+directory, the outcome is `owner_locked` and the service doesn't read the handoff. It doesn't read it either when memory
+is not locked against swap. If it reads the handoff and the identity in it opens the vault, the service goes from
+Starting to Checking with no passphrase. Every other outcome takes it to Locked. A `vault.host-unlock` record gives the
+outcome ([audit log](audit-log.md#service-and-lock-state)). When the outcome is `refused`, the record's `refusal` gives
+the reason:
+
+| `refusal` | Reason |
+|---|---|
+| `memory_unprotected` | Memory is not locked against swap. The service records this whether or not there is a handoff. |
+| `untrusted` | The handoff or a directory above it has an unsafe owner, mode or type, or the handoff was replaced or changed between its check and its open. |
+| `unreadable` | The handoff, the vault's directories or `identity.age` could not be read, `identity.age` is malformed or altered, or the attempt stopped on an internal error. |
+| `not_an_identity` | The handoff is longer than 128 bytes or is not one `age` secret key. |
+| `not_initialized` | The vault is not initialized. This includes an unfinished `init`, `import` or `reset`, and unrecognized files. |
+| `not_a_recipient` | The handoff's identity doesn't unwrap `identity.age`: its key is not one of the recipients that file is wrapped for, or the part for that key is damaged. |
+
+While the service is Locked, passphrase `unlock` is still offered when the vault is initialized, memory is locked and
+the passphrase attempt limit allows it. `unlock --recovery` is too, but with an attempt limit of its own. Either can
+still fail, for example because `identity.age` is unreadable or damaged. If the vault is initialized but memory is not
+locked, both are refused with `memory-unprotected` until an administrator fixes memory locking and restarts the service
+([errors](errors.md#unlock)).
 
 When the handoff file is missing, the service also looks for the **unseal-failure file**,
 `/run/iron-vault-unlock/unseal-failed`: an empty file that the host's handoff unit leaves when it fails, such as when a
