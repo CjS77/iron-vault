@@ -143,7 +143,8 @@ fn assert_not_logged(logs: &Captured, secret: &str) {
     assert!(!logs.text().contains(secret), "the handoff's secret text reached the log");
 }
 
-/// The fallback every refusal must leave: the passphrase still opens the vault.
+/// Checks the fallback for a case with an initialized vault, locked memory and no cooldown: the passphrase still opens
+/// the vault.
 async fn assert_passphrase_unlock_works(service: &ServiceContext) {
     assert_eq!(service.unlock(passphrase()).await.unwrap().state, ServiceState::Ready);
 }
