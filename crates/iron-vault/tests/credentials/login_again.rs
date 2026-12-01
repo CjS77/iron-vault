@@ -27,9 +27,9 @@ use secrecy::{ExposeSecret, SecretString};
 use tokio::net::UnixStream;
 
 use super::login::{
-    CLIENT_ID, GMAIL, GOOGLE_GRANTED, LoggedIn, Provider, REFRESH_TOKEN, assert_account_record, assert_no_login_secret, consented, enroll,
-    events_for, google_claims, jwt, logged_refusal, login, name, paste_prompt, record_named, refusal_label, run, run_held, run_present,
-    token_answer,
+    CLIENT_ID, CLIENT_SECRET, GMAIL, GOOGLE_GRANTED, LoggedIn, OTHER_CLIENT_ID, OTHER_CLIENT_SECRET, Provider, REFRESH_TOKEN,
+    assert_account_record, assert_no_login_secret, consented, enroll, enroll_as, events_for, google_claims, jwt, logged_refusal, login,
+    name, paste_prompt, record_named, refusal_label, run, run_held, run_present, token_answer,
 };
 use super::revocation::{assert_revoked_token, rm};
 
@@ -39,9 +39,10 @@ const AMOS: &str = "amos@example.com";
 /// The refresh token another login, or a rotating refresh, gets while a login is held at its paste prompt.
 const MEANWHILE_REFRESH: &str = "MEANWHILE-REFRESH-d41b07";
 
-/// Google's answer for `email` with the subject `subject`, granting [`GMAIL`], the scopes Google adds, and `extra`.
-fn answer_for(email: &str, subject: &str, extra: &[&str]) -> String {
-    let mut claims = google_claims(email, CLIENT_ID);
+/// Google's answer for `email` with the subject `subject`, issued to the client ID `audience`, granting [`GMAIL`], the
+/// scopes Google adds, and `extra`.
+fn answer_for(email: &str, subject: &str, audience: &str, extra: &[&str]) -> String {
+    let mut claims = google_claims(email, audience);
     claims["sub"] = subject.into();
     let scope = [GMAIL, "openid", "https://www.googleapis.com/auth/userinfo.email"]
         .iter()
@@ -53,7 +54,18 @@ fn answer_for(email: &str, subject: &str, extra: &[&str]) -> String {
 }
 
 fn naomi(extra: &[&str]) -> String {
-    answer_for(NAOMI, "108204268033311374519", extra)
+    naomi_to(CLIENT_ID, extra)
+}
+
+/// [`naomi`]'s answer, issued to the client ID `audience`.
+fn naomi_to(audience: &str, extra: &[&str]) -> String {
+    answer_for(NAOMI, "108204268033311374519", audience, extra)
+}
+
+/// Enrolls the client record `google_other`, whose client ID and secret are not `google_client`'s.
+async fn enroll_other(service: &Arc<ServiceContext>) -> RecordId {
+    let google = ProviderDefinition::shipped("google").unwrap();
+    enroll_as(service, "google_other", google, (OTHER_CLIENT_ID, OTHER_CLIENT_SECRET)).await
 }
 
 /// A ready service with the client record `google_client` and the account record `credential` signed in through it as
@@ -113,7 +125,7 @@ async fn another_account_with_owner_presence_replaces_the_record() {
     let logs = captured_logs();
     let fixture = Fixture::new().await;
     let (service, client) = signed_in(&fixture, CREDENTIAL, &[]).await;
-    let provider = Provider::start(fixture.ca(), answer_for(AMOS, "2222", &[]), String::new()).await;
+    let provider = Provider::start(fixture.ca(), answer_for(AMOS, "2222", CLIENT_ID, &[]), String::new()).await;
     let again = login(CREDENTIAL, "google_client", &[GMAIL], "gmail.googleapis.com", AMOS);
 
     let logged_in = run_present(&service, &provider, again, APPROVAL_PASSPHRASE).await;
@@ -152,7 +164,7 @@ async fn another_account_without_owner_presence_leaves_the_record_as_it_was() {
     let fixture = Fixture::new().await;
     let (service, client) = signed_in(&fixture, CREDENTIAL, &[]).await;
     let before = account_record(&fixture, CREDENTIAL);
-    let provider = Provider::start(fixture.ca(), answer_for(AMOS, "2222", &[]), String::new()).await;
+    let provider = Provider::start(fixture.ca(), answer_for(AMOS, "2222", CLIENT_ID, &[]), String::new()).await;
     let again = login(CREDENTIAL, "google_client", &[GMAIL], "gmail.googleapis.com", AMOS);
 
     let logged_in = run_present(&service, &provider, again, WRONG_PASSPHRASE).await;
@@ -246,8 +258,8 @@ async fn another_client_needs_owner_presence() {
     let logs = captured_logs();
     let fixture = Fixture::new().await;
     let (service, _) = signed_in(&fixture, CREDENTIAL, &[]).await;
-    let other = enroll(&service, "google_other", ProviderDefinition::shipped("google").unwrap()).await;
-    let provider = Provider::start(fixture.ca(), naomi(&[]), String::new()).await;
+    let other = enroll_other(&service).await;
+    let provider = Provider::start(fixture.ca(), naomi_to(OTHER_CLIENT_ID, &[]), String::new()).await;
     let again = login(CREDENTIAL, "google_other", &[GMAIL], "gmail.googleapis.com", NAOMI);
 
     let logged_in = run_present(&service, &provider, again, APPROVAL_PASSPHRASE).await;
@@ -260,6 +272,7 @@ async fn another_client_needs_owner_presence() {
     );
     assert_account_record(&fixture, CREDENTIAL, other, &GOOGLE_GRANTED);
     assert_eq!(logged_outcome(&logs, CREDENTIAL), "account_changed");
+    assert_no_login_secret(&logged_in, &logs, &provider);
 }
 
 #[tokio::test]
@@ -418,7 +431,7 @@ async fn a_login_whose_record_was_removed_meanwhile_is_refused_before_redemption
 
     assert_never_redeemed(&held, &logs, &provider, CREDENTIAL, CHANGED);
     assert!(record_named(&fixture, CREDENTIAL).is_none());
-    assert_revoked_token(&removing, REFRESH_TOKEN);
+    assert_revoked_token(&removing, REFRESH_TOKEN, (CLIENT_ID, CLIENT_SECRET));
     assert_eq!(removing.requests().len(), 1);
     assert_eq!(service.state().await, ServiceState::Ready);
 }
@@ -431,7 +444,7 @@ async fn a_login_whose_record_was_replaced_meanwhile_is_refused_before_redemptio
     let (service, _) = signed_in(&fixture, CREDENTIAL, &[]).await;
     let (before, _) = held_grant(&fixture, CREDENTIAL);
     let provider = Provider::start(fixture.ca(), naomi(&[]), String::new()).await;
-    let amos = meanwhile_answer(&answer_for(AMOS, "2222", &[]));
+    let amos = meanwhile_answer(&answer_for(AMOS, "2222", CLIENT_ID, &[]));
     let replacing = Provider::start(fixture.ca(), amos, String::new()).await;
     let again = |account| login(CREDENTIAL, "google_client", &[GMAIL], "gmail.googleapis.com", account);
     let mut replaced = None;
@@ -449,7 +462,7 @@ async fn a_login_whose_record_was_replaced_meanwhile_is_refused_before_redemptio
     assert_eq!(refresh_token, MEANWHILE_REFRESH);
     assert_eq!(replaced, Some((id, refresh_token)));
     // The other login's own: its token request, and the revocation of the grant it replaced.
-    assert_revoked_token(&replacing, REFRESH_TOKEN);
+    assert_revoked_token(&replacing, REFRESH_TOKEN, (CLIENT_ID, CLIENT_SECRET));
     assert_eq!(replacing.requests().len(), 2);
     assert_eq!(service.state().await, ServiceState::Ready);
 }
@@ -536,7 +549,7 @@ async fn a_refresh_while_the_owner_is_at_the_browser_does_not_stop_the_login() {
     let before = held_grant(&fixture, CREDENTIAL);
     assert_eq!(before.1, REFRESH_TOKEN);
     let refreshing = Provider::start(fixture.ca(), meanwhile_answer(&token_answer(None, None)), String::new()).await;
-    let provider = Provider::start(fixture.ca(), answer_for(AMOS, "2222", &[]), String::new()).await;
+    let provider = Provider::start(fixture.ca(), answer_for(AMOS, "2222", CLIENT_ID, &[]), String::new()).await;
 
     let held = run_held(&service, &provider, request(AMOS), APPROVAL_PASSPHRASE, async {
         refresh(&fixture, &service, &refreshing, CREDENTIAL).await;
@@ -548,7 +561,7 @@ async fn a_refresh_while_the_owner_is_at_the_browser_does_not_stop_the_login() {
     assert_ne!(held_grant(&fixture, CREDENTIAL).0, before.0, "the login kept the record ID");
     assert_account_record(&fixture, CREDENTIAL, client, &GOOGLE_GRANTED);
     // The old grant is the one the refresh stored, read at the write and not when the login began.
-    assert_revoked_token(&provider, MEANWHILE_REFRESH);
+    assert_revoked_token(&provider, MEANWHILE_REFRESH, (CLIENT_ID, CLIENT_SECRET));
     assert!(signing_in.revocations().is_empty() && refreshing.revocations().is_empty());
     assert_eq!(service.state().await, ServiceState::Ready);
 }

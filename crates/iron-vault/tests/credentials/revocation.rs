@@ -24,8 +24,8 @@ use iron_vault_policy::ProviderDefinition;
 use tokio::net::UnixStream;
 
 use super::login::{
-    CLIENT_ID, CLIENT_SECRET, GMAIL, Provider, REFRESH_TOKEN, consented, enroll, events_for, google_answer, google_claims, jwt, login,
-    record_named, run, run_present, token_answer,
+    CLIENT_ID, CLIENT_SECRET, GMAIL, OTHER_CLIENT_ID, OTHER_CLIENT_SECRET, Provider, REFRESH_TOKEN, assert_no_login_secret, consented,
+    enroll, enroll_as, events_for, google_answer, google_claims, jwt, login, record_named, run, run_present, token_answer,
 };
 
 const NAOMI: &str = "naomi@example.com";
@@ -33,9 +33,9 @@ const AMOS: &str = "amos@example.com";
 /// The refresh token of a second account's grant, told apart from [`REFRESH_TOKEN`] in the revocation request.
 const AMOS_REFRESH: &str = "AMOS-REFRESH-5e21c4";
 
-/// Google's answer for Amos, whose grant carries [`AMOS_REFRESH`].
-fn amos_answer() -> String {
-    let mut claims = google_claims(AMOS, CLIENT_ID);
+/// Google's answer for Amos, issued to the client ID `audience`, whose grant carries [`AMOS_REFRESH`].
+fn amos_answer(audience: &str) -> String {
+    let mut claims = google_claims(AMOS, audience);
     claims["sub"] = "2222".into();
     let scope = format!("{GMAIL} openid https://www.googleapis.com/auth/userinfo.email");
     let mut answer: serde_json::Value = serde_json::from_str(&token_answer(Some(&scope), Some(jwt(&claims)))).unwrap();
@@ -97,18 +97,25 @@ fn assert_told_not_serving(logs: &Captured, credential: &str, notices: &str) {
     assert_no_secret(logs, notices);
 }
 
-/// Checks that one revocation request carried `token` and the client's credentials, form-encoded.
-pub(super) fn assert_revoked_token(provider: &Provider, token: &str) {
+/// Checks that one revocation request carried `token` and authenticated as the client with `id` and `secret`, whose
+/// definition's `client_secret_post` puts both in the form and nothing in an `Authorization` header.
+pub(super) fn assert_revoked_token(provider: &Provider, token: &str, (id, secret): (&str, &str)) {
     let revocations = provider.revocations();
-    let [body] = revocations.as_slice() else {
+    let [request] = revocations.as_slice() else {
         panic!("expected one revocation request: {revocations:?}");
     };
-    let fields = url::form_urlencoded::parse(body.as_bytes()).into_owned().collect::<Vec<_>>();
-    let field = |key: &str| fields.iter().find(|(name, _)| name == key).map(|(_, value)| value.as_str());
-    assert_eq!(
-        (field("token"), field("client_id"), field("client_secret")),
-        (Some(token), Some(CLIENT_ID), Some(CLIENT_SECRET)),
-        "{body}"
+    let fields = url::form_urlencoded::parse(&request.body).into_owned().collect::<Vec<_>>();
+    let expected = [
+        ("token", token),
+        ("token_type_hint", "refresh_token"),
+        ("client_id", id),
+        ("client_secret", secret),
+    ];
+    assert_eq!(fields, expected.map(|(key, value)| (key.to_owned(), value.to_owned())));
+    assert!(
+        request.headers().iter().all(|(name, _)| name != "authorization"),
+        "{}",
+        request.head
     );
 }
 
@@ -131,10 +138,12 @@ fn assert_no_revocation_event(logs: &Captured, credential: &str) {
 /// No refresh token or client secret reaches the log or the owner.
 fn assert_no_secret(logs: &Captured, shown: &str) {
     let text = logs.text();
-    [REFRESH_TOKEN, AMOS_REFRESH, CLIENT_SECRET].iter().for_each(|secret| {
-        assert!(!text.contains(secret), "{secret} reached the log:\n{text}");
-        assert!(!shown.contains(secret), "{secret} was shown:\n{shown}");
-    });
+    [REFRESH_TOKEN, AMOS_REFRESH, CLIENT_SECRET, OTHER_CLIENT_SECRET]
+        .iter()
+        .for_each(|secret| {
+            assert!(!text.contains(secret), "{secret} reached the log:\n{text}");
+            assert!(!shown.contains(secret), "{secret} was shown:\n{shown}");
+        });
 }
 
 #[tokio::test]
@@ -149,7 +158,7 @@ async fn rm_of_an_account_record_revokes_its_grant_after_the_removal() {
 
     assert!(matches!(removed.response, AdminResponse::Success), "{removed:?}");
     assert!(record_named(&fixture, CREDENTIAL).is_none());
-    assert_revoked_token(&provider, REFRESH_TOKEN);
+    assert_revoked_token(&provider, REFRESH_TOKEN, (CLIENT_ID, CLIENT_SECRET));
     let requests = provider.requests();
     assert_eq!(requests[0].server_name.as_deref(), Some("oauth2.googleapis.com"));
     assert!(
@@ -176,7 +185,7 @@ async fn a_refused_revocation_still_answers_rm_with_success() {
 
     assert!(matches!(removed.response, AdminResponse::Success), "{removed:?}");
     assert!(record_named(&fixture, CREDENTIAL).is_none());
-    assert_revoked_token(&provider, REFRESH_TOKEN);
+    assert_revoked_token(&provider, REFRESH_TOKEN, (CLIENT_ID, CLIENT_SECRET));
     let told = "the revocation failed (refused): revoke the app's access for naomi@example.com";
     assert!(removed.notices.contains(told), "{}", removed.notices);
     let own = ["credential", "client", "failure", "provider_status"];
@@ -235,13 +244,13 @@ async fn a_login_to_another_account_revokes_the_old_grant_once_written() {
     let logs = captured_logs();
     let fixture = Fixture::new().await;
     let service = signed_in(&fixture, CREDENTIAL).await;
-    let provider = Provider::start(fixture.ca(), amos_answer(), String::new()).await;
+    let provider = Provider::start(fixture.ca(), amos_answer(CLIENT_ID), String::new()).await;
     let again = login(CREDENTIAL, "google_client", &[GMAIL], "gmail.googleapis.com", AMOS);
 
     let logged_in = run_present(&service, &provider, again, APPROVAL_PASSPHRASE).await;
 
     assert_eq!(logged_in.result().outcome, LoginOutcome::AccountChanged, "{logged_in:?}");
-    assert_revoked_token(&provider, REFRESH_TOKEN);
+    assert_revoked_token(&provider, REFRESH_TOKEN, (CLIENT_ID, CLIENT_SECRET));
     one_event(&logs, "credential.revoked", CREDENTIAL, "INFO", &["credential", "client"]);
     assert_no_secret(&logs, &logged_in.notices);
 }
@@ -252,7 +261,7 @@ async fn a_login_to_another_account_that_does_not_settle_in_ready_tells_the_owne
     let logs = captured_logs();
     let fixture = Fixture::new().await;
     let service = signed_in(&fixture, CREDENTIAL).await;
-    let provider = Provider::start(fixture.ca(), amos_answer(), String::new()).await;
+    let provider = Provider::start(fixture.ca(), amos_answer(CLIENT_ID), String::new()).await;
     let again = login(CREDENTIAL, "google_client", &[GMAIL], "gmail.googleapis.com", AMOS);
     break_config(&fixture);
 
@@ -270,16 +279,19 @@ async fn a_login_through_another_client_revokes_the_old_grant_with_the_old_clien
     let logs = captured_logs();
     let fixture = Fixture::new().await;
     let service = signed_in(&fixture, CREDENTIAL).await;
-    enroll(&service, "google_other", ProviderDefinition::shipped("google").unwrap()).await;
-    let provider = Provider::start(fixture.ca(), amos_answer(), String::new()).await;
+    let google = ProviderDefinition::shipped("google").unwrap();
+    enroll_as(&service, "google_other", google, (OTHER_CLIENT_ID, OTHER_CLIENT_SECRET)).await;
+    let provider = Provider::start(fixture.ca(), amos_answer(OTHER_CLIENT_ID), String::new()).await;
     let again = login(CREDENTIAL, "google_other", &[GMAIL], "gmail.googleapis.com", AMOS);
 
     let logged_in = run_present(&service, &provider, again, APPROVAL_PASSPHRASE).await;
 
     assert_eq!(logged_in.result().outcome, LoginOutcome::AccountChanged, "{logged_in:?}");
-    assert_revoked_token(&provider, REFRESH_TOKEN);
+    assert_revoked_token(&provider, REFRESH_TOKEN, (CLIENT_ID, CLIENT_SECRET));
     let event = one_event(&logs, "credential.revoked", CREDENTIAL, "INFO", &["credential", "client"]);
     assert_eq!(event["client"], "google_client");
+    assert_no_secret(&logs, &logged_in.shown());
+    assert_no_login_secret(&logged_in, &logs, &provider);
 }
 
 #[tokio::test]
@@ -289,14 +301,14 @@ async fn another_account_refused_at_owner_presence_revokes_the_new_grant() {
     let fixture = Fixture::new().await;
     let service = signed_in(&fixture, CREDENTIAL).await;
     let before = record_named(&fixture, CREDENTIAL).unwrap().id();
-    let provider = Provider::start(fixture.ca(), amos_answer(), String::new()).await;
+    let provider = Provider::start(fixture.ca(), amos_answer(CLIENT_ID), String::new()).await;
     let again = login(CREDENTIAL, "google_client", &[GMAIL], "gmail.googleapis.com", AMOS);
 
     let logged_in = run_present(&service, &provider, again, WRONG_PASSPHRASE).await;
 
     assert_eq!(logged_in.error(), ErrorCode::ApprovalDenied, "{logged_in:?}");
     assert_eq!(record_named(&fixture, CREDENTIAL).unwrap().id(), before);
-    assert_revoked_token(&provider, AMOS_REFRESH);
+    assert_revoked_token(&provider, AMOS_REFRESH, (CLIENT_ID, CLIENT_SECRET));
     one_event(&logs, "credential.revoked", CREDENTIAL, "INFO", &["credential", "client"]);
     assert_no_secret(&logs, &logged_in.notices);
 }
@@ -308,13 +320,13 @@ async fn a_login_that_ends_after_redemption_revokes_the_new_grant() {
     let fixture = Fixture::new().await;
     let service = fixture.ready().await;
     enroll(&service, "google_client", ProviderDefinition::shipped("google").unwrap()).await;
-    let provider = Provider::start(fixture.ca(), amos_answer(), String::new()).await;
+    let provider = Provider::start(fixture.ca(), amos_answer(CLIENT_ID), String::new()).await;
     let request = login(CREDENTIAL, "google_client", &[GMAIL], "gmail.googleapis.com", NAOMI);
 
     let logged_in = run(&service, &provider, request, Some(consented)).await;
 
     assert_eq!(logged_in.error(), ErrorCode::AccountMismatch, "{logged_in:?}");
-    assert_revoked_token(&provider, AMOS_REFRESH);
+    assert_revoked_token(&provider, AMOS_REFRESH, (CLIENT_ID, CLIENT_SECRET));
     assert!(
         logged_in.notices.contains("revoked the grant of amos@example.com"),
         "{}",

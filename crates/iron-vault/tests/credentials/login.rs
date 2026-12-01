@@ -38,6 +38,9 @@ use zeroize::Zeroizing;
 
 pub(super) const CLIENT_ID: &str = "LOGIN-CLIENT-2b7e.apps.example";
 pub(super) const CLIENT_SECRET: &str = "LOGIN-CLIENT-SECRET-81d3f0";
+/// A second client's ID and secret, so a test can tell which client a request authenticates as.
+pub(super) const OTHER_CLIENT_ID: &str = "OTHER-CLIENT-c96a.apps.example";
+pub(super) const OTHER_CLIENT_SECRET: &str = "OTHER-CLIENT-SECRET-5fa27b";
 const CODE: &str = "LOGIN-CODE-4c19a7";
 const ACCESS_TOKEN: &str = "LOGIN-ACCESS-e05b92";
 pub(super) const REFRESH_TOKEN: &str = "LOGIN-REFRESH-73fd1c";
@@ -101,13 +104,11 @@ impl Provider {
         Arc::clone(&self.clients)
     }
 
-    /// The bodies of the revocation requests the provider received, in order.
-    pub(super) fn revocations(&self) -> Vec<String> {
-        let requests = self
-            .requests()
-            .into_iter()
-            .filter(|request| request.head.starts_with("POST /revoke "));
-        requests.map(|request| String::from_utf8(request.body).unwrap()).collect()
+    /// The revocation requests the provider received, in order.
+    pub(super) fn revocations(&self) -> Vec<RecordedRequest> {
+        let mut requests = self.requests();
+        requests.retain(|request| request.head.starts_with("POST /revoke "));
+        requests
     }
 
     /// The verifier the token request carried, if one was sent, so a test can check it never reached the owner or the log.
@@ -181,11 +182,22 @@ pub(super) fn name(text: &str) -> CredentialName {
     CredentialName::try_from(text).unwrap()
 }
 
-/// Enrolls the OAuth client record `client` sealing `definition`, as `add --kind oauth-client` would.
+/// Enrolls the OAuth client record `client` sealing `definition`, as `add --kind oauth-client` would, with [`CLIENT_ID`]
+/// and [`CLIENT_SECRET`].
 pub(super) async fn enroll(service: &Arc<ServiceContext>, client: &str, definition: &str) -> RecordId {
+    enroll_as(service, client, definition, (CLIENT_ID, CLIENT_SECRET)).await
+}
+
+/// Enrolls `client` as [`enroll`] does, with the client ID `id` and the client secret `secret`.
+pub(super) async fn enroll_as(
+    service: &Arc<ServiceContext>,
+    client: &str,
+    definition: &str,
+    (id, secret): (&str, &'static str),
+) -> RecordId {
     let definition = ProviderDefinition::from_toml(definition).unwrap();
     let origins = PermittedOrigins::new(definition.endpoint_origins()).unwrap();
-    let material = OAuthClient::new(CLIENT_ID.to_owned(), SecretString::from(CLIENT_SECRET), definition).unwrap();
+    let material = OAuthClient::new(id.to_owned(), SecretString::from(secret), definition).unwrap();
     let material = CredentialMaterial::OAuthClient(Box::new(material));
     service.add_credential(name(client), material, origins).await.unwrap()
 }
@@ -397,7 +409,7 @@ pub(super) fn assert_account_record(fixture: &Fixture, credential: &str, client:
 /// looked for only in the log and the response.
 pub(super) fn assert_no_login_secret(logged_in: &LoggedIn, logs: &Captured, provider: &Provider) {
     let (text, shown) = (logs.text(), logged_in.shown());
-    let fixed = [CODE, ACCESS_TOKEN, REFRESH_TOKEN, CLIENT_SECRET].map(str::to_owned);
+    let fixed = [CODE, ACCESS_TOKEN, REFRESH_TOKEN, CLIENT_SECRET, OTHER_CLIENT_SECRET].map(str::to_owned);
     fixed
         .into_iter()
         .chain(provider.verifier())
