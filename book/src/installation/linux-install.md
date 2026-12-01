@@ -466,6 +466,10 @@ and `status` shows `reason: recovery needed`. Copy `/etc/iron-vault/config.toml`
 `sudo iron-vault list` before such an upgrade, and follow
 [Recover from an upgrade that cannot open the vault](../cookbook/breaking-upgrade.md) after it.
 
+A release may also refuse a config that an earlier one approved. Then, once the vault opens, `status` shows
+`reason: policy invalid`, and the log's `config.check-failed` says why. If it names two listeners with the same `unix_socket` or `address`, follow
+[An approved config with a shared endpoint](../reference/configuration.md#an-approved-config-with-a-shared-endpoint).
+
 ## Uninstall and purge
 
 `sudo apt remove iron-vault` stops the service, stops and disables the listener instances, and removes the program. It

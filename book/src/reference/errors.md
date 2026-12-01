@@ -33,7 +33,7 @@ when stdin is not a terminal. `export` also exits `3` when the bundle it receive
 than Ready, and `list` when it found no vault open.
 
 `config check` never reaches the service, so it has no error codes. It exits `0` for a config that parses and validates,
-`1` for one that does not (the line on stderr names the key, line and column), and `2` when the file cannot be read or is
+`1` for one that does not (stderr locates a parse fault, or lists all others), and `2` when the file cannot be read or is
 longer than 61440 bytes. A config that passes can still be refused by `config approve` with `config-invalid`, because
 only the service can check the credentials, accounts and upstream settings.
 
@@ -93,7 +93,7 @@ refusal leaves the vault files as they were, and the service Locked.
 
 | Code | Name | Meaning | What to do |
 |---|---|---|---|
-| `7` | `config-invalid` | The proposed config does not parse, does not validate, or would not activate. Nothing was reserved, and the active config is unchanged. | Fix what the message names and approve again. A common case: a route sends a credential to a host its record does not permit, which only `replace` can change. |
+| `7` | `config-invalid` | The proposed config does not parse, does not validate, or would not activate. Nothing was reserved, and the active config is unchanged. | Fix what the message names and approve again. A common case: a route sends a credential to a host its record does not permit, which only `replace` can change. If two listeners have the same `unix_socket` or `address`, give each [its own](configuration.md#listenersname). |
 | `8` | `declined` | You did not type `yes` at the summary. | Nothing was changed. |
 | `9` | `approval-denied` | The approval passphrase did not open the approver key, the key it opened is not the vault's pinned approver, or the TPM refused a TPM approver's PIN. Nothing was reserved. | Type the approval passphrase, not the vault passphrase. For a TPM approver, type its TPM approval PIN; each wrong PIN counts against the TPM's lockout, so stop after one miss. |
 | `10` | `approval-unavailable` | The service cannot run an approval now, no pinned approver can be asked on this install, the TPM signing helper refused a TPM approver for a reason other than its PIN or a lockout (the message names its status), or a `lock` cancelled the approval at its prompt. No version was reserved. | Read the message; the service may be in a state that cannot approve. Try again once `status` shows Ready, or Unavailable with `policy invalid`. |

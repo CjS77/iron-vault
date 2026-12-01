@@ -530,6 +530,10 @@ Read the release's **Breaking changes** in the changelog first. If it says the n
 from 0.3.0-alpha to 0.4.0-alpha, the service comes up with `reason: recovery needed` instead of Ready: follow
 [Recover from an upgrade that cannot open the vault](../cookbook/breaking-upgrade.md).
 
+A release may also refuse a config that an earlier one approved. Then, once the vault opens, `status` shows
+`reason: policy invalid`, and the log's `config.check-failed` says why. If it names two listeners with the same `unix_socket` or `address`, follow
+[An approved config with a shared endpoint](../reference/configuration.md#an-approved-config-with-a-shared-endpoint).
+
 ## Remove
 
 Stop the stack. The volumes, and with them the vault, stay:

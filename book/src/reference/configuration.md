@@ -181,6 +181,14 @@ caller tokens never cross a network in clear. Loopback means `127.0.0.0/8` or `:
 loopback. A Unix socket never takes TLS. Approval refuses a listener without them and names it:
 `listener public on 192.0.2.10:8443 needs tls_certificate and tls_key: plain HTTP is allowed only on loopback`.
 
+**One endpoint each.** No two listeners may have the same `unix_socket` path or the same `address`, whatever their TLS
+files or `token_header`. Validation reports every such pair by name, never with the path or address:
+`listeners desk and ops have the same unix_socket; each listener needs its own`. A repeated or trailing `/` or a `/./`
+doesn't make a path different, and neither does another spelling of the same IPv6 address. Only equal paths and
+addresses are refused. Two listeners can pass and still conflict, for example on `0.0.0.0:7878` and `127.0.0.1:7878`,
+or on two paths that reach one file through a symbolic link. If this refuses a config you approved under an earlier
+release, see [below](#an-approved-config-with-a-shared-endpoint).
+
 **Socket activation.** In a protected install, systemd opens TCP listeners and passes them to the service. Adding an
 `address` listener there also needs a systemd socket unit:
 see [Add a TCP listener](../installation/linux-install.md#add-a-tcp-listener).
@@ -214,6 +222,39 @@ One validation refusal, shown in full:
 ```text
 listener loopback token_header x-key is the credential slot of route brave, which its callers can use
 ```
+
+### An approved config with a shared endpoint
+
+An earlier release could approve a config in which two listeners have the same `unix_socket` or the same `address`.
+After an upgrade, the config check refuses that config once the vault opens, and the service becomes Unavailable:
+
+- `iron-vault status` shows `service: unavailable` and `reason: policy invalid`. `iron-vault unlock` and
+  `unlock --recovery` end with [`unlocked-unavailable`](errors.md), and after `unlock --recovery` the new vault
+  passphrase is in force. When the vault opens at startup instead, no command reports it, and `status` still shows
+  `host unlock: unlocked`.
+- The log has a `config.check-failed` record with `unavailable_reason` `policy_invalid` and `failure` `config_invalid`.
+  Its `detail` names each such pair of listeners, along with any other validation fault. After a restart, this record
+  is in the [bootstrap destination](#logging), even if the config names another.
+- No route is served. A listener that is open answers every request with `503`, with the reason `policy invalid` once
+  the check has failed. One that didn't open gives no `503`.
+
+`policy invalid` has [other causes](states.md#what-each-state-means), so read `detail` first. This fault doesn't damage
+the vault, so don't `reset` it. While the service stays Unavailable, it can approve a config without another unlock. If
+you lock or restart it, open the vault again first.
+
+1. In your own copy of the config, give each listener its own path or address. Or remove the extra ones and move their
+   callers to a listener that allows their `auth`. Point each caller's program at its listener. A new or changed
+   `address` in a protected install also needs [its socket unit](../installation/linux-install.md#add-a-tcp-listener)
+   to match. If you have no copy, start from a copy of the published config, but never edit the published file itself.
+2. Run `iron-vault config check` on it, then `iron-vault config approve`. The summary says `no active config` and lists
+   everything as added, so read every line.
+3. Run `iron-vault status`. It should show `service: ready`, with none of these listeners under `Listeners not open:`.
+   If they shared a `unix_socket` that systemd didn't pass, the one that keeps the path can be listed as
+   `socket-activation-mismatch`, and its callers can't connect. Approve the same config once more, then run `status`
+   again. For any listener it still lists, fix [the reason given](states.md#what-each-state-means).
+
+To avoid the outage, compare the `unix_socket` and `address` values in your config before you upgrade. If two match,
+approve a corrected config on the running release, then check `status` as in step 3.
 
 ## `[callers.<name>]`
 

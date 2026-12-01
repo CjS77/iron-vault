@@ -11,6 +11,10 @@ Linux package carries the same version with `~` before the pre-release tag (`0.7
   each credential, which means entering it again.
 - **A bundle exported by 0.6.0-alpha can't be imported.** To move the vault, export a new bundle after replacing its
   credentials.
+- **A config with two listeners on one `unix_socket` path or one `address` is refused, even if an earlier release
+  approved it.** After the upgrade, the service is Unavailable (`policy invalid`) once the vault opens, and serves no
+  route until you approve a corrected config. Then check `status` for a listener that didn't open; see the
+  [repair steps](book/src/reference/configuration.md#an-approved-config-with-a-shared-endpoint).
 
 ### Added
 

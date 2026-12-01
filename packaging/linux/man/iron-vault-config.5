@@ -54,10 +54,12 @@ Each caller names the listener it arrives on.
 \fBunix_socket\fR (path)
 A Unix socket, such as \fI/run/iron\-vault/proxy.sock\fR.
 Set exactly one of \fBunix_socket\fR and \fBaddress\fR.
+No other listener may have the same path.
 .TP
 \fBaddress\fR (string)
 An IP address and port, such as \fB127.0.0.1:7878\fR or \fB[::1]:7878\fR.
 A host name is refused, and so is port 0.
+No other listener may have the same address.
 In a protected install, systemd opens the socket and passes it to the service, so each address listener also needs
 an \fBiron\-vault\-listener@\fINAME\fB.socket\fR unit with the same address.
 .TP
