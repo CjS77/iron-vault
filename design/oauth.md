@@ -128,8 +128,13 @@ A wrong `rotation` fails closed. Suppose a provider that rotates is declared `ne
 No token goes anywhere it shouldn't.
 
 Every flow is authorization code with PKCE (`S256`). Every provider request sends `Accept: application/json` and
-`User-Agent: iron-vault`. A response with an `error` field is an error whatever its HTTP status, since GitHub answers
-some errors with HTTP 200. Lifetimes come from each response's `expires_in`.
+`User-Agent: iron-vault`. Lifetimes come from each response's `expires_in`.
+
+In a token or revocation answer that is valid JSON, a string `error` wins: the answer is a refusal, whatever its HTTP
+status (below 500, since a 5xx answer's body is never read), because GitHub answers some errors with HTTP 200. It wins
+even beside a wrongly typed or repeated field, or an escaped token. It doesn't win when the body is over 16 KiB, isn't
+an object or repeats `error`, or when `error` or a top-level field's name holds a lone surrogate escape (such as
+`\ud800`).
 
 **Timing.** The refresh margin is how much lifetime a token must have left to be used without a refresh. It is
 `refresh_margin_seconds` for `never`, capped at half the lifetime so a provider whose tokens live shorter than the

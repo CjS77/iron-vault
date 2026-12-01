@@ -150,8 +150,8 @@ fn checked_request(pair: &OAuthPair<'_>, refresh_token: &SecretString) -> Result
     check_provider_request(plan, definition, pair.client_record.origins().as_set())
 }
 
-/// Reads the provider's answer. An `error` field is read whatever the status, since GitHub refuses with HTTP 200; a
-/// token response counts only under a 2xx status.
+/// Reads the provider's answer. A refusal, as [`TokenResponse::parse`] reads one, counts whatever the status, since
+/// GitHub refuses with HTTP 200; issued tokens count only under a 2xx status.
 fn read(pair: &OAuthPair<'_>, response: &ProviderResponse) -> Result<NewTokens, RefreshFailure> {
     let status = response.status().as_u16();
     let parsed = TokenResponse::parse(response.body()).map_err(|error| RefreshFailure::of_response(&error, status))?;

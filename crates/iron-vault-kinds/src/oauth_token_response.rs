@@ -4,8 +4,9 @@
 //!
 //! The body is untrusted provider JSON, at most [`MAX_RESPONSE_LEN`] bytes, which the caller holds in a clearing
 //! buffer. Each token is read as a slice borrowed from that buffer and copied once, into a `SecretString`. A token the
-//! JSON escapes would have to be unescaped into serde_json's scratch buffer, which is never wiped, so it is refused as
-//! malformed; Google and GitHub write tokens in characters JSON doesn't escape. No error carries text from the body:
+//! JSON escapes would have to be unescaped into serde_json's scratch buffer, which is never wiped, so it is never
+//! accepted: the response is a refusal if its `error` makes it one, as [`TokenResponse::parse`] says, and malformed
+//! otherwise. Google and GitHub write tokens in characters JSON doesn't escape. No error carries text from the body:
 //! serde_json's own messages can quote a value, so they are dropped.
 
 use std::borrow::Cow;
@@ -64,7 +65,8 @@ pub enum TokenResponseError {
     /// The response is longer than [`MAX_RESPONSE_LEN`].
     #[error("the token response is longer than {MAX_RESPONSE_LEN} bytes")]
     TooLong,
-    /// The response is not one JSON object of the expected field types, names a field twice, or escapes a token.
+    /// The response is not one JSON object, or it gives a field it reads the wrong type, repeats one or escapes a token,
+    /// and its `error` doesn't make it [`Refused`](Self::Refused), as [`TokenResponse::parse`] says.
     #[error("the token response is not the JSON object a token endpoint sends")]
     Malformed,
     /// A required field is absent.
@@ -76,7 +78,8 @@ pub enum TokenResponseError {
     /// A token or scope breaks its field's rules.
     #[error("the token response's {0}")]
     Field(#[from] OAuthFieldError),
-    /// The response has an `error` field, whatever its HTTP status: GitHub answers some errors with HTTP 200.
+    /// The response has a string `error` that [`TokenResponse::parse`] reads, whatever its HTTP status: GitHub answers
+    /// some errors with HTTP 200.
     #[error("the provider refused the request: {0}")]
     Refused(ProviderError),
 }
@@ -92,9 +95,21 @@ struct RawTokenResponse<'a> {
     id_token: Option<&'a str>,
 }
 
+/// The response's `error` alone. It isn't an `Option`, since only a string makes a refusal, and it borrows an unescaped
+/// code instead of copying it.
+#[derive(Deserialize)]
+struct RawRefusal<'a> {
+    #[serde(borrow)]
+    error: Cow<'a, str>,
+}
+
 impl TokenResponse {
-    /// Reads a token endpoint's response body. Any `error` field makes it a [`TokenResponseError::Refused`], whatever
-    /// else the body holds.
+    /// Reads a token endpoint's response body.
+    ///
+    /// In valid JSON, a string `error` makes it a [`TokenResponseError::Refused`], even beside a field that is wrongly
+    /// typed or repeated, or a token that is escaped. The exceptions are a body that is longer than
+    /// [`MAX_RESPONSE_LEN`], isn't an object or repeats `error`, and a lone surrogate escape (such as `\ud800`) in
+    /// `error` or in the name of a top-level field, which has no UTF-8 form.
     pub fn parse(body: &[u8]) -> Result<Self, TokenResponseError> {
         if body.len() > MAX_RESPONSE_LEN {
             return Err(TokenResponseError::TooLong);
@@ -103,7 +118,7 @@ impl TokenResponse {
         if body.trim_ascii_start().first() != Some(&b'{') {
             return Err(TokenResponseError::Malformed);
         }
-        let raw: RawTokenResponse<'_> = serde_json::from_slice(body).map_err(|_| TokenResponseError::Malformed)?;
+        let raw: RawTokenResponse<'_> = serde_json::from_slice(body).map_err(|_| refused_or_malformed(body))?;
         match raw.error {
             Some(code) => Err(TokenResponseError::Refused(ProviderError::from_code(&code))),
             None => raw.into_response(),
@@ -165,6 +180,17 @@ impl RawTokenResponse<'_> {
             id_token: self.id_token.map(|token| secret(OAuthField::IdToken, token)).transpose()?,
         })
     }
+}
+
+/// Sorts a JSON object that doesn't read as a [`RawTokenResponse`]. serde_json doesn't check the UTF-8 of a string it
+/// skips, so the whole body is checked first.
+fn refused_or_malformed(body: &[u8]) -> TokenResponseError {
+    str::from_utf8(body)
+        .ok()
+        .and_then(|text| serde_json::from_str::<RawRefusal<'_>>(text).ok())
+        .map_or(TokenResponseError::Malformed, |raw| {
+            TokenResponseError::Refused(ProviderError::from_code(&raw.error))
+        })
 }
 
 fn secret(field: OAuthField, text: &str) -> Result<SecretString, OAuthFieldError> {

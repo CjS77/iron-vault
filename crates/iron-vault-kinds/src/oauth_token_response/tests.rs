@@ -74,7 +74,7 @@ fn a_github_refresh_rotates_and_grants_no_scopes() {
 }
 
 #[test]
-fn an_error_field_is_an_error_whatever_else_the_body_holds() {
+fn a_string_error_is_a_refusal_even_beside_tokens() {
     assert_eq!(
         parse(GITHUB_BAD_REFRESH).unwrap_err(),
         TokenResponseError::Refused(ProviderError::BadRefreshToken)
@@ -194,6 +194,157 @@ fn a_token_the_json_escapes_is_refused_without_echoing_it() {
     let err = parse(body).unwrap_err();
     assert_eq!(err, TokenResponseError::Malformed);
     assert!(!format!("{err} {err:?}").contains("QZJW"));
+}
+
+fn assert_refuses_the_grant(body: &str) {
+    assert_eq!(
+        parse(body).unwrap_err(),
+        TokenResponseError::Refused(ProviderError::InvalidGrant),
+        "{body}"
+    );
+}
+
+/// Asserts that the test's source kept the backslash, without which the body would test nothing.
+fn assert_escapes(body: &str) {
+    assert!(body.contains('\\'), "{body}");
+}
+
+#[test]
+fn a_string_error_beside_a_wrongly_typed_field_is_a_refusal() {
+    [
+        r#"{"error":"invalid_grant","access_token":5,"expires_in":"1"}"#,
+        r#"{"access_token":{"a":[1]},"error":"invalid_grant"}"#,
+        r#"{"error":"invalid_grant","expires_in":"3599"}"#,
+        r#"{"error":"invalid_grant","refresh_token":["1//x"]}"#,
+        r#"{"error":"invalid_grant","scope":5}"#,
+        r#"{"error":"invalid_grant","id_token":false}"#,
+    ]
+    .into_iter()
+    .for_each(assert_refuses_the_grant);
+    assert_eq!(
+        parse(r#"{"error":"","access_token":5}"#).unwrap_err(),
+        TokenResponseError::Refused(ProviderError::Unreadable)
+    );
+}
+
+#[test]
+fn an_escaped_error_code_or_name_beside_a_wrongly_typed_field_is_a_refusal() {
+    [
+        r#"{"error":"invalid\u005fgrant","access_token":5}"#,
+        r#"{"err\u006fr":"invalid_grant","access_token":5}"#,
+    ]
+    .into_iter()
+    .for_each(|body| {
+        assert_escapes(body);
+        assert_refuses_the_grant(body);
+    });
+}
+
+#[test]
+fn a_string_error_beside_an_escaped_token_is_a_refusal_without_echoing_the_token() {
+    [
+        r#"{"error":"invalid_grant","access_token":"ya29.QZJW\/x","expires_in":3599}"#,
+        r#"{"refresh_token":"1//QZJW\/x","error":"invalid_grant"}"#,
+        r#"{"id_token":"QZJW\/x","expires_in":"1","error":"invalid_grant"}"#,
+    ]
+    .into_iter()
+    .for_each(|body| {
+        assert_escapes(body);
+        assert_refuses_the_grant(body);
+        let err = parse(body).unwrap_err();
+        assert!(!format!("{err} {err:?}").contains("QZJW"));
+    });
+}
+
+#[test]
+fn a_string_error_beside_a_repeated_field_is_a_refusal_unless_error_is_the_one_repeated() {
+    [
+        r#"{"error":"invalid_grant","access_token":"ya29.x","access_token":"ya29.y","expires_in":3599}"#,
+        r#"{"expires_in":1,"expires_in":1,"error":"invalid_grant"}"#,
+    ]
+    .into_iter()
+    .for_each(assert_refuses_the_grant);
+    [
+        r#"{"error":"invalid_grant","error":"invalid_grant"}"#,
+        r#"{"error":"invalid_grant","access_token":5,"error":"invalid_grant"}"#,
+        r#"{"error":null,"error":"invalid_grant"}"#,
+    ]
+    .into_iter()
+    .for_each(|body| assert_eq!(parse(body).unwrap_err(), TokenResponseError::Malformed, "{body}"));
+}
+
+#[test]
+fn a_lone_surrogate_is_malformed_only_where_the_name_or_error_is_read() {
+    let skipped = [
+        r#"{"error":"invalid_grant","scope":"\ud800"}"#,
+        r#"{"error":"invalid_grant","access_token":"\ud800"}"#,
+        r#"{"error":"invalid_grant","access_token":{"\ud800":1}}"#,
+    ];
+    let read = [
+        r#"{"error":"\ud800"}"#,
+        r#"{"error":"\ud800","access_token":5}"#,
+        r#"{"error":"invalid_grant","\ud800":1}"#,
+    ];
+    skipped.iter().chain(&read).for_each(|body| assert_escapes(body));
+    skipped.into_iter().for_each(assert_refuses_the_grant);
+    read.into_iter()
+        .for_each(|body| assert_eq!(parse(body).unwrap_err(), TokenResponseError::Malformed, "{body}"));
+}
+
+#[test]
+fn a_wrongly_typed_body_without_one_string_error_in_a_json_object_is_malformed() {
+    [
+        r#"{"error":5,"access_token":"ya29.x"}"#,
+        r#"{"error":{"error":"invalid_grant"},"access_token":5}"#,
+        r#"{"x":{"error":"invalid_grant"},"access_token":5}"#,
+        r#"{"error":null,"access_token":5}"#,
+        r#"{"error":"invalid_grant","access_token":5"#,
+        r#"{"error":"invalid_grant","access_token":5} {}"#,
+        r#"["invalid_grant"]"#,
+        r#"["invalid_grant",5]"#,
+        r#"[{"error":"invalid_grant"}]"#,
+    ]
+    .into_iter()
+    .for_each(|body| assert_eq!(parse(body).unwrap_err(), TokenResponseError::Malformed, "{body}"));
+}
+
+#[test]
+fn a_null_error_is_read_as_no_error_in_a_well_typed_body() {
+    assert_eq!(parse(r#"{"error":null}"#).unwrap_err(), TokenResponseError::Missing("access_token"));
+    assert!(parse(r#"{"error":null,"access_token":"ya29.x","expires_in":3599}"#).is_ok());
+}
+
+#[test]
+fn an_oversized_body_is_too_long_even_with_a_string_error() {
+    let padding = " ".repeat(MAX_RESPONSE_LEN);
+    [r#"{"error":"invalid_grant"}"#, r#"{"error":"invalid_grant","access_token":5}"#]
+        .into_iter()
+        .for_each(|body| assert_eq!(parse(&format!("{body}{padding}")).unwrap_err(), TokenResponseError::TooLong));
+}
+
+#[test]
+fn invalid_utf_8_is_malformed_anywhere_once_a_field_does_not_read() {
+    let bodies: [&[u8]; 4] = [
+        b"{\"error\":\"invalid_grant\",\"scope\":\"\xff\"}",
+        b"{\"error\":\"invalid_grant\",\"access_token\":\"\xff\"}",
+        b"{\"error\":\"invalid_grant\",\"access_token\":5,\"x\":\"\xff\"}",
+        b"{\"error\":\"\xff\"}",
+    ];
+    bodies
+        .into_iter()
+        .for_each(|body| assert_eq!(TokenResponse::parse(body).unwrap_err(), TokenResponseError::Malformed));
+}
+
+/// Refusing a successful answer for bytes the service never reads could lose a rotated refresh token.
+#[test]
+fn invalid_utf_8_in_an_unread_field_changes_nothing_when_every_field_reads() {
+    assert_eq!(
+        TokenResponse::parse(b"{\"error\":\"invalid_grant\",\"x\":\"\xff\"}").unwrap_err(),
+        TokenResponseError::Refused(ProviderError::InvalidGrant)
+    );
+    let body = b"{\"access_token\":\"ya29.x\",\"expires_in\":1,\"refresh_token\":\"1//new\",\"x\":\"\xff\"}";
+    let response = TokenResponse::parse(body).unwrap();
+    assert_eq!(response.refresh_token().unwrap().expose_secret(), "1//new");
 }
 
 #[test]

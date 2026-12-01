@@ -159,8 +159,8 @@ async fn sent<F: StoreFs + Send + Sync + 'static>(
     }
 }
 
-/// Reads the provider's answer. RFC 7009 answers success with 200 and any body; an `error` field is read whatever the
-/// status, since some providers refuse with HTTP 200.
+/// Reads the provider's answer. RFC 7009 answers success with 200 and any body; a refusal, as [`TokenResponse::parse`]
+/// reads one, counts whatever the status, since some providers refuse with HTTP 200.
 fn answered(response: &ProviderResponse) -> Result<(), RevocationFailure> {
     let status = response.status();
     match TokenResponse::parse(response.body()) {
