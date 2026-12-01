@@ -400,7 +400,7 @@ async fn the_log_holds_no_typed_bytes() {
 }
 
 #[test]
-fn each_refusal_maps_to_its_code_with_a_fixed_message() {
+fn each_refusal_maps_to_its_code() {
     let cooling = MigrationRefusal::AttemptsCoolingDown(AttemptsCoolingDown { retry_after: 45 });
     let table = [
         (MigrationRefusal::Denied(OwnerRefusal::WrongSecret), ErrorCode::MigrationDenied),

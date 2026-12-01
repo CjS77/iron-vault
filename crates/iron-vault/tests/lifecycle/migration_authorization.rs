@@ -30,12 +30,12 @@ use secrecy::SecretString;
 use tokio::time::Instant;
 use zeroize::Zeroizing;
 
-/// The vault passphrase, a wrong one, and the new export passphrase an owner would choose after authorization.
 /// The result of a lock whose owner-lock file was written.
 fn locked(outcome: LockOutcome) -> LockResult {
     LockResult { outcome, persisted: true }
 }
 
+// The vault passphrase, a wrong one, and the new export passphrase an owner would choose after authorization.
 const PASSPHRASE: &str = "VAULT-correct-5d1a";
 const WRONG_PASSPHRASE: &str = "VAULT-wrong-0b77";
 const EXPORT_PASSPHRASE: &str = "EXPORT-new-8c3f";

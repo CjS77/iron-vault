@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 //! The Protected and Container profiles' host unlock at startup (specification §15; design/tpm-unlock.md, "In the service"):
-//! a good unlock handoff takes the service from Starting through Checking to Ready with no `unlock`, and every other
-//! outcome leaves it Locked with passphrase `unlock` still offered.
+//! an unlock handoff that opens the vault takes the service from Starting through Checking to Ready or Unavailable with
+//! no `unlock`. Every other outcome leaves it Locked; passphrase `unlock` is still offered when the vault is initialized,
+//! memory is locked and the passphrase attempt limit allows it.
 //!
 //! The handoff lives in a private directory under `$XDG_RUNTIME_DIR` or `$HOME`, because the `UnlockHandoff` rule
 //! refuses a sticky `/tmp` ancestor. The log buffer is shared by every test of this binary, so the tests take turns and
