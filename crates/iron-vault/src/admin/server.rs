@@ -585,8 +585,10 @@ async fn write_and_close(stream: &mut UnixStream, response: AdminResponse) -> io
 fn encoded(frame: &Frame) -> Zeroizing<Vec<u8>> {
     let mut out = Zeroizing::new(Vec::new());
     if let Err(e) = protocol::encode(frame, &mut out) {
-        // Only an oversized label or message fails, and the service writes every one itself, so this is a bug; the
-        // peer then sees the connection close.
+        // The service builds every frame, so one that does not encode is a bug. Nothing is sent in its place. For a
+        // response, the peer sees the connection close. For a prompt, the CLI is never asked, yet the handler waits
+        // for an answer until the prompt deadline passes, the CLI closes the connection or the handler cancels the
+        // prompt. For a notice, the owner misses that text and the command carries on.
         tracing::error!("cannot encode an admin frame: {e}");
         out.clear();
     }
