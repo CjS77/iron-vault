@@ -146,6 +146,29 @@ fn assert_no_secret(logs: &Captured, shown: &str) {
         });
 }
 
+/// A made-up token that [`UNREADABLE_ERROR`] carries, which must reach nothing the service shows or logs.
+const BODY_TOKEN: &str = "BODY-TOKEN-71be0c93";
+/// A revocation answer whose `error` isn't a string, with [`BODY_TOKEN`] as a field's name and as two fields' values.
+const UNREADABLE_ERROR: &str = r#"{"error":5,"BODY-TOKEN-71be0c93":1,"access_token":"BODY-TOKEN-71be0c93","x":["BODY-TOKEN-71be0c93"]}"#;
+
+/// Checks that the owner was told to revoke `account`'s grant, `credential.revoke-failed` logged `refused` under
+/// status 200 and nothing logged `credential.revoked`, and that nothing from [`UNREADABLE_ERROR`] was shown or logged.
+fn assert_told_refused(logs: &Captured, credential: &str, account: &str, shown: &str) {
+    let told = format!("the revocation failed (refused): revoke the app's access for {account}");
+    assert!(shown.contains(&told), "{shown}");
+    let own = ["credential", "client", "failure", "provider_status"];
+    let event = one_event(logs, "credential.revoke-failed", credential, "WARN", &own);
+    assert_eq!(
+        (event["failure"].as_str(), event["provider_status"].as_u64()),
+        (Some("refused"), Some(200))
+    );
+    assert!(events_for(logs, "credential.revoked", credential).is_empty());
+    assert!(UNREADABLE_ERROR.contains(BODY_TOKEN));
+    assert!(!shown.contains(BODY_TOKEN), "{shown}");
+    assert!(!logs.text().contains(BODY_TOKEN), "{}", logs.text());
+    assert_no_secret(logs, shown);
+}
+
 #[tokio::test]
 async fn rm_of_an_account_record_revokes_its_grant_after_the_removal() {
     const CREDENTIAL: &str = "gmail_rm_revoked";
@@ -196,6 +219,22 @@ async fn a_refused_revocation_still_answers_rm_with_success() {
     );
     assert!(events_for(&logs, "credential.revoked", CREDENTIAL).is_empty());
     assert_no_secret(&logs, &removed.notices);
+}
+
+#[tokio::test]
+async fn rm_answered_by_an_error_that_is_not_a_string_tells_the_owner_to_revoke() {
+    const CREDENTIAL: &str = "gmail_rm_error_number";
+    let logs = captured_logs();
+    let fixture = Fixture::new().await;
+    let service = signed_in(&fixture, CREDENTIAL).await;
+    let provider = Provider::start_revoking(fixture.ca(), String::new(), String::new(), UNREADABLE_ERROR.to_owned()).await;
+
+    let removed = rm(&service, &provider, CREDENTIAL).await;
+
+    assert!(matches!(removed.response, AdminResponse::Success), "{removed:?}");
+    assert!(record_named(&fixture, CREDENTIAL).is_none());
+    assert_revoked_token(&provider, REFRESH_TOKEN, (CLIENT_ID, CLIENT_SECRET));
+    assert_told_refused(&logs, CREDENTIAL, NAOMI, &format!("{removed:?}"));
 }
 
 #[tokio::test]
@@ -253,6 +292,22 @@ async fn a_login_to_another_account_revokes_the_old_grant_once_written() {
     assert_revoked_token(&provider, REFRESH_TOKEN, (CLIENT_ID, CLIENT_SECRET));
     one_event(&logs, "credential.revoked", CREDENTIAL, "INFO", &["credential", "client"]);
     assert_no_secret(&logs, &logged_in.notices);
+}
+
+#[tokio::test]
+async fn a_login_whose_old_grants_revocation_is_answered_by_an_error_that_is_not_a_string_tells_the_owner_to_revoke() {
+    const CREDENTIAL: &str = "gmail_changed_error_number";
+    let logs = captured_logs();
+    let fixture = Fixture::new().await;
+    let service = signed_in(&fixture, CREDENTIAL).await;
+    let provider = Provider::start_revoking(fixture.ca(), amos_answer(CLIENT_ID), String::new(), UNREADABLE_ERROR.to_owned()).await;
+    let again = login(CREDENTIAL, "google_client", &[GMAIL], "gmail.googleapis.com", AMOS);
+
+    let logged_in = run_present(&service, &provider, again, APPROVAL_PASSPHRASE).await;
+
+    assert_eq!(logged_in.result().outcome, LoginOutcome::AccountChanged, "{logged_in:?}");
+    assert_revoked_token(&provider, REFRESH_TOKEN, (CLIENT_ID, CLIENT_SECRET));
+    assert_told_refused(&logs, CREDENTIAL, NAOMI, &logged_in.shown());
 }
 
 #[tokio::test]
@@ -334,6 +389,23 @@ async fn a_login_that_ends_after_redemption_revokes_the_new_grant() {
     );
     one_event(&logs, "credential.revoked", CREDENTIAL, "INFO", &["credential", "client"]);
     assert_no_secret(&logs, &logged_in.notices);
+}
+
+#[tokio::test]
+async fn an_ended_login_answered_by_an_error_that_is_not_a_string_keeps_its_own_error_and_tells_the_owner_to_revoke() {
+    const CREDENTIAL: &str = "gmail_mismatch_error_number";
+    let logs = captured_logs();
+    let fixture = Fixture::new().await;
+    let service = fixture.ready().await;
+    enroll(&service, "google_client", ProviderDefinition::shipped("google").unwrap()).await;
+    let provider = Provider::start_revoking(fixture.ca(), amos_answer(CLIENT_ID), String::new(), UNREADABLE_ERROR.to_owned()).await;
+    let request = login(CREDENTIAL, "google_client", &[GMAIL], "gmail.googleapis.com", NAOMI);
+
+    let logged_in = run(&service, &provider, request, Some(consented)).await;
+
+    assert_eq!(logged_in.error(), ErrorCode::AccountMismatch, "{logged_in:?}");
+    assert_revoked_token(&provider, AMOS_REFRESH, (CLIENT_ID, CLIENT_SECRET));
+    assert_told_refused(&logs, CREDENTIAL, AMOS, &logged_in.shown());
 }
 
 #[tokio::test]

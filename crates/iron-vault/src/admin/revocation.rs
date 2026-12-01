@@ -10,7 +10,7 @@
 //! all the same, and `not_serving` tells the owner so with no request sent. A notice that cannot be sent is dropped
 //! too, since the command's own answer reports a closed connection.
 
-use iron_vault_kinds::{TokenResponse, TokenResponseError};
+use iron_vault_kinds::{TokenResponse, TokenResponseError, has_error_field};
 use iron_vault_policy::{ClientCredentials, ProviderRequestPlan, Revocation, check_provider_request, escaped};
 use iron_vault_store::StoreFs;
 use url::Url;
@@ -159,14 +159,16 @@ async fn sent<F: StoreFs + Send + Sync + 'static>(
     }
 }
 
-/// Reads the provider's answer. RFC 7009 answers success with 200 and any body; a refusal, as [`TokenResponse::parse`]
-/// reads one, counts whatever the status, since some providers refuse with HTTP 200.
+/// Reads the provider's answer. RFC 7009 has the client ignore the body of a 200, but design/oauth.md § Removal makes a
+/// 2xx answer with an `error` a failure, since some providers refuse with HTTP 200. A body can fail to read as a token
+/// response and still have an `error`, so [`has_error_field`] looks for one of any type but null.
 fn answered(response: &ProviderResponse) -> Result<(), RevocationFailure> {
-    let status = response.status();
-    match TokenResponse::parse(response.body()) {
-        Err(TokenResponseError::Refused(_)) => Err(RevocationFailure::Refused(status.as_u16())),
-        _ if status.is_success() => Ok(()),
-        _ => Err(RevocationFailure::Refused(status.as_u16())),
+    let (status, body) = (response.status(), response.body());
+    let refused = matches!(TokenResponse::parse(body), Err(TokenResponseError::Refused(_)));
+    if status.is_success() && !refused && !has_error_field(body) {
+        Ok(())
+    } else {
+        Err(RevocationFailure::Refused(status.as_u16()))
     }
 }
 
@@ -211,3 +213,6 @@ fn account(grant: &AbandonedGrant) -> String {
         escaped(grant.account.issuer())
     )
 }
+
+#[cfg(test)]
+mod tests;

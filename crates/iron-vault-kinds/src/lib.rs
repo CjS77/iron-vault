@@ -30,6 +30,7 @@
 mod basic_kind;
 pub mod material;
 mod oauth_account_proof;
+mod oauth_error_field;
 mod oauth_field;
 mod oauth_kind;
 mod oauth_login;
@@ -48,6 +49,7 @@ mod static_kind;
 pub use basic_kind::BasicCredentialError;
 pub use material::CredentialMaterial;
 pub use oauth_account_proof::{AccountField, AccountProofError, read_userinfo, verify_id_token};
+pub use oauth_error_field::has_error_field;
 pub use oauth_field::{MAX_SECRET_LEN, MAX_TEXT_LEN, OAuthField, OAuthFieldError};
 pub use oauth_kind::AccessToken;
 pub use oauth_login::{AuthorizationCode, LoginState, PasteError, PkceVerifier, RANDOM_LEN, consent_url};
