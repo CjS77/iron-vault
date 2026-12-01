@@ -5,9 +5,11 @@
 //! service with state and config directories of its own.
 //!
 //! A test that routes through the destination exports a source of its own, because the bundled config's listener is a
-//! socket in the source's directory and its route forwards to the source's test upstream. A completed import
-//! runs scrypt at 256 MiB twice, to open the exported identity and to seal `operational.age`, so each test here takes the
-//! turn that the binary's other full-cost tests take ([`one_at_a_time`]).
+//! socket in the source's directory and its route forwards to the source's test upstream.
+//!
+//! Each test exports its source or may be the first to use the shared one, and the export seals at the full passphrase
+//! work factor. A completed import runs scrypt at that factor twice, to open the exported identity and to seal
+//! `operational.age`. So each test takes the turn ([`one_at_a_time`]).
 
 use crate::common;
 
