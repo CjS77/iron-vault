@@ -28,9 +28,11 @@ use crate::route::RouteConfig;
 use crate::route_prefix::RoutePrefix;
 use crate::token_hash::TOKEN_DIGEST_LEN;
 
-/// A parsed config whose references resolve and whose sections cannot conflict.
+/// A parsed config that passed every check in this module.
 ///
-/// [`ValidatedConfig::try_from`] is the only constructor, so holding one proves every check in this module passed.
+/// [`ValidatedConfig::try_from`] is the only constructor, so holding one proves it. The checks catch only the conflicts
+/// they name: two listeners on an IPv4 wildcard address and a specific IPv4 address with the same port, for example,
+/// pass them but may not both open.
 /// Facts the configuration cannot know, such as which credential records exist, are checked at activation instead.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ValidatedConfig(ParsedConfig);
@@ -167,6 +169,18 @@ pub enum ValidationError {
         /// The listener's address.
         address: SocketAddr,
     },
+    /// Two listeners have the same `unix_socket` path or the same `address`.
+    ///
+    /// It holds no path or address, so neither can reach a message, a log or a `Debug` output.
+    #[error("listeners {listener} and {other} have the same {kind}; each listener needs its own")]
+    DuplicateListenerEndpoint {
+        /// The listener first in name order.
+        listener: ListenerName,
+        /// The other listener.
+        other: ListenerName,
+        /// The key they set alike: `unix_socket` or `address`.
+        kind: &'static str,
+    },
     /// A listener's caller-token header is the header a reachable route writes its credential to.
     #[error("listener {listener} token_header {header} is the credential slot of route {route}, which its callers can use")]
     TokenHeaderIsSlot {
@@ -183,8 +197,9 @@ pub enum ValidationError {
 type Check = fn(&ParsedConfig) -> Vec<ValidationError>;
 
 /// The checks in report order.
-const CHECKS: [Check; 8] = [
+const CHECKS: [Check; 9] = [
     check_listener_tls,
+    check_listener_endpoints,
     check_references,
     check_caller_limits,
     check_listener_auth,
@@ -208,7 +223,7 @@ impl TryFrom<ParsedConfig> for ValidatedConfig {
 }
 
 impl ValidatedConfig {
-    /// Listeners by name.
+    /// Listeners by name; no two have an equal `unix_socket` path or an equal `address`.
     pub fn listeners(&self) -> &BTreeMap<ListenerName, ListenerConfig> {
         self.0.listeners()
     }
@@ -285,6 +300,39 @@ fn check_listener_tls(config: &ParsedConfig) -> Vec<ValidationError> {
             })
         })
         .collect()
+}
+
+/// Checks that no two listeners have an equal `unix_socket` path or an equal `address`, whatever their TLS files and
+/// token headers
+/// ([spec §7](../../../design/iron-vault-specification.md#7-caller-authentication-and-listeners)).
+///
+/// Each caller is identified on its own listener, so every listener must be reachable. When the service binds two on one
+/// endpoint itself, at most one is: the second bind replaces the first one's Unix socket file, so a connection meets the
+/// wrong listener's callers, and a second bind to a TCP address fails. Paths are equal when their components are, so
+/// `/run//a.sock` equals `/run/a.sock`. Every pair is reported, the first listener in name order first.
+fn check_listener_endpoints(config: &ParsedConfig) -> Vec<ValidationError> {
+    let listeners: Vec<_> = config.listeners().iter().collect();
+    listeners
+        .iter()
+        .enumerate()
+        .flat_map(|(i, a)| listeners.iter().skip(i + 1).map(move |b| (*a, *b)))
+        .filter_map(|((listener, a), (other, b))| {
+            shared_endpoint(a.endpoint(), b.endpoint()).map(|kind| ValidationError::DuplicateListenerEndpoint {
+                listener: listener.clone(),
+                other: other.clone(),
+                kind,
+            })
+        })
+        .collect()
+}
+
+/// Returns the key that gives both endpoints the same path or address, or `None` when they differ.
+fn shared_endpoint(a: &Endpoint, b: &Endpoint) -> Option<&'static str> {
+    match (a, b) {
+        (Endpoint::UnixSocket(a), Endpoint::UnixSocket(b)) => (a == b).then_some("unix_socket"),
+        (Endpoint::Tcp { address: a, .. }, Endpoint::Tcp { address: b, .. }) => (a == b).then_some("address"),
+        (Endpoint::UnixSocket(_), Endpoint::Tcp { .. }) | (Endpoint::Tcp { .. }, Endpoint::UnixSocket(_)) => None,
+    }
 }
 
 /// Checks that per-caller limits are no looser than their route's limit, in rate or burst
@@ -735,6 +783,95 @@ mod tests {
         assert!(validate(&doc(&[LOOPBACK, &fx()])).is_ok());
     }
 
+    fn unix_listener(name: &str, path: &str) -> String {
+        format!("[listeners.{name}]\nunix_socket = \"{path}\"\n")
+    }
+
+    /// A TLS listener on `address` whose TLS files are its own, named after it.
+    fn tls_listener(name: &str, address: &str) -> String {
+        format!("[listeners.{name}]\naddress = \"{address}\"\ntls_certificate = \"/etc/{name}.pem\"\ntls_key = \"/etc/{name}.key\"\n")
+    }
+
+    fn duplicate(listener: &str, other: &str, kind: &'static str) -> ValidationError {
+        ValidationError::DuplicateListenerEndpoint {
+            listener: n(listener),
+            other: n(other),
+            kind,
+        }
+    }
+
+    /// Asserts neither the message nor the `Debug` output of any of `errors` holds any of `hidden`.
+    fn assert_hides(errors: &[ValidationError], hidden: &[&str]) {
+        let text = errors.iter().map(|e| format!("{e} {e:?}")).collect::<String>();
+        hidden.iter().for_each(|h| assert!(!text.contains(h), "{text}"));
+    }
+
+    #[test]
+    fn two_listeners_on_one_unix_socket_path_are_named_without_the_path() {
+        let header = format!("{}token_header = \"X-Key\"\n", unix_listener("ops", "/run/iron-vault/a.sock"));
+        let err = errors(&[&header, &unix_listener("desk", "/run/iron-vault/a.sock")]);
+        assert_eq!(err, [duplicate("desk", "ops", "unix_socket")]);
+        assert_eq!(
+            err[0].to_string(),
+            "listeners desk and ops have the same unix_socket; each listener needs its own"
+        );
+        assert_hides(&err, &["/run", "a.sock"]);
+    }
+
+    #[test]
+    fn two_listeners_on_one_address_are_named_whatever_their_tls_files() {
+        let err = errors(&[&tls_listener("ops", "10.20.0.2:7878"), &tls_listener("desk", "10.20.0.2:7878")]);
+        assert_eq!(err, [duplicate("desk", "ops", "address")]);
+        assert_eq!(
+            err[0].to_string(),
+            "listeners desk and ops have the same address; each listener needs its own"
+        );
+        assert_hides(&err, &["10.20.0.2", "7878", "/etc", ".pem", ".key"]);
+        let plain = LOOPBACK.replace(".lo]", ".plain]");
+        let err = errors(&[&tls_listener("tls", "127.0.0.1:7878"), &plain]);
+        assert_eq!(err, [duplicate("plain", "tls", "address")]);
+    }
+
+    #[test]
+    fn every_pair_of_listeners_on_one_endpoint_is_reported_in_name_order() {
+        let unix = ["c", "a", "b"].map(|name| unix_listener(name, "/run/a.sock"));
+        let tcp = ["e", "d"].map(|name| tls_listener(name, "10.20.0.2:7878"));
+        let sections: Vec<_> = unix.iter().chain(&tcp).map(String::as_str).collect();
+        let expected = [
+            duplicate("a", "b", "unix_socket"),
+            duplicate("a", "c", "unix_socket"),
+            duplicate("b", "c", "unix_socket"),
+            duplicate("d", "e", "address"),
+        ];
+        assert_eq!(errors(&sections), expected);
+    }
+
+    #[test]
+    fn endpoints_are_compared_as_parsed() {
+        let path = |other: &str| validate(&doc(&[&unix_listener("a", "/run/a.sock"), &unix_listener("b", other)]));
+        ["/run//a.sock", "/run/./a.sock", "/run/a.sock/"]
+            .iter()
+            .for_each(|same| assert_eq!(path(same).unwrap_err(), [duplicate("a", "b", "unix_socket")], "{same}"));
+        let address = |a: &str, b: &str| validate(&doc(&[&tls_listener("a", a), &tls_listener("b", b)]));
+        [("[0:0::1]:7878", "[::1]:7878"), ("[fe80::1%2]:7878", "[fe80:0::1%2]:7878")]
+            .iter()
+            .for_each(|(a, b)| assert_eq!(address(a, b).unwrap_err(), [duplicate("a", "b", "address")], "{a} {b}"));
+    }
+
+    #[test]
+    fn listeners_on_different_endpoints_validate() {
+        assert!(validate(&doc(&[LOCAL, NET, LOOPBACK, &unix_listener("ops", "/run/iron-vault/ops.sock")])).is_ok());
+        [
+            ("10.20.0.2:7878", "10.20.0.2:7879"),
+            ("10.20.0.2:7878", "10.20.0.3:7878"),
+            ("[fe80::1%2]:7878", "[fe80::1%3]:7878"),
+            ("127.0.0.1:7878", "[::ffff:127.0.0.1]:7878"),
+            ("0.0.0.0:7878", "10.20.0.2:7878"),
+        ]
+        .iter()
+        .for_each(|(a, b)| assert!(validate(&doc(&[&tls_listener("a", a), &tls_listener("b", b)])).is_ok(), "{a} {b}"));
+    }
+
     #[test]
     fn isolated_network_caller_needs_a_dedicated_address() {
         [
@@ -982,12 +1119,18 @@ mod tests {
         let first = format!("{}{limit}", token_caller("a", "local", '1', "\"fx\", \"keyed\", \"gone\""));
         let (second, third) = (token_caller("b", "local", '1', "\"fx\""), peer_caller("c", "nowhere", "code"));
         let fourth = peer_caller("d", "local", "code");
-        let err = errors(&[&listener, &fx(), &keyed, &first, &second, &third, &fourth]);
+        let (plain, shared) = (
+            "[listeners.open]\naddress = \"10.20.0.2:7878\"\n",
+            unix_listener("ops", "/run/iron-vault/proxy.sock"),
+        );
+        let err = errors(&[&listener, plain, &shared, &fx(), &keyed, &first, &second, &third, &fourth]);
         let kinds: Vec<_> = err
             .iter()
             .map(|e| format!("{e:?}").split([' ', '{']).next().unwrap().to_owned())
             .collect();
         let expected = [
+            "ListenerNeedsTls",
+            "DuplicateListenerEndpoint",
             "UnknownRoute",
             "UnknownListener",
             "CallerRateLooser",

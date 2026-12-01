@@ -39,7 +39,8 @@ pub const DEFAULT_TOKEN_HEADER: &str = "proxy-authorization";
 /// test [`plain_off_loopback`](Self::plain_off_loopback) first.
 ///
 /// Whether the callers on a listener may use `isolated-network` or `peer` authentication depends on every caller
-/// section, so [`ValidatedConfig`](crate::ValidatedConfig) checks that too.
+/// section, so [`ValidatedConfig`](crate::ValidatedConfig) checks that too. It also refuses two listeners with the same
+/// path or address; unchecked listeners may share one.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "RawListener")]
 pub struct ListenerConfig {
