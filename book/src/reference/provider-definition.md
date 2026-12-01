@@ -7,8 +7,9 @@ into the OAuth client record. After that, neither a config edit nor an edit to t
 or a token can be sent. To change a definition, enroll a new client record and sign each account in again with it.
 
 `--provider` takes a shipped name, `google` or `github-app`, or the path of a file of at most 16 KiB; a value with a `/`
-or ending in `.toml` is a path. The [OAuth recipe](../cookbook/oauth.md) uses both shipped definitions and writes one of
-its own. The design is in [oauth.md § Provider definitions](../../../design/oauth.md#provider-definitions).
+or ending in `.toml` is a path. The [OAuth recipe](../cookbook/oauth.md) uses both shipped definitions and writes two
+more, one of them for a GitHub OAuth App. The design is in
+[oauth.md § Provider definitions](../../../design/oauth.md#provider-definitions).
 
 ## Fields
 
