@@ -121,7 +121,7 @@ impl RecipientInventory {
     }
 }
 
-/// The label `init` and a recovery unlock give the `operational` recipient.
+/// The label `init`, `import` and a recovery unlock give the `operational` recipient.
 pub(crate) const OPERATIONAL_LABEL: &str = "vault passphrase";
 
 /// Returns the entry a recovery unlock enrolls for the new operational identity's `key`, so the service can name it in

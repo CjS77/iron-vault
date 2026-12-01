@@ -43,10 +43,10 @@ pub enum HostUnlockOutcome {
     /// Neither the handoff nor the unseal-failure file was there: a machine never provisioned for host unlock.
     Absent,
     /// No handoff was there, but the handoff unit left the unseal-failure file: its unseal failed, as after a `dbx`
-    /// or KEK update changes PCR 7. The file is a diagnostic only; the service waits Locked for passphrase `unlock`,
-    /// as for `Absent`.
+    /// or KEK update changes PCR 7. The file is a diagnostic only; the service goes to Locked, as for `Absent`.
     UnsealFailed,
-    /// The owner-lock file is there: an explicit `lock` stands, so the handoff and the memory guard were never reached.
+    /// An earlier `lock`, or a `reset` that stopped early, left the owner-lock file, so the handoff and the memory guard
+    /// were never reached. A failed check counts as finding the file, unless the state directory is missing.
     OwnerLocked,
     /// The handoff was there, or memory was not locked, and the vault stayed shut.
     Refused(HostUnlockRefusal),

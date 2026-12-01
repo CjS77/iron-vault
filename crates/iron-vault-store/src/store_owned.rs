@@ -51,7 +51,7 @@ pub(crate) const STATE_FILES: [OwnedStateFile; 14] = [
 ];
 
 /// The store-owned state files whose presence alone is no vault. `recovery.toml` is the record of a vault already gone,
-/// and the owner-lock file says only that the owner locked; `init` and `import` remove both. Stale temp files are not
+/// and the owner-lock file only stops host unlock at startup; `init` and `import` remove both. Stale temp files are not
 /// vault files either.
 const NOT_VAULT_FILES: [fn() -> StateFileName; 2] = [StateFileName::recovery_check_record, StateFileName::owner_lock];
 
