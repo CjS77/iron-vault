@@ -783,7 +783,7 @@ The `recipient.forget-checked` event ([forget-machine.md](forget-machine.md#audi
 
 | Event | Level | When | Fields |
 |---|---|---|---|
-| `recipient.forget-checked` | INFO when the key is not a recipient, the independence rule holds and the recovery path is verified (a check ran, no reminder due), else WARN | `forget-machine` parsed the key and ran the inventory check | `recipient`, `forget_outcome` (`forgotten` or `still_enrolled`), `recipient_role` (`still_enrolled` only), `independence` (`holds` or `broken`) and `recovery` (`verified` or `unverified`), `forgotten` only |
+| `recipient.forget-checked` | INFO when the key is not a recipient, the independence rule holds and the recovery path is verified (a check ran, no reminder due), else WARN | `forget-machine` parsed the key and ran the inventory check | `recipient`, `forget_outcome` (`forgotten` or `still_enrolled`), `recipient_role` (`still_enrolled` only), `independence` (`holds` or `broken`) and `recovery_path` (`verified` or `unverified`), `forgotten` only |
 
 **Approvers** ([approval-signers.md](approval-signers.md#audit-events); `approver add` and `approver remove` write these):
 
@@ -862,6 +862,7 @@ The fields that only one event uses, or that only audit events use:
 | `vault_passphrase` | string | Which vault passphrase opens the vault after a failed recovery unlock: `old`, `either` or `new` |
 | `inventory_damage` | string | What the recipient inventory check found: `envelope_unreadable`, `missing`, `unreadable`, `mac`, `malformed`, `unknown_role`, `other_vault`, `envelope_mismatch` or `count_mismatch` |
 | `recovery` | string | How the inventory check settled a staged recipient change: `completed` or `discarded` |
+| `recovery_path` | string | Whether the recovery path, the owner's way into the vault with a recovery key, is verified when `forget-machine` checks: `verified` (a recovery check ran and no reminder is due) or `unverified`; never a file path |
 | `recipient` | string | A recipient key's `age1…` text, which is public; for `vault.recovery-unlock`, the new operational recipient's |
 | `recipient_role` | string | A recipient role's label: `operational`, `recovery`, `added` or `host_unlock` |
 | `recipient_roles` | string | The enrolled recipients' roles, as `recipient_role` labels in a [list](#field-rules) |

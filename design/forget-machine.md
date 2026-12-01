@@ -169,7 +169,7 @@ and which part failed, and the recovery check state as `status` carries it (tags
 | `forget_outcome` | `forgotten` or `still_enrolled` |
 | `recipient_role` | the enrolled role's label, `still_enrolled` only |
 | `independence` | `holds`, or `broken`; `forgotten` only |
-| `recovery` | `verified` (a check ran and no reminder is due) or `unverified`; `forgotten` only |
+| `recovery_path` | `verified` (a check ran and no reminder is due) or `unverified`; `forgotten` only |
 
 INFO when the key is forgotten, the rule holds and the recovery path is verified; WARN otherwise. It holds no label and no secret.
 
