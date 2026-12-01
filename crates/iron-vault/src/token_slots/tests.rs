@@ -230,7 +230,7 @@ async fn invalid_grant_makes_the_slot_need_login_and_says_so_once() {
 #[tokio::test(start_paused = true)]
 async fn invalid_grant_beside_a_wrongly_typed_field_makes_the_slot_need_login() {
     let (slots, account, client) = (TokenSlots::new(), account_record(), client_record("google"));
-    let body = br#"{"error":"invalid_grant","access_token":5}"#;
+    let body = br#"{"error":"invalid_grant","access_token":["ya29.QZJW"]}"#;
     let provider = Provider::answering([Ok(ProviderResponse::of(StatusCode::BAD_REQUEST, body))]);
     let (_guard, read) = capture_here();
 
@@ -245,6 +245,7 @@ async fn invalid_grant_beside_a_wrongly_typed_field_makes_the_slot_need_login() 
     let needs_login = events.iter().find(|event| event["event"] == "credential.needs-login").unwrap();
     assert_eq!(needs_login["cause"], "refused");
     assert!(events.iter().all(|event| event["event"] != "credential.refresh-failed"), "{out}");
+    assert!(!out.contains("QZJW"), "{out}");
 }
 
 #[tokio::test(start_paused = true)]
