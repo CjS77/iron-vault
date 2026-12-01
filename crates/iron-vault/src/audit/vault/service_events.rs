@@ -85,26 +85,26 @@ impl AuditEvent for HostUnlock {
                 target: AUDIT_TARGET,
                 event = Self::NAME.as_str(),
                 host_unlock_outcome,
-                "no unlock handoff, the service stays Locked",
+                "no unlock handoff, the service goes to Locked",
             ),
             HostUnlockOutcome::UnsealFailed => tracing::warn!(
                 target: AUDIT_TARGET,
                 event = Self::NAME.as_str(),
                 host_unlock_outcome,
-                "no unlock handoff and the handoff unit's unseal failed, the service stays Locked",
+                "no unlock handoff and the handoff unit reported a failure, the service goes to Locked",
             ),
             HostUnlockOutcome::OwnerLocked => tracing::info!(
                 target: AUDIT_TARGET,
                 event = Self::NAME.as_str(),
                 host_unlock_outcome,
-                "the owner locked the service, the handoff was not opened, the service stays Locked",
+                "the owner-lock file is there or could not be checked, the handoff was not opened, the service goes to Locked",
             ),
             HostUnlockOutcome::Refused(refusal) => tracing::warn!(
                 target: AUDIT_TARGET,
                 event = Self::NAME.as_str(),
                 host_unlock_outcome,
                 refusal = refusal.label(),
-                "host unlock refused, the service stays Locked",
+                "host unlock refused, the service goes to Locked",
             ),
         }
     }

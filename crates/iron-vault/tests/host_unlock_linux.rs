@@ -126,7 +126,20 @@ async fn turn() -> (MutexGuard<'static, ()>, Captured, usize) {
     (turn, logs, before)
 }
 
-/// The one host unlock record written since `before`, checked to hold `level` and the outcome and refusal labels.
+/// The message of the host unlock record for `outcome`.
+fn message(outcome: &str) -> &'static str {
+    match outcome {
+        "unlocked" => "host unlock opened the vault",
+        "absent" => "no unlock handoff, the service goes to Locked",
+        "unseal_failed" => "no unlock handoff and the handoff unit reported a failure, the service goes to Locked",
+        "owner_locked" => "the owner-lock file is there or could not be checked, the handoff was not opened, the service goes to Locked",
+        "refused" => "host unlock refused, the service goes to Locked",
+        other => panic!("no host unlock outcome is {other}"),
+    }
+}
+
+/// The one host unlock record written since `before`, checked to hold `level`, its message, and the outcome and refusal
+/// labels.
 fn assert_one_record(logs: &Captured, before: usize, level: &str, outcome: &str, refusal: Option<&str>) {
     let records = logs.events(EVENT);
     assert_eq!(records.len(), before + 1, "{records:?}");
@@ -137,6 +150,7 @@ fn assert_one_record(logs: &Captured, before: usize, level: &str, outcome: &str,
         (record["host_unlock_outcome"].as_str(), record["refusal"].as_str()),
         (Some(outcome), refusal)
     );
+    assert_eq!(record["message"].as_str(), Some(message(outcome)));
 }
 
 fn assert_not_logged(logs: &Captured, secret: &str) {
@@ -743,6 +757,7 @@ async fn an_explicit_lock_survives_a_restart_until_a_passphrase_unlock(profile: 
     );
     let record = &logs.events(EVENT)[before + 1];
     assert_audit_record(record, "INFO", &["host_unlock_outcome"]);
+    assert_eq!(record["message"].as_str(), Some(message("owner_locked")));
     assert!(owner_lock_exists(&fixture), "host unlock never removes the file");
 
     let unlocked = service.unlock(passphrase()).await.unwrap();
