@@ -156,10 +156,9 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
     /// Reads the OAuth client record `client` from a vault opened for this read alone, while Ready, with what `name`, the
     /// account record's, holds there: nothing, or a healthy account record.
     ///
-    /// The read holds the context mutex but not the service-wide lock, so it can meet a write that does not hold the
-    /// mutex. It may then fail although the vault is sound, and need another try: a refresh of the record under `name`
-    /// can make it [`LoginClientRefusal::NotAccount`], and a refresh followed by an approver change can make it
-    /// [`LoginClientRefusal::Failed`].
+    /// The read holds the context mutex but not the service-wide lock, so it can meet a refresh or an approver change.
+    /// It may then fail with [`LoginClientRefusal::NotAccount`] or [`LoginClientRefusal::Failed`] although the vault is
+    /// sound, and need another try.
     pub async fn login_client(&self, client: &CredentialName, name: &CredentialName) -> Result<LoginClient, LoginClientRefusal> {
         let names = (client.clone(), name.clone());
         self.read_vault(move |vault| read_client(vault, &names)).await
@@ -179,18 +178,10 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
     /// Runs `read` on a vault opened for it alone, on the blocking pool, while Ready.
     ///
     /// The context mutex is held across the read. It keeps out the writes that hold it too: those of `add`, `replace`,
-    /// `rm` and `login`, and steps 2 to 6 of an approval. These hold only the service-wide lock while they write, so one
-    /// can commit during the read:
-    ///
-    /// - A refresh writes its account record to a new file, commits the manifest, then removes the old file. If the read
-    ///   already has the old manifest, it can find the old file missing and treat the account record as damaged. A
-    ///   refresh never rewrites a client record.
-    /// - An approver change replaces `approval.age`. If a refresh and then an approver change both commit after the
-    ///   manifest is read and before `approval.age` is, the two files do not match and the open fails as a partial
-    ///   restore. An approver change alone leaves them matching.
-    /// - A recipient change writes no file the open reads, so it cannot make the read fail.
-    ///
-    /// The files on disk are sound in each case, so another try can succeed.
+    /// `rm` and `login`, and steps 2 to 6 of an approval. A refresh or an approver change holds only the service-wide
+    /// lock while it writes, so it can replace or remove a file during the read. The read may then report a sound vault
+    /// or record as damaged, and need another try. A recipient change also holds only that lock, but writes no file the
+    /// open reads.
     async fn read_vault<T: Send + 'static>(
         &self,
         read: impl FnOnce(&Vault) -> Result<T, LoginClientRefusal> + Send + 'static,
