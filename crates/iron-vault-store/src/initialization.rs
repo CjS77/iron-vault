@@ -131,18 +131,9 @@ pub enum InitStateError {
         /// The underlying error kind.
         kind: io::ErrorKind,
     },
-    /// The config directory's fsync before any change failed, so nothing was changed.
-    #[error("cannot fsync the config directory: {kind}; nothing was changed, so try again later")]
-    SyncConfigDir {
-        /// The underlying error kind.
-        kind: io::ErrorKind,
-    },
-    /// The state directory's fsync before any change failed, so nothing was changed.
-    #[error("cannot fsync the state directory: {kind}; nothing was changed, so try again later")]
-    SyncStateDir {
-        /// The underlying error kind.
-        kind: io::ErrorKind,
-    },
+    /// A directory's fsync before any change failed, so nothing was changed.
+    #[error(transparent)]
+    Sync(#[from] DirSyncError),
     /// The vault is initialized, so `init` and `import` have nothing to do.
     #[error("the vault is already initialized")]
     AlreadyInitialized,
@@ -182,6 +173,33 @@ pub enum InitStateError {
         /// The underlying error kind.
         kind: io::ErrorKind,
     },
+}
+
+/// Says which directory's fsync failed before a run changed anything, so nothing was changed and the owner tries again
+/// later. `init`, `import` and `reset` share it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum DirSyncError {
+    /// The config directory's fsync failed.
+    #[error("cannot fsync the config directory: {kind}; nothing was changed, so try again later")]
+    Config {
+        /// The underlying error kind.
+        kind: io::ErrorKind,
+    },
+    /// The state directory's fsync failed.
+    #[error("cannot fsync the state directory: {kind}; nothing was changed, so try again later")]
+    State {
+        /// The underlying error kind.
+        kind: io::ErrorKind,
+    },
+}
+
+impl DirSyncError {
+    /// Returns the underlying error kind.
+    pub fn kind(self) -> io::ErrorKind {
+        match self {
+            Self::Config { kind } | Self::State { kind } => kind,
+        }
+    }
 }
 
 /// Records an unfinished run that [`begin_initialization`] or [`begin_import`] discarded, and the files the discard
@@ -268,7 +286,7 @@ pub fn begin_import(state: &StateDirLock, config: &ConfigDirLock, fs: &impl Stor
 
 fn begin(state: &StateDirLock, config: &ConfigDirLock, fs: &impl StoreFs, own: UnfinishedKind) -> Result<Option<Discarded>, BeginError> {
     let found = ensure_initializable(state, config, fs)?;
-    sync_dirs(state, config, fs)?;
+    sync_dirs(state, config, fs).map_err(InitStateError::Sync)?;
     match found {
         InitializationState::Unfinished(found) => discard(state, config, fs, (found, own)).map(Some),
         // Uninitialized: `ensure_initializable` returns no other state.
@@ -281,20 +299,18 @@ fn begin(state: &StateDirLock, config: &ConfigDirLock, fs: &impl StoreFs, own: U
     }
 }
 
-/// Fsyncs the config directory, then the state directory, before `begin` changes anything.
+/// Fsyncs the config directory, then the state directory, before `begin`, or reset's discard, changes anything.
 ///
 /// An earlier run may have unlinked a file and then failed at that directory's fsync. This run finds the file gone and
 /// skips it, so without these fsyncs nothing would make that unlink durable before a later change that depends on it: a
 /// config file's before the state removals, a vault file's before the other command's marker is removed, or that
-/// marker's before this run's marker is renamed into place. These fsyncs must succeed before the run goes on, but their
-/// success does not prove that the earlier change reached the disk: after a failed writeback, Linux can report a later
-/// fsync as a success. If either fsync fails, the run stops before any change and the owner tries again later; nothing
-/// retries it here.
-fn sync_dirs(state: &StateDirLock, config: &ConfigDirLock, fs: &impl StoreFs) -> Result<(), InitStateError> {
-    fs.sync_dir(config.dir())
-        .map_err(|e| InitStateError::SyncConfigDir { kind: e.kind() })?;
-    fs.sync_dir(state.dir())
-        .map_err(|e| InitStateError::SyncStateDir { kind: e.kind() })
+/// marker's before this run's marker is renamed into place; for reset, any file's before `reset.unfinished` is removed.
+/// These fsyncs must succeed before the run goes on, but their success does not prove that the earlier change reached
+/// the disk: after a failed writeback, Linux can report a later fsync as a success. If either fsync fails, the run stops
+/// before any change and the owner tries again later; nothing retries it here.
+pub(crate) fn sync_dirs(state: &StateDirLock, config: &ConfigDirLock, fs: &impl StoreFs) -> Result<(), DirSyncError> {
+    fs.sync_dir(config.dir()).map_err(|e| DirSyncError::Config { kind: e.kind() })?;
+    fs.sync_dir(state.dir()).map_err(|e| DirSyncError::State { kind: e.kind() })
 }
 
 fn write_marker(state: &StateDirLock, fs: &impl StoreFs, kind: UnfinishedKind) -> Result<(), InitStateError> {

@@ -7,7 +7,7 @@ use iron_vault_policy::Port;
 use secrecy::SecretString;
 
 use super::*;
-use crate::fault_fs::{FaultFs, FsOp};
+use crate::fault_fs::{FaultFs, FsCall, FsOp};
 use crate::init::initialize_at;
 use crate::test_dir::TestDir;
 use crate::test_request::HOST;
@@ -470,4 +470,85 @@ fn an_unfinished_reset_refuses_unlock_and_init() {
     );
     assert_eq!(dirs.snapshot(&fs), before);
     assert!(UnlockError::ResetUnfinished.to_string().contains("iron-vault reset"));
+}
+
+/// Initializes a vault, then fails the config directory's fsync after the discard's last config unlink, so the next
+/// discard finds every config file gone and has none of its own to fsync. Returns the failing discard's error.
+fn fail_last_config_sync(dirs: &Dirs, fs: &FaultFs) -> DiscardError {
+    let probe = dirs.fault_fs();
+    dirs.init(&probe);
+    let start = probe.trace().len();
+    dirs.discard(&probe).unwrap();
+    let in_config = |call: &FsCall| matches!(call, FsCall::RemoveFile(path) if path.parent() == Some(dirs.config_dir.path()));
+    let last_unlink = probe.trace()[start..].iter().rposition(in_config).unwrap();
+    dirs.init(fs);
+    fs.fail_call(fs.trace().len() + last_unlink + 1, io::ErrorKind::Other);
+    dirs.discard(fs).unwrap_err()
+}
+
+/// Returns the index, from `from` on, of the first call that matches `call`.
+fn first_call(fs: &FaultFs, from: usize, call: &FsCall) -> Option<usize> {
+    fs.trace()[from..].iter().position(|c| c == call).map(|i| from + i)
+}
+
+#[test]
+fn a_rerun_syncs_what_an_earlier_run_unlinked_before_it_removes_the_reset_marker() {
+    let dirs = Dirs::new("reset-rerun-sync");
+    let fs = dirs.fault_fs();
+    let error = fail_last_config_sync(&dirs, &fs);
+    assert_eq!(
+        (error.cause, error.removed.last().map(String::as_str)),
+        (
+            DiscardFailure::Io {
+                step: ResetStep::Remove,
+                file: "config.toml".to_owned(),
+                failed: WriteStep::SyncDir,
+                kind: io::ErrorKind::Other,
+            },
+            Some("config.toml")
+        )
+    );
+    assert_eq!(dirs.read(&fs), InitializationState::UnfinishedReset);
+    let rerun = fs.trace().len();
+    dirs.discard(&fs).unwrap();
+    let marker = FsCall::RemoveFile(dirs.state_dir.path().join("reset.unfinished"));
+    let config_sync = FsCall::SyncDir(dirs.config_dir.path().to_path_buf());
+    // Without the rerun's fsync, the unlink of config.toml is lost and it comes back beside no vault file.
+    fs.crash();
+    assert_eq!(dirs.names(&fs), lock_files_only());
+    assert_eq!(dirs.read(&fs), InitializationState::Uninitialized);
+    let (synced, finished) = (first_call(&fs, rerun, &config_sync), first_call(&fs, rerun, &marker));
+    assert!(
+        synced.zip(finished).is_some_and(|(synced, finished)| synced < finished),
+        "{synced:?} {finished:?}"
+    );
+}
+
+#[test]
+fn a_rerun_whose_sync_still_fails_stops_with_try_again_and_keeps_the_reset_marker() {
+    let dirs = Dirs::new("reset-rerun-sync-fails");
+    let kind = io::ErrorKind::Other;
+    [
+        (dirs.config_dir.path(), DirSyncError::Config { kind }),
+        (dirs.state_dir.path(), DirSyncError::State { kind }),
+    ]
+    .into_iter()
+    .for_each(|(dir, expected)| {
+        let probe = dirs.fault_fs();
+        fail_last_config_sync(&dirs, &probe);
+        let rerun = probe.trace().len();
+        dirs.discard(&probe).unwrap();
+        let sync = first_call(&probe, rerun, &FsCall::SyncDir(dir.to_path_buf()))
+            .unwrap_or_else(|| panic!("the rerun never fsyncs {dir:?}"))
+            - rerun;
+        let fs = dirs.fault_fs();
+        fail_last_config_sync(&dirs, &fs);
+        let before = dirs.snapshot(&fs);
+        fs.fail_call(fs.trace().len() + sync, kind);
+        let error = dirs.discard(&fs).unwrap_err();
+        assert_eq!(error, DiscardFailure::Sync(expected).into(), "{expected:?}");
+        assert!(error.to_string().ends_with("nothing was changed, so try again later"), "{error}");
+        assert_eq!(dirs.snapshot(&fs), before, "{expected:?}");
+        assert_eq!(dirs.read(&fs), InitializationState::UnfinishedReset, "{expected:?}");
+    });
 }

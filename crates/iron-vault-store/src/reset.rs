@@ -8,6 +8,7 @@
 //! one: `init`, `import`, `unlock` and startup all refuse it. The [removal order](../../../design/reset.md#removal-order):
 //!
 //! ```text
+//! config, then state directory     fsynced, so what an earlier run unlinked is durable before this run relies on it
 //! reset.unfinished written         the commit point: from here the directory reads Unfinished reset
 //! state directory, in STATE_FILES order:
 //!   manifest.age                   first, so nothing opens the vault once anything else is gone
@@ -26,12 +27,12 @@ use std::io;
 use std::path::Path;
 
 use crate::durable::{StepFailure, remove_in, replace_in};
-use crate::initialization::{Entry, classify, present_config_files};
+use crate::initialization::{Entry, classify, present_config_files, sync_dirs};
 use crate::store_owned::{CONFIG_FILES, in_removal_order, is_store_owned, is_vault_file};
 use crate::vault::is_record_file_name;
 use crate::{
-    ConfigDirLock, ConfigFileName, ErrorKindLabel, InitStateError, InitializationState, MAX_MANIFEST_LEN, ManifestError, ReadError,
-    StateDirLock, StateFileName, StoreFs, VaultId, WriteStep, read_state_file, unverified_vault_id,
+    ConfigDirLock, ConfigFileName, DirSyncError, ErrorKindLabel, InitStateError, InitializationState, MAX_MANIFEST_LEN, ManifestError,
+    ReadError, StateDirLock, StateFileName, StoreFs, VaultId, WriteStep, read_state_file, unverified_vault_id,
 };
 
 /// Records what a reset would discard, read from the directory listings without the vault identity: the store's part
@@ -162,6 +163,10 @@ pub enum DiscardFailure {
         /// The underlying error kind.
         kind: io::ErrorKind,
     },
+    /// The config or state directory's fsync before `reset.unfinished` is written failed. Nothing was written: an
+    /// interrupted reset stays Unfinished reset, and the owner tries again later.
+    #[error(transparent)]
+    Sync(#[from] DirSyncError),
     /// A file step failed. At [`ResetStep::Begin`] the vault is unchanged. At any later step `reset.unfinished` stays, and
     /// the next `reset` resumes.
     #[error("reset step {step} failed on {file} at {failed}: {kind}")]
@@ -216,7 +221,9 @@ pub struct DiscardedVault {
 /// confirmation. Nothing is written when the state directory holds no vault file, or when a store-owned name is not a
 /// regular file. Otherwise:
 ///
-/// 1. `reset.unfinished` is durably written: the commit point.
+/// 1. The config directory and then the state directory are fsynced, so that a file an earlier run unlinked before its
+///    directory fsync failed, and that this run skips, is gone for good before `reset.unfinished` is removed. Then
+///    `reset.unfinished` is durably written: the commit point.
 /// 2. The state files are removed in `STATE_FILES` order, manifest first, then their stale temporary files.
 /// 3. The config files are removed, signatures first, each unlinked and followed by the config directory's fsync, then
 ///    their stale temporary files.
@@ -225,6 +232,7 @@ pub struct DiscardedVault {
 /// Each removal skips a file already gone, so a rerun after a crash resumes where the last run stopped.
 pub fn discard_vault(state: &StateDirLock, config: &ConfigDirLock, fs: &impl StoreFs) -> Result<DiscardedVault, DiscardError> {
     let (removals, foreign) = plan(state, config, fs)?;
+    sync_dirs(state, config, fs).map_err(DiscardFailure::Sync)?;
     let marker = StateFileName::unfinished_reset();
     replace_in(fs, state.dir(), marker.as_str(), b"").map_err(failed(ResetStep::Begin, marker.as_str()))?;
     let removed = removals.iter().try_fold(Vec::new(), |mut removed, (dir, name)| {

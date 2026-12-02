@@ -123,6 +123,7 @@ fn failure_facts(cause: &DiscardFailure) -> (Option<&str>, ErrorKindLabel) {
     match cause {
         DiscardFailure::NothingToReset => (None, ErrorKindLabel::fixed("nothing_to_reset")),
         DiscardFailure::ListStateDir { kind } | DiscardFailure::ListConfigDir { kind } => (None, ErrorKindLabel::from(*kind)),
+        DiscardFailure::Sync(sync) => (None, ErrorKindLabel::from(sync.kind())),
         DiscardFailure::NotARegularFile { file } => (Some(file), ErrorKindLabel::fixed("not_a_regular_file")),
         DiscardFailure::Inspect { file, kind } | DiscardFailure::Io { file, kind, .. } => (Some(file), ErrorKindLabel::from(*kind)),
     }
@@ -343,7 +344,7 @@ fn nothing_to_reset(scope: &ResetScope) -> ResetRefusal {
 mod tests {
     use std::io::ErrorKind;
 
-    use iron_vault_store::WriteStep;
+    use iron_vault_store::{DirSyncError, WriteStep};
 
     use super::*;
     use crate::logging::tests::{capture, parse};
@@ -374,6 +375,8 @@ mod tests {
             (DiscardFailure::NothingToReset, "nothing_to_reset"),
             (DiscardFailure::ListStateDir { kind }, "permission_denied"),
             (DiscardFailure::ListConfigDir { kind }, "permission_denied"),
+            (DirSyncError::Config { kind }.into(), "permission_denied"),
+            (DirSyncError::State { kind }.into(), "permission_denied"),
         ]
         .into_iter()
         .for_each(|(cause, label)| assert_eq!(logged(cause), fields([Some("begin"), None, Some(label), None])));

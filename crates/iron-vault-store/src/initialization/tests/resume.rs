@@ -149,14 +149,11 @@ fn a_failed_fsync_before_any_change_changes_nothing_and_says_so() {
                 let base = fs.trace().len();
                 fs.fail_call(base + sync, io::ErrorKind::Other);
                 let error = dirs.begin_as(&fs, own).unwrap_err();
-                let expected = match n {
-                    0 => InitStateError::SyncConfigDir {
-                        kind: io::ErrorKind::Other,
-                    },
-                    _ => InitStateError::SyncStateDir {
-                        kind: io::ErrorKind::Other,
-                    },
-                };
+                let kind = io::ErrorKind::Other;
+                let expected = InitStateError::Sync(match n {
+                    0 => DirSyncError::Config { kind },
+                    _ => DirSyncError::State { kind },
+                });
                 assert_eq!((error.cause, error.discarded), (expected, None), "{} by {own:?}", start.0);
                 assert!(
                     fs.trace()[base..]

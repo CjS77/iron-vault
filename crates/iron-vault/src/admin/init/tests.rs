@@ -5,7 +5,7 @@
 use std::io;
 use std::time::Duration;
 
-use iron_vault_store::{InitFailure, InitStateError, StateFileName, WriteError, WriteStep};
+use iron_vault_store::{DirSyncError, InitFailure, InitStateError, StateFileName, WriteError, WriteStep};
 use tokio::io::AsyncWriteExt;
 use tokio::net::UnixStream;
 use tokio::time::timeout;
@@ -73,9 +73,9 @@ fn a_failed_write_step_is_named_by_number_and_the_key_is_dead() {
 fn a_failed_fsync_before_any_change_says_nothing_was_changed() {
     let response = failure(
         InitStep::Begin,
-        InitFailure::State(InitStateError::SyncStateDir {
+        InitFailure::State(InitStateError::Sync(DirSyncError::State {
             kind: io::ErrorKind::Other,
-        }),
+        })),
     );
     let (code, text) = message(&response);
     assert_eq!(code, ErrorCode::InitFailed);
