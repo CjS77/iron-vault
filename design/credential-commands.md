@@ -70,7 +70,9 @@ Before the dry run, `replace` and `rm` of an OAuth client record that an OAuth a
 ([oauth.md](oauth.md#client-enrollment)). The check reads every record the serving snapshot's vault loaded, an account
 record that needs login included; that vault holds every account record, because only `login` writes one, and its
 config check either serves the new record or leaves the service out of Ready. A damaged account record did not load,
-so the check cannot see which client it names.
+so the check cannot see which client it names. A `login` still waiting for the provider names no record yet, so `rm`
+can remove its client record; the login then checks its client record again under the service-wide lock, before its
+summary and at its write, and writes nothing ([oauth.md](oauth.md#login) step 6).
 
 After these checks, `replace` refuses an OAuth account record that loaded, whether it is healthy, needs login or is
 unusable. It answers `credential-invalid` before the summary, and the message says that `login` replaces the record and

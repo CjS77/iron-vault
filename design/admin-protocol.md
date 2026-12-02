@@ -783,7 +783,9 @@ The exchange, after the request, follows [oauth.md](oauth.md#login)'s steps:
    replaced record under a new record ID, and runs the config check. Once the check settles in Ready and the lock is
    released, it revokes an abandoned grant (a failed revocation is a notice, never an error), then answers. The write
    checks again that the record is the one step 6 planned. For a name that was free at step 4, a record that has
-   appeared since ends the exchange with `name-taken`.
+   appeared since ends the exchange with `name-taken`. Before step 6's summary and again at the write, the client
+   record must still be the one step 4 read, by record ID, and must load: one removed or changed since, as by an `rm`
+   while the provider answered, ends the exchange with `client-invalid` and nothing is written.
 
 Each notice restarts the CLI's [read timeout](#cli-client), so the slow steps after the paste each get the whole of it.
 
@@ -815,7 +817,7 @@ name or a fixed byte. Errors specific to `login`:
 
 | Code | When |
 |---|---|
-| `client-invalid` | the client name breaks its rule; or the client record does not exist, is damaged, is not an OAuth client record, could not be read, or changed between steps 1 and 4 |
+| `client-invalid` | the client name breaks its rule; or the client record does not exist, is damaged, is not an OAuth client record, could not be read, or changed between steps 1 and 4, or between step 4 and the write |
 | `credential-invalid` | the name, a scope or an origin breaks its rule or the client's provider definition; scopes missing where the definition requires them; the message names the rule |
 | `name-taken` | the name holds a record that is damaged or is not an OAuth account record; a login replaces only a healthy account record; or a record appeared after step 4 under a name that was free then |
 | `credential-in-use` | a login over an account record: a route that uses the name would not activate with the requested origins |
@@ -1218,7 +1220,7 @@ the message itself, and neither the code nor the message ever contains owner inp
 | `51` | `tpm-locked-out` | `config approve`, `replace`, `rm`, `recipient remove`, `approver add`, `approver remove`, `login`, `export`, `recipient add`: the TPM is in dictionary-attack lockout, or the [lockout reserve](tpm-approval-signer.md#lockout-reserve) withheld the try; the message gives the whole seconds to wait; nothing was reserved, signed or changed |
 | `52` | `machine-not-forgotten` | `forget-machine`: the key is still a recipient of the vault; the message names its role and says to run `recipient remove` with the same key; the inventory check may first have finished or discarded a staged recipient change, and nothing else was changed ([forget-machine.md](forget-machine.md#what-it-checks)) |
 | `53` | `not-implemented` | the service decodes the command but this build does not carry it out; answered before any check, notice or prompt; nothing was changed. No command answers it now that `login` is carried out |
-| `54` | `client-invalid` | `login`: the client name breaks its rule; or the client record does not exist, is damaged, is not an OAuth client record, could not be read, or changed before the code was redeemed; the message says which |
+| `54` | `client-invalid` | `login`: the client name breaks its rule; or the client record does not exist, is damaged, is not an OAuth client record, could not be read, or changed before the code was redeemed or before the write; the message says which |
 | `55` | `address-invalid` | `login`: the pasted address does not parse, is not at the redirect, or lacks exactly one `state` and one `code`; the message names the rule, never the address |
 | `56` | `state-mismatch` | `login`: the pasted address's `state` is not the one the service made; there is no second try |
 | `57` | `consent-refused` | `login`: the pasted address carries an `error`; the message is fixed and never repeats the pasted value, which is owner input |

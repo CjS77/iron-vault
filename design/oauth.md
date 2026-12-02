@@ -344,6 +344,13 @@ sequenceDiagram
      [owner presence](credential-commands.md#owner-presence). Presence comes after verification because the account
      isn't known before. If presence fails, the exchange ends and the record is left as it was.
    - Either way, a login whose verified account and client already belong to another account record is refused.
+   - Either way, the client record must still be the one read at step 4. No account record names it until the login
+     writes, so an `rm` can remove it while the provider answers, and an account record without its client record could
+     never refresh. Under the service-wide lock, before the summary of a login over a record and again on the vault the
+     write goes through, the service checks that the vault holds a client record under the client's name with the same
+     record ID, and that it loads. If not, nothing is written and the exchange ends with `client-invalid`, telling the
+     owner to run `login` again with an enrolled client. The new grant is then abandoned (step 7), but without its client
+     record no revocation request can be sent, so a notice tells the owner to revoke it at the provider.
 7. **Revocation.** A provider may revoke the whole grant when it revokes one token, so the service never revokes a
    grant that a record still uses.
    - The old grant is revoked when the login abandons it: a different account or a different client. A login again
