@@ -53,8 +53,9 @@ impl From<VaultChangeRefusal> for RefusedChange {
 /// Copies the grant of the account record `name` in `vault`; `None` when the name holds no healthy account record.
 ///
 /// The refresh token is the newest the service has: the one in the record's slot in `slots`, if it holds one, else the
-/// record's. The slot is looked up by the ID of the record in `vault`, before the write replaces it with a new ID. The
-/// caller holds the service-wide lock, so with `rotation = "always"` the slot's token cannot change before the write.
+/// record's. The slot is looked up by the ID of the record in `vault`, before the write removes it, or replaces it with a
+/// record of a new ID. The caller holds the service-wide lock, so with `rotation = "always"` the slot's token cannot
+/// change before the write.
 pub(super) fn held_grant(vault: &Vault, name: &CredentialName, slots: Option<&TokenSlots>) -> Option<AbandonedGrant> {
     let record = vault.record(name)?;
     let CredentialMaterial::OAuthAccount(held) = record.material() else {
