@@ -566,6 +566,49 @@ async fn a_never_providers_refresh_token_stays_in_memory_while_the_lock_is_busy(
     assert_eq!(event(&read(), "credential.refreshed")["level"], "WARN");
 }
 
+/// The slot's refresh token for `mail`, as `rm` or a login that abandons the grant copies it.
+fn slot_refresh_token(slots: &TokenSlots, vault: &Vault) -> Option<String> {
+    let record = vault.record(&mail()).unwrap().id();
+    slots.refresh_token(record).map(|token| token.expose_secret().to_owned())
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_slots_refresh_token_is_none_without_a_slot_and_the_rotated_one_after_a_failed_completion_write() {
+    let disk = Disk::new();
+    disk.fail_write(1);
+    let (slots, vault) = (disk.slots(), disk.open());
+    let provider = Provider::answering([rotated("ghu_first", "ghr_v2")]);
+
+    assert_eq!(slot_refresh_token(&slots, &vault), None);
+    assert_eq!(
+        acquire(&slots, &vault, "github-app", &provider).await.unwrap_err(),
+        AcquireRefusal::TokenUnavailable
+    );
+
+    assert_eq!(slot_refresh_token(&slots, &vault).as_deref(), Some("ghr_v2"));
+    assert_eq!(disk.held(), held("1//rt-v1", RefreshMarker::Set));
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_slots_refresh_token_is_copied_while_a_never_refresh_holds_the_slot() {
+    let disk = Disk::new();
+    let (slots, vault) = (disk.slots(), disk.open());
+    let body = br#"{"access_token":"ya29.first","expires_in":3600,"refresh_token":"1//rt-v2"}"#;
+    let provider = Provider::answering([Ok(ProviderResponse::of(StatusCode::OK, body)), token("ya29.second")]);
+    let _busy = Arc::clone(&disk.service_wide).try_lock_owned().unwrap();
+    assert_eq!(text(&acquire(&slots, &vault, "google", &provider).await), "ya29.first");
+    tokio::time::advance(Duration::from_secs(3600)).await;
+
+    let refreshing = acquire(&slots, &vault, "google", &provider);
+    tokio::pin!(refreshing);
+    // The second refresh is out at the provider, holding the slot's state mutex.
+    assert!(tokio::time::timeout(provider.delay / 2, &mut refreshing).await.is_err());
+    assert_eq!(provider.calls(), 2);
+
+    assert_eq!(slot_refresh_token(&slots, &vault).as_deref(), Some("1//rt-v2"));
+    assert_eq!(text(&refreshing.await), "ya29.second");
+}
+
 /// A provider that rotates: each refresh retires the token it was sent. It refuses a retired token and counts it as a
 /// replay, and can stall for ever before or after it takes its first request in.
 struct Rotating {
