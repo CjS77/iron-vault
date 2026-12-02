@@ -122,9 +122,11 @@ fn refused(refusal: VaultChangeRefusal) -> AdminResponse {
         }
         VaultChangeRefusal::Invalid(_) => ErrorCode::CredentialInvalid,
         VaultChangeRefusal::NotActive(_) => ErrorCode::CommittedNotActive,
-        // `add` alone refuses a name that exists or reports its own uncertain commit.
+        // `add` alone refuses a name that exists or reports its own uncertain commit, and `login` alone checks accounts
+        // and its client record.
         VaultChangeRefusal::NameTaken(_)
         | VaultChangeRefusal::AccountTaken { .. }
+        | VaultChangeRefusal::ClientChanged(_)
         | VaultChangeRefusal::Failed(_)
         | VaultChangeRefusal::Uncertain { .. }
         | VaultChangeRefusal::ChangeUncertain { .. } => ErrorCode::VaultWriteFailed,

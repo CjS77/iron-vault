@@ -8,7 +8,9 @@
 //! vault before the consent URL and again after the paste, and its copy is dropped in between, so no client secret is
 //! held while the owner is at the browser. The provider requests race the serving snapshot's withdrawal, so a `lock`
 //! ends them and drops the copy at once. The second read must also find the name as the first did, free or holding the
-//! same account record by ID, or nothing is sent.
+//! same account record by ID, or nothing is sent. No record names the client record while the provider answers, so an
+//! `rm` can remove it then. Under the service-wide lock, before a summary and again at the write, the login checks that
+//! the client record is still the one it read, and writes nothing without it.
 //!
 //! A name that holds a record that is damaged or not an account record answers `name-taken`. A login over an account
 //! record is written by [`again`], with owner presence when it changes the record's account or client or widens it.
@@ -580,6 +582,7 @@ fn abandons_grant(refusal: &VaultChangeRefusal) -> bool {
             | R::InUse { .. }
             | R::Invalid(_)
             | R::Failed(_)
+            | R::ClientChanged(_)
             | R::Uncertain { present: Some(false) }
     )
 }
@@ -596,6 +599,7 @@ fn write_refused(refusal: VaultChangeRefusal) -> Stop {
             );
         }
         R::AccountTaken { .. } => ErrorCode::AccountTaken,
+        R::ClientChanged(_) => ErrorCode::ClientInvalid,
         R::InUse { .. } => ErrorCode::CredentialInUse,
         R::Invalid(_) => ErrorCode::CredentialInvalid,
         R::NotActive(state) => {

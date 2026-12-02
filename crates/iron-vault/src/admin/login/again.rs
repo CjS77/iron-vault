@@ -53,6 +53,12 @@ impl<F: StoreFs + Send + Sync + 'static> Login<F> {
             }
             Err(refusal) => return Err(write_ended(refusal, tokens, &account, names, abandons)),
         };
+        // Looked at under the plan's lock, before the summary: an `rm` may have removed the client record while the
+        // provider answered, and an account record without it could never refresh.
+        if self.service.client_changed(&checked.client, checked.client_record).await {
+            let refusal = VaultChangeRefusal::ClientChanged(checked.client.clone());
+            return Err(write_ended(refusal, tokens, &account, names, abandons));
+        }
         // Looked at before presence, so the owner is never asked for a write that `account-taken` would refuse.
         if let Some(holder) = self.service.served_account_holder(&checked.name, &material) {
             return Err(write_ended(

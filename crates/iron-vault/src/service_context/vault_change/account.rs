@@ -12,7 +12,7 @@
 //! write. Either way a task of its own owns the service-wide lock and the context mutex and runs the write and the check,
 //! so a dropped caller never leaves a committed record unchecked or the service in Checking. The write goes through a
 //! fresh vault opened under that lock, and the checks before it read that same vault, so no other login can take the
-//! account, and nothing can change the record replaced, between the checks and the commit.
+//! account, and nothing can change the record replaced or remove the client record, between the checks and the commit.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -244,6 +244,24 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
         holder_of(records, name, account.client(), account.account())
     }
 
+    /// Whether the credentials the service keeps of the open vault, which `list` shows, no longer hold the client record
+    /// `client` under the record ID `record_id`, loaded; `false` when the vault is not open, so it cannot tell.
+    ///
+    /// A login over a record looks once its plan holds the service-wide lock, before the owner is shown the summary, so
+    /// no summary or presence prompt is shown for a write that would be refused; the write checks again on the vault it
+    /// goes through. These credentials, not the serving snapshot, are read because `add` lists the record it writes
+    /// without serving a new snapshot, and an `rm` holds the lock until its config check has listed the vault without
+    /// the record it removed.
+    pub async fn client_changed(&self, client: &CredentialName, record_id: RecordId) -> bool {
+        let inner = self.inner.lock().await;
+        let Some(open) = inner.open.as_ref() else {
+            return false;
+        };
+        let listed = open.record_ids.get(client) == Some(&record_id);
+        let loaded = open.credentials.iter().any(|held| &held.name == client && held.standing.loaded());
+        !(listed && loaded)
+    }
+
     /// Writes `new`, adding it or replacing the record `over` names, under `service_wide`, once the service is Ready and,
     /// when `checks` is given, still at that check generation; then runs the config check.
     async fn write_account(
@@ -411,9 +429,11 @@ fn add_account_record(locks: &ServiceLocks, fs: &impl StoreFs, identity: Arc<Vau
         durable,
         abandoned: None,
     };
-    match add_record(locks, fs, identity, record, |vault| {
+    let checked = |vault: &Vault| {
+        client_current(vault, &new.client, client)?;
         account_free(vault, &new.name, client, &verified)
-    }) {
+    };
+    match add_record(locks, fs, identity, record, checked) {
         Written::Added(record_id) => committed(record_id, true),
         Written::AddedUncertain(record_id) => committed(record_id, false),
         Written::Refused(refusal) => AccountWritten::Refused(refusal),
@@ -464,10 +484,11 @@ fn replace_account_record(
     }
 }
 
-/// Checks the record under `new`'s name is still the account record `over` names, that owner presence was shown if the
-/// change needs it, and that no other account record holds `new`'s verified account with its client. Returns the
-/// outcome.
+/// Checks the record under `new`'s name is still the account record `over` names, that `new`'s client record is still
+/// the one the login read, that owner presence was shown if the change needs it, and that no other account record holds
+/// `new`'s verified account with its client. Returns the outcome.
 fn over_checked(vault: &Vault, new: &NewAccount, over: &Over) -> Result<LoginOutcome, VaultChangeRefusal> {
+    client_current(vault, &new.client, new.account.client())?;
     let held = HeldAccount::read(vault, &new.name)
         .filter(|held| held.record_id == over.record_id)
         .ok_or_else(|| VaultChangeRefusal::Failed(format!("credential {} changed during the login", new.name)))?;
@@ -480,6 +501,17 @@ fn over_checked(vault: &Vault, new: &NewAccount, over: &Over) -> Result<LoginOut
     }
     account_free(vault, &new.name, new.account.client(), new.account.account())?;
     Ok(outcome)
+}
+
+/// Refuses unless `vault` holds the client record `client` under the record ID `record_id` the login read, loaded. An
+/// `rm` can remove it while the login waits for the provider, since no account record names it until the login writes;
+/// an account record written without it could never refresh ([oauth.md § Login](../../../../../design/oauth.md#login)
+/// step 6).
+fn client_current(vault: &Vault, client: &CredentialName, record_id: RecordId) -> Result<(), VaultChangeRefusal> {
+    match vault.record(client).is_some_and(|record| record.id() == record_id) {
+        true => Ok(()),
+        false => Err(VaultChangeRefusal::ClientChanged(client.clone())),
+    }
 }
 
 /// Refuses when an account record in `vault` other than `name` holds `verified` (by issuer and subject) with the client

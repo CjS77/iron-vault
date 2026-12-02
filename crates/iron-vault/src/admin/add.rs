@@ -211,10 +211,11 @@ fn refused(refusal: VaultChangeRefusal) -> AdminResponse {
         VaultChangeRefusal::NameTaken(_) => ErrorCode::NameTaken,
         VaultChangeRefusal::Invalid(_) => ErrorCode::CredentialInvalid,
         VaultChangeRefusal::Failed(_) | VaultChangeRefusal::Uncertain { .. } => ErrorCode::VaultWriteFailed,
-        // Only `replace` and `rm` plan a change of an existing record, and only `login` checks accounts, so `add` never
-        // gets these.
+        // Only `replace` and `rm` plan a change of an existing record, and only `login` checks accounts and its client
+        // record, so `add` never gets these.
         VaultChangeRefusal::UnknownCredential(_)
         | VaultChangeRefusal::AccountTaken { .. }
+        | VaultChangeRefusal::ClientChanged(_)
         | VaultChangeRefusal::InUse { .. }
         | VaultChangeRefusal::UsedByRoutes { .. }
         | VaultChangeRefusal::ClientInUse { .. }

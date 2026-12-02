@@ -133,12 +133,13 @@ fn refused(refusal: VaultChangeRefusal) -> AdminResponse {
             );
             return error(ErrorCode::VaultWriteFailed, message);
         }
-        // The plan refuses a name the manifest lacks, and only `login` checks accounts, so neither `NameTaken` nor
-        // `AccountTaken` can come from `replace`; each is still no success.
+        // The plan refuses a name the manifest lacks, and only `login` checks accounts and its client record, so neither
+        // `NameTaken`, `AccountTaken` nor `ClientChanged` can come from `replace`; each is still no success.
         VaultChangeRefusal::Failed(_)
         | VaultChangeRefusal::Uncertain { .. }
         | VaultChangeRefusal::NameTaken(_)
-        | VaultChangeRefusal::AccountTaken { .. } => ErrorCode::VaultWriteFailed,
+        | VaultChangeRefusal::AccountTaken { .. }
+        | VaultChangeRefusal::ClientChanged(_) => ErrorCode::VaultWriteFailed,
     };
     error(code, refusal.to_string())
 }

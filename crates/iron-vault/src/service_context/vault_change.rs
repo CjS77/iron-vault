@@ -60,6 +60,11 @@ pub enum VaultChangeRefusal {
         /// The account record that holds the account.
         holder: CredentialName,
     },
+    /// The client record a `login` signed in through is no longer in the vault under its name with the record ID the login
+    /// read, or no longer loads, so the account record would have no client record to refresh with
+    /// ([oauth.md § Login](../../../../design/oauth.md#login) step 6).
+    #[error("client record {0} was removed or changed during the login; nothing was written; run `login` again with an enrolled client")]
+    ClientChanged(CredentialName),
     /// The record `replace` or `rm` would change is the client record of the OAuth account record `account`, which needs
     /// it to refresh ([oauth.md § Client enrollment](../../../../design/oauth.md#client-enrollment)).
     #[error("credential {client} is the client record of account record {account}, which needs it to refresh")]
