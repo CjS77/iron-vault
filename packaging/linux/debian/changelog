@@ -1,3 +1,10 @@
+iron-vault (0.9.1~beta-1) unstable; urgency=medium
+
+  * `forget-machine` says the recovery check "is overdue" when its last run
+    is too old.
+
+ -- Iron Vault maintainers <noreply@example.invalid>  Wed, 02 Dec 2026 19:33:56 +0000
+
 iron-vault (0.9.0~beta-1) unstable; urgency=medium
 
   * Add the `iron-vault login` manual page, and document the OAuth client

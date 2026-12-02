@@ -3,6 +3,23 @@
 All notable changes to Iron Vault are recorded here. Versions follow [Semantic Versioning](https://semver.org/); the
 Linux package carries the same version with `~` before the pre-release tag (`0.7.0-alpha` is `0.7.0~alpha-1`).
 
+## [0.9.1-beta] - 2026-12-02
+
+### Fixed
+
+- `forget-machine` says the recovery check "is overdue" when its last run is too old; it read "the recovery check
+  overdue".
+- `scripts/build-deb.sh` with `IRON_VAULT_SKIP_LINTIAN=1` and no `lintian` installed now writes the package to
+  `target/debian/`; it exited after its checks without copying it.
+
+### Documentation
+
+- The manual and cookbook match the code: the admin-command table in service states, `reset.unfinished` and the
+  pinned approvers in files and locations, the audit log's levels and fields, the Compose and multi-user install
+  guides, and several recipes' sample output.
+- The cookbook recipes no longer carry "Checked with" stamps naming old alpha builds; sample log lines show
+  `service_version` 0.9.0-beta and log `schema_version` 2.
+
 ## [0.9.0-beta] - 2026-12-02
 
 0.7.0-alpha was never released, so this section lists every change since 0.6.0-alpha.
@@ -264,6 +281,7 @@ it again.
 - sha2: (new) => 0.10.9
 - tss-esapi: (new) => 7.7.0
 
+[0.9.1-beta]: https://github.com/CjS77/iron-vault/compare/v0.9.0-beta...v0.9.1-beta
 [0.9.0-beta]: https://github.com/CjS77/iron-vault/compare/v0.6.0-alpha...v0.9.0-beta
 [0.6.0-alpha]: https://github.com/CjS77/iron-vault/compare/v0.5.0-alpha...v0.6.0-alpha
 [0.5.0-alpha]: https://github.com/CjS77/iron-vault/compare/v0.4.0-alpha...v0.5.0-alpha

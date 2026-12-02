@@ -2,7 +2,7 @@
      writes with a dot where the tag has a hyphen (v0.7.0-alpha => iron-vault_0.7.0.alpha-1_amd64.deb). The landing
      page's download links are pinned the same way; scripts/check-site-version.sh fails until both are updated. -->
 [![Coverage Status](https://coveralls.io/repos/github/CjS77/iron-vault/badge.svg?branch=main)](https://coveralls.io/github/CjS77/iron-vault?branch=main)
-[![Release](https://img.shields.io/badge/release-v0.9.0--beta-blue)](https://github.com/CjS77/iron-vault/releases/download/v0.9.0-beta/iron-vault_0.9.0.beta-1_amd64.deb)
+[![Release](https://img.shields.io/badge/release-v0.9.1--beta-blue)](https://github.com/CjS77/iron-vault/releases/download/v0.9.1-beta/iron-vault_0.9.1.beta-1_amd64.deb)
 
 # Iron Vault
 
