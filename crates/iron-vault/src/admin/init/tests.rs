@@ -68,6 +68,26 @@ fn a_failed_write_step_is_named_by_number_and_the_key_is_dead() {
     assert!(text.ends_with(advice), "{text}");
 }
 
+/// A failed fsync before `init` changes anything says so, and to try again later.
+#[test]
+fn a_failed_fsync_before_any_change_says_nothing_was_changed() {
+    let response = failure(
+        InitStep::Begin,
+        InitFailure::State(InitStateError::SyncStateDir {
+            kind: io::ErrorKind::Other,
+        }),
+    );
+    let (code, text) = message(&response);
+    assert_eq!(code, ErrorCode::InitFailed);
+    assert!(
+        text.starts_with(
+            "init failed at step 1: cannot fsync the state directory: other error; nothing was changed, so try again \
+             later; run `iron-vault init` again"
+        ),
+        "{text}"
+    );
+}
+
 /// `init`'s failures at every step before the last say the key is dead; a failure at the last step never does,
 /// whatever its cause.
 #[test]

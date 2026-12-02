@@ -310,8 +310,12 @@ fn an_unfinished_import_is_discarded_first() {
 fn a_retry_after_a_failed_marker_fsync_makes_the_marker_durable_before_step_2() {
     let (_fixture, encoded) = source();
     let dirs = Dirs::new("import-marker-fsync");
+    let probe = dirs.fault_fs();
+    dirs.import(&probe, &encoded).unwrap();
+    // The first rename is the marker's, and the call after it is its directory fsync.
+    let marker_rename = probe.trace().iter().position(|call| call.op() == FsOp::Rename).unwrap();
     let fs = dirs.fault_fs();
-    fs.fail_first(FsOp::SyncDir, io::ErrorKind::Other);
+    fs.fail_call(fs.trace().len() + marker_rename + 1, io::ErrorKind::Other);
     let error = dirs.import(&fs, &encoded).unwrap_err();
     assert_eq!(error.step(), ImportStep::Begin);
     assert_eq!(error.cause(), &marker_failure(WriteStep::SyncDir));
@@ -470,5 +474,44 @@ fn a_fault_at_any_call_is_recoverable() {
             failed.iter().any(|step| step.number() == Some(n)),
             "no fault failed step {n}: {failed:?}"
         )
+    });
+}
+
+/// Fails each directory fsync of an import, fresh and over an unfinished one, then starts an initialization, loses
+/// power, and imports again unless the vault is already Initialized. A failure before Initialized must leave a state
+/// the initialization's `begin` starts from; a failure after it, one the initialization refuses as initialized.
+#[test]
+fn a_failed_fsync_anywhere_in_import_leaves_a_state_an_init_or_import_resumes() {
+    let (_fixture, encoded) = source();
+    let dirs = Dirs::new("import-fsync-init");
+    let fresh = |_: &FaultFs| {};
+    let unfinished = |fs: &FaultFs| {
+        fail_finish_unlink(&dirs, fs, &encoded);
+        dirs.import(fs, &encoded).unwrap_err();
+    };
+    [&fresh as &dyn Fn(&FaultFs), &unfinished].into_iter().for_each(|setup| {
+        let probe = dirs.fault_fs();
+        setup(&probe);
+        let base = probe.trace().len();
+        dirs.import(&probe, &encoded).unwrap();
+        let syncs = (base..probe.trace().len()).filter(|&i| probe.trace()[i].op() == FsOp::SyncDir);
+        syncs.for_each(|sync| {
+            let fs = dirs.fault_fs();
+            setup(&fs);
+            fs.fail_call(sync, io::ErrorKind::Other);
+            let failed = dirs.import(&fs, &encoded).err();
+            let init = crate::begin_initialization(&dirs.state, &dirs.config, &fs)
+                .map(drop)
+                .map_err(|e| e.cause);
+            match dirs.read(&fs) {
+                InitializationState::Initialized => assert_eq!(init, Err(InitStateError::AlreadyInitialized), "call {sync}"),
+                state => assert!(init.is_ok(), "call {sync} ({failed:?}) left {state:?}: {init:?}"),
+            }
+            fs.crash();
+            if dirs.read(&fs) != InitializationState::Initialized {
+                dirs.import(&fs, &encoded).unwrap_or_else(|e| panic!("call {sync}: {e}"));
+            }
+            assert_eq!(dirs.read(&fs), InitializationState::Initialized, "call {sync}");
+        });
     });
 }

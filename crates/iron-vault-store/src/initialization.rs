@@ -131,6 +131,18 @@ pub enum InitStateError {
         /// The underlying error kind.
         kind: io::ErrorKind,
     },
+    /// The config directory's fsync before any change failed, so nothing was changed.
+    #[error("cannot fsync the config directory: {kind}; nothing was changed, so try again later")]
+    SyncConfigDir {
+        /// The underlying error kind.
+        kind: io::ErrorKind,
+    },
+    /// The state directory's fsync before any change failed, so nothing was changed.
+    #[error("cannot fsync the state directory: {kind}; nothing was changed, so try again later")]
+    SyncStateDir {
+        /// The underlying error kind.
+        kind: io::ErrorKind,
+    },
     /// The vault is initialized, so `init` and `import` have nothing to do.
     #[error("the vault is already initialized")]
     AlreadyInitialized,
@@ -233,6 +245,9 @@ pub fn ensure_initializable(
 
 /// Starts an initialization: step 1 of the write order, plus the discard of an earlier unfinished run of either kind.
 ///
+/// - On Uninitialized or Unfinished, it first fsyncs the config directory and then the state directory, so that a file
+///   an earlier run unlinked before its directory fsync failed is gone for good before anything here depends on it. If
+///   either fsync fails, it stops with nothing changed.
 /// - On Uninitialized, it durably removes a leftover `recovery.toml`, so the new vault does not inherit the old vault's
 ///   `last_checked`, and a stale owner-lock file, so the new vault can host-unlock. Then it durably writes an empty
 ///   `init.unfinished` and returns `None`. These removals are not audit events, so they are not reported.
@@ -252,7 +267,9 @@ pub fn begin_import(state: &StateDirLock, config: &ConfigDirLock, fs: &impl Stor
 }
 
 fn begin(state: &StateDirLock, config: &ConfigDirLock, fs: &impl StoreFs, own: UnfinishedKind) -> Result<Option<Discarded>, BeginError> {
-    match ensure_initializable(state, config, fs)? {
+    let found = ensure_initializable(state, config, fs)?;
+    sync_dirs(state, config, fs)?;
+    match found {
         InitializationState::Unfinished(found) => discard(state, config, fs, (found, own)).map(Some),
         // Uninitialized: `ensure_initializable` returns no other state.
         _ => remove_recovery_check(state, fs)
@@ -262,6 +279,22 @@ fn begin(state: &StateDirLock, config: &ConfigDirLock, fs: &impl StoreFs, own: U
             .map(|()| None)
             .map_err(Into::into),
     }
+}
+
+/// Fsyncs the config directory, then the state directory, before `begin` changes anything.
+///
+/// An earlier run may have unlinked a file and then failed at that directory's fsync. This run finds the file gone and
+/// skips it, so without these fsyncs nothing would make that unlink durable before a later change that depends on it: a
+/// config file's before the state removals, a vault file's before the other command's marker is removed, or that
+/// marker's before this run's marker is renamed into place. These fsyncs must succeed before the run goes on, but their
+/// success does not prove that the earlier change reached the disk: after a failed writeback, Linux can report a later
+/// fsync as a success. If either fsync fails, the run stops before any change and the owner tries again later; nothing
+/// retries it here.
+fn sync_dirs(state: &StateDirLock, config: &ConfigDirLock, fs: &impl StoreFs) -> Result<(), InitStateError> {
+    fs.sync_dir(config.dir())
+        .map_err(|e| InitStateError::SyncConfigDir { kind: e.kind() })?;
+    fs.sync_dir(state.dir())
+        .map_err(|e| InitStateError::SyncStateDir { kind: e.kind() })
 }
 
 fn write_marker(state: &StateDirLock, fs: &impl StoreFs, kind: UnfinishedKind) -> Result<(), InitStateError> {

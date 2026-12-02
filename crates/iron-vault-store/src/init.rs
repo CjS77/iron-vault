@@ -7,7 +7,8 @@
 //! [§16](../../../design/iron-vault-specification.md#16-administration-recovery-and-migration)).
 //!
 //! [`crate::InitializationState`] and the `init.unfinished` marker live in `initialization`; this module runs the steps
-//! between writing the marker and removing it. Each numbered step is durable before the next starts. Right after a
+//! between writing the marker and removing it. Each numbered step's fsyncs succeed before the next starts, and a failed
+//! one stops the run; the next run fsyncs both directories before it changes anything. Right after a
 //! failure at steps 2 to 9 the vault reads Unfinished, with three exceptions. After
 //! [`InitStateError::FinishUncertain`] it reads Initialized, but may read Unfinished after power loss. If step 9's
 //! unlink fails and `init.unfinished` is not there, it can read Initialized. If a failed step 8 leaves

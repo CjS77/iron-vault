@@ -21,7 +21,8 @@
 //! ```
 //!
 //! [`crate::begin_import`] and [`crate::finish_import`] write and remove the marker; this module runs the steps between.
-//! Each step is durable before the next starts. Right after a failure at steps 2 to 10 the vault reads Unfinished, with
+//! Each step's fsyncs succeed before the next starts, and a failed one stops the run; the next run fsyncs both
+//! directories before it changes anything. Right after a failure at steps 2 to 10 the vault reads Unfinished, with
 //! two exceptions. After [`InitStateError::ImportFinishUncertain`] it reads Initialized, but may read Unfinished after
 //! power loss. If step 10's unlink fails and `import.unfinished` is not there, it can read Initialized. A failed
 //! discard or first marker write can leave Uninitialized or Unfinished. The next `import` or `init` discards an

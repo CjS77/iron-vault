@@ -41,14 +41,14 @@ impl Dirs {
     }
 
     /// Builds the directory a crash leaves in the middle of `kind`'s run.
-    fn crashed(&self, fs: &impl StoreFs, kind: UnfinishedKind) {
+    pub(super) fn crashed(&self, fs: &impl StoreFs, kind: UnfinishedKind) {
         match kind {
             INIT => self.crashed_after(fs, PUBLISHED),
             IMPORT => self.crashed_import(fs),
         }
     }
 
-    fn begin_as(&self, fs: &impl StoreFs, own: UnfinishedKind) -> Result<Option<Discarded>, BeginError> {
+    pub(super) fn begin_as(&self, fs: &impl StoreFs, own: UnfinishedKind) -> Result<Option<Discarded>, BeginError> {
         match own {
             INIT => begin_initialization(&self.state, &self.config, fs),
             IMPORT => begin_import(&self.state, &self.config, fs),
@@ -56,7 +56,7 @@ impl Dirs {
     }
 
     /// Asserts that only `own`'s marker and the lock files are left.
-    fn assert_only_marker(&self, fs: &impl StoreFs, own: UnfinishedKind, context: &str) {
+    pub(super) fn assert_only_marker(&self, fs: &impl StoreFs, own: UnfinishedKind, context: &str) {
         let mut expected = [own.marker().to_string(), "lock".to_owned()];
         expected.sort();
         assert_eq!(self.state_names(fs), expected, "{context}");
