@@ -61,11 +61,14 @@ pub enum RecoveryUnlockRefusal {
     /// The system clock is outside the range the vault can record.
     #[error("the system clock is outside the years 1970 to 9999")]
     ClockUnusable,
-    /// Too many wrong recovery keys, so no key is judged until the cooldown ends.
-    #[error("too many wrong recovery keys; try again in {} seconds", .0.retry_after)]
+    /// Too many keys in a row could not be shown to open this vault, so no key is judged until the cooldown ends. The
+    /// message names no cause: damage can lead here as well as wrong keys.
+    #[error("too many recovery keys in a row could not be shown to open this vault; try again in {} seconds", .0.retry_after)]
     RateLimited(AttemptsCoolingDown),
-    /// The key was judged and does not open this vault; counted by the recovery key attempt limit.
-    #[error("the recovery key does not open this vault")]
+    /// The key was judged and could not be shown to open this vault; counted by the recovery key attempt limit. A wrong
+    /// key causes this, and so can damage to its stanza in `identity.age` or to `manifest.age`, which the check cannot
+    /// tell apart, so the message claims neither.
+    #[error("the recovery key could not be shown to open this vault")]
     KeyRejected(RecoveryCheckError),
     /// The key opens this vault but is not enrolled as a `recovery` recipient.
     #[error("the key opens this vault but is not one of its recovery keys")]
@@ -73,8 +76,9 @@ pub enum RecoveryUnlockRefusal {
     /// A file the open needs could not be read or is malformed, so the key was not judged.
     #[error("the vault could not be opened: {0}")]
     Unavailable(RecoveryCheckError),
-    /// The inventory check found the recipient inventory missing or damaged; nothing was written.
-    #[error("{0}")]
+    /// The inventory check found the recipient inventory missing or damaged; nothing was written. The key had already
+    /// opened the vault, so the message says so, and another recovery key would meet the same damage.
+    #[error("the key opens this vault, but {0}, so the other recipients could not be kept; nothing was changed")]
     InventoryDamaged(InventoryDamage),
     /// The inventory check could not finish or discard a staged recipient change.
     #[error("the inventory check could not settle a staged recipient change: {0}; {RETRY}")]
@@ -233,8 +237,9 @@ impl NewPassphrase {
     }
 }
 
-/// Runs steps 1 to 5 under the lock and logs how they ended. Only a judged key that does not open the vault counts
-/// against the recovery key attempt limit.
+/// Runs steps 1 to 5 under the lock and logs how they ended. Only a judged key that could not be shown to open the
+/// vault counts against the recovery key attempt limit, whether a wrong key or damage caused it: the check cannot tell
+/// them apart, and a file it could not use leaves the key unjudged, so that does not count.
 fn recover(
     locks: &ServiceLocks,
     fs: &impl StoreFs,

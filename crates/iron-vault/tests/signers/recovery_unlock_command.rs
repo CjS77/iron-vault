@@ -9,6 +9,7 @@
 use crate::common;
 
 use std::fs;
+use std::path::Path;
 use std::sync::Arc;
 
 use common::approval_harness::{Exchanged, assert_audit_record, captured_logs, converse, send, serve_admin};
@@ -22,6 +23,8 @@ use tokio::net::UnixStream;
 
 const NEW_PASSPHRASE: &str = "COMMAND-new-vault-passphrase-58e1";
 const PROMPTS: [&str; 3] = ["Recovery key", "New vault passphrase", "Repeat the new vault passphrase"];
+/// Error 14's message for a judged key: it says neither that the key is wrong nor that a file is damaged.
+const NOT_SHOWN_TO_OPEN: &str = "the recovery key could not be shown to open this vault";
 
 /// Sends `unlock --recovery` and answers its prompts with `answers`.
 async fn recovery_unlock(service: &Arc<ServiceContext>, answers: &[&str]) -> Exchanged {
@@ -146,7 +149,7 @@ async fn text_that_is_no_key_ends_before_the_passphrase_prompts_is_logged_and_ne
     )
     .await;
 
-    assert_eq!(refused(&after).1, "the recovery key does not open this vault");
+    assert_eq!(refused(&after).1, NOT_SHOWN_TO_OPEN);
     let invalid = logs
         .events("vault.recovery-unlock-refused")
         .into_iter()
@@ -212,4 +215,89 @@ async fn a_foreign_file_beside_the_manifest_is_logged_once_per_recovery_unlock()
         .collect();
     assert_eq!(records.len(), 1, "{records:?}");
     assert_audit_record(&records[0], "WARN", &["file"]);
+}
+
+/// Flips the last byte of `path` and returns the bytes it held.
+fn damage(path: &Path) -> Vec<u8> {
+    let good = fs::read(path).unwrap();
+    let mut damaged = good.clone();
+    *damaged.last_mut().unwrap() ^= 1;
+    fs::write(path, damaged).unwrap();
+    good
+}
+
+/// The recovery key attempt limit still allows a try.
+async fn not_counted(service: &Arc<ServiceContext>) {
+    assert!(service.recovery_attempt_limiter().await.check(tokio::time::Instant::now()).is_ok());
+}
+
+#[tokio::test]
+async fn a_damaged_manifest_refuses_the_right_key_without_calling_it_wrong_and_counts() {
+    let fixture = Fixture::new();
+    let (service, key) = locked(&fixture).await;
+    let answers = [key.as_str(), NEW_PASSPHRASE, NEW_PASSPHRASE];
+    let good = damage(&fixture.path("state/manifest.age"));
+
+    // The check cannot tell this damage from a wrong key, so it counts as one: the sixth try is refused before its prompt.
+    for _ in 0..5 {
+        let exchanged = refused_unchanged(&fixture, &service, &answers, ErrorCode::UnlockDenied).await;
+        assert_eq!(refused(&exchanged).1, NOT_SHOWN_TO_OPEN);
+    }
+    let limited = refused_unchanged(&fixture, &service, &[], ErrorCode::UnlockRateLimited).await;
+
+    assert_eq!(
+        refused(&limited).1,
+        "too many recovery keys in a row could not be shown to open this vault; try again in 30 seconds"
+    );
+    fs::write(fixture.path("state/manifest.age"), good).unwrap();
+    service.recovery_attempt_limiter().await.record_success();
+    let unlocked = recovery_unlock(&service, &answers).await;
+    assert!(matches!(unlocked.response, AdminResponse::RecoveryUnlock { .. }), "{unlocked:?}");
+}
+
+#[tokio::test]
+async fn a_malformed_identity_envelope_leaves_the_key_unjudged_names_the_file_and_never_counts() {
+    let fixture = Fixture::new();
+    let (service, key) = locked(&fixture).await;
+    let answers = [key.as_str(), NEW_PASSPHRASE, NEW_PASSPHRASE];
+    let envelope = fixture.path("state/identity.age");
+    let good = fs::read(&envelope).unwrap();
+    fs::write(&envelope, [good.as_slice(), b"x"].concat()).unwrap();
+
+    for _ in 0..6 {
+        let exchanged = refused_unchanged(&fixture, &service, &answers, ErrorCode::UnlockFailed).await;
+        let message = refused(&exchanged).1;
+        assert!(message.contains("identity.age"), "{message}");
+        assert!(!message.contains("could not be shown to open"), "{message}");
+    }
+
+    not_counted(&service).await;
+    fs::write(&envelope, good).unwrap();
+    let unlocked = recovery_unlock(&service, &answers).await;
+    assert!(matches!(unlocked.response, AdminResponse::RecoveryUnlock { .. }), "{unlocked:?}");
+}
+
+#[tokio::test]
+async fn a_damaged_inventory_says_the_key_opens_the_vault_and_never_counts() {
+    let logs = captured_logs();
+    let fixture = Fixture::new();
+    let (service, key) = locked(&fixture).await;
+    let answers = [key.as_str(), NEW_PASSPHRASE, NEW_PASSPHRASE];
+    let inventory = fixture.path("state/recipients.age");
+    let good = fs::read(&inventory).unwrap();
+    fs::remove_file(&inventory).unwrap();
+
+    for _ in 0..6 {
+        let exchanged = refused_unchanged(&fixture, &service, &answers, ErrorCode::RecipientInventoryDamaged).await;
+        assert_eq!(
+            refused(&exchanged).1,
+            "the key opens this vault, but recipients.age is missing, so the other recipients could not be kept; nothing was changed"
+        );
+    }
+
+    not_counted(&service).await;
+    assert!(logs.has_field("vault.recovery-unlock-refused", "inventory_damage", "missing"));
+    fs::write(&inventory, good).unwrap();
+    let unlocked = recovery_unlock(&service, &answers).await;
+    assert!(matches!(unlocked.response, AdminResponse::RecoveryUnlock { .. }), "{unlocked:?}");
 }

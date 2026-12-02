@@ -132,8 +132,8 @@ pub fn unwrap_verified_identity(
 }
 
 impl RecoveryCheckError {
-    /// Returns `true` if and only if the key was judged and found not to open the vault: `false` when the check could
-    /// not run.
+    /// Returns `true` if and only if the key was judged and could not be shown to open the vault: `false` when the
+    /// check could not run. A wrong key, and damage to the key's own stanza or to the manifest, both return `true`.
     pub fn is_key_rejected(&self) -> bool {
         matches!(self, Self::NotARecipient | Self::IdentityNotGenuine)
     }

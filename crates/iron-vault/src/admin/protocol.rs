@@ -882,8 +882,8 @@ pub enum ErrorCode {
     /// The command is not allowed in the service's current state; the message names the state. `export` needs Ready and
     /// `import` needs Locked.
     WrongState = 13,
-    /// `unlock`: the vault passphrase was wrong. `recovery unlock`: the recovery key does not open this vault, or is
-    /// not one of its recovery keys.
+    /// `unlock`: the vault passphrase was wrong. `recovery unlock`: the recovery key could not be shown to open this
+    /// vault, which damage to a vault file can also cause, or it opens the vault but is not one of its recovery keys.
     UnlockDenied = 14,
     /// `unlock`, `recovery unlock`: the vault did not open, for a reason other than the passphrase or key, or a
     /// recovery unlock's write step failed and the message says which vault passphrase opens the vault now; the service
@@ -958,8 +958,8 @@ pub enum ErrorCode {
     /// before any prompt, and the message gives the whole seconds to wait; nothing was exported or rewrapped.
     MigrationRateLimited = 33,
     /// `unlock`: too many wrong vault passphrases, here or in migration authorization, so no prompt was sent.
-    /// `recovery unlock`: too many wrong recovery keys, which have an attempt limit of their own. The message gives the
-    /// whole seconds to wait, and the service stays Locked.
+    /// `recovery unlock`: too many recovery keys in a row could not be shown to open this vault, under an attempt limit
+    /// of their own. The message gives the whole seconds to wait, and the service stays Locked.
     UnlockRateLimited = 34,
     /// `recipient add`, `recipient remove`, `forget-machine`: the key is not an `age1...` X25519 recipient key, or the
     /// label of `recipient add` breaks its rule; the message names the rule.
