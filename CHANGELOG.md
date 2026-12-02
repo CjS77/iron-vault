@@ -3,7 +3,9 @@
 All notable changes to Iron Vault are recorded here. Versions follow [Semantic Versioning](https://semver.org/); the
 Linux package carries the same version with `~` before the pre-release tag (`0.7.0-alpha` is `0.7.0~alpha-1`).
 
-## [0.7.0-alpha] - 2026-11-25
+## [0.9.0-beta] - 2026-12-02
+
+0.7.0-alpha was never released, so this section lists every change since 0.6.0-alpha.
 
 ### Breaking changes
 
@@ -39,14 +41,78 @@ Linux package carries the same version with `~` before the pre-release tag (`0.7
 - `iron-vault login` manual page and [OAuth recipe](book/src/cookbook/oauth.md); the
   [provider definition reference](book/src/reference/provider-definition.md); and a
   [v1 acceptance index](design/v1-acceptance.md) that maps each OAuth release check to its tests.
+- **Recovery unlock.** `unlock --recovery` opens a Locked vault with the recovery key when the vault passphrase is
+  forgotten, and sets a new vault passphrase in the same step, so the forgotten one no longer opens it. Recovery keys
+  that fail have an attempt limit of their own. See the
+  [recipe](book/src/cookbook/recovery-key.md#5-if-you-forget-the-vault-passphrase).
+- **Open listeners in `status`.** `status` lists each open request listener with its TCP address and whether it uses
+  TLS, or its Unix socket path. The values come from the open sockets, not the config.
+- **TPM approver in Docker Compose.** The Container profile offers `approver add --kind tpm` while the host's TPM
+  signing helper socket exists. `compose.yaml` bind-mounts the host's `/run/iron-vault-tpm` read-only, and the host
+  files create that directory at every boot and give the helper its account. A stack set up before this release needs
+  the [upgrade steps](book/src/installation/compose-install.md) in the Compose guide.
+- **Ubuntu 26.04.** TPM unlock is supported on Ubuntu 26.04 LTS and allowed on 24.04 LTS, where the provisioning helper
+  prints a notice; it stops on any other release. The release `.deb` is built on 24.04, and CI checks that it installs
+  on both.
+- `credential.change-authorized`: `replace` and `rm` log the vault change summary the owner was shown, once owner
+  presence succeeds and before the write.
+- The landing page's install section leads with the `.deb` download, and CI checks that the site and the README name the
+  current release.
 
 ### Changed
 
-- `rm` and `replace` refuse an OAuth client record that an account record names.
+- `rm` and `replace` refuse an OAuth client record that an account record names, and `replace` refuses an OAuth
+  account record: use `login` to change its grant, or `rm` to revoke it.
 - The log schema version is 2; the config's `schema_version` is still 1. In `vault.initialized` and
   `migration.imported`, the role list is `recipient_roles` instead of `recipients`, which is now always a number. Audit
   events write the host unlock role as `host_unlock` instead of `host-unlock`. In `recipient.forget-checked`,
-  `recovery_path` replaces `recovery`, with the same values, `verified` and `unverified`.
+  `recovery_path` replaces `recovery`, with the same values, `verified` and `unverified`. In `credential.login`,
+  `outcome` is now `login_outcome`, with the labels `added`, `same_account`, `account_changed` and `widened`. In
+  `credential.login-refused`, `reason` is now `refusal`.
+- `add` refuses a wildcard origin, such as `*.compute.amazonaws.com`, whose matches the Public Suffix List treats as
+  public suffixes.
+- `add` and `replace` refuse a credential whose record would be too large to load again, with `credential-invalid`, and
+  write nothing.
+- A static key or OAuth access token that is not ASCII, in a header slot, now gets `503` with `credential_unusable`
+  instead of `500` and a `request.defect` event.
+- Rate limit buckets start when the service becomes Ready, so a route can't serve a burst built up during the config
+  check.
+- `status` no longer reports memory protection as unsupported.
+- The non-Linux command stubs and platform gates are removed.
+- `recipient add` and `forget-machine` answer `wrong-state` outside Ready before they read their arguments. The
+  `recipient remove` summary says `authorize with: any pinned approver`.
+- `approver add --kind tpm` answers `approver-kind-unavailable` (44), not `vault-write-failed`, when the TPM helper
+  returns an unusable key.
+- After every configure, the Linux package tells you to run `status` instead of guessing whether the service is Locked.
+
+### Fixed
+
+- The service reads `/etc/passwd` at each activation, so a peer account created after it started can be approved
+  without a restart, and a deleted account no longer resolves to its old uid.
+- A config approval's writes, the TPM key blob reads and the listener rebuild on entry to Ready run off the runtime
+  thread, so requests, `ping` and `status` keep answering meanwhile.
+- `add`, approver changes and recipient changes hold the service-wide lock until their write and audit events end, so
+  a dropped caller or a shutdown no longer loses an event or leaves the old state in memory.
+- `lock` and `reset` can cancel the confirmation prompt of `recipient add --recovery`.
+- OAuth: a login is refused if its account record changed while the browser was open, and checks its client record
+  again under the service-wide lock. `rm`, and a login that abandons a grant, revoke the newest refresh token after a
+  rotation write failed. A `2xx` revocation answer with an unusable `error` field or a broken JSON object counts as a
+  failure. Login errors no longer copy values from the provider's response.
+- A query slot's secret is kept out of the URL used to rewrite `Location`, and out of `Debug` output.
+- The service refuses an unlock handoff that is not the file its path check saw.
+- A TCP listener adopted from systemd is kept when only its TLS files or token header change. A listener at a 107- or
+  108-byte Unix socket path can be rebuilt.
+- `init`, `import` and `reset` sync both directories before they change anything and clear their own leftover temp
+  files. A failed `init` removes the staged approval before the pending config. `import` puts its config copy in place
+  with a rename.
+- `reset` asks for the state directory's path when the vault ID can't be read, instead of failing.
+- The recovery key advice after a failed `init` or `import` keeps the key after any failure at the last step, and says
+  which run and which key it means. The CLI holds the advice for a signal until it exits.
+- `recovery check` and `unlock --recovery` say that a refused key could not be shown to open the vault, since damage to
+  the vault gives the same answer as a wrong key.
+- `serve` in development mode creates missing parents of its config directory.
+- The TPM signing helper reports the full wait when the TPM is locked out, and the service no longer copies the TPM
+  authorization value.
 
 ### Dependency updates
 
@@ -198,7 +264,7 @@ it again.
 - sha2: (new) => 0.10.9
 - tss-esapi: (new) => 7.7.0
 
-[0.7.0-alpha]: https://github.com/CjS77/iron-vault/compare/v0.6.0-alpha...v0.7.0-alpha
+[0.9.0-beta]: https://github.com/CjS77/iron-vault/compare/v0.6.0-alpha...v0.9.0-beta
 [0.6.0-alpha]: https://github.com/CjS77/iron-vault/compare/v0.5.0-alpha...v0.6.0-alpha
 [0.5.0-alpha]: https://github.com/CjS77/iron-vault/compare/v0.4.0-alpha...v0.5.0-alpha
 [0.4.0-alpha]: https://github.com/CjS77/iron-vault/compare/v0.3.0-alpha...v0.4.0-alpha

@@ -1259,8 +1259,8 @@ and a service from two of them can fail on a frame one side does not know instea
 - `status` tag 20, the open listener list;
 - the retirement of `status` tag 8's value `3`, memory protection unsupported.
 
-0.7.0-alpha has not been released: as of 2026-12-02 there is no `v0.7.0-alpha` tag and no GitHub release. It is the
-next release and the first to speak version 2.
+0.7.0-alpha was never released: there is no `v0.7.0-alpha` tag or GitHub release, and no 0.8 release. 0.9.0-beta is
+the first release to speak version 2.
 
 **When the version changes.** A change to the wire format after a release raises the version once, before the next
 release. Changes between two releases join the unreleased version. So every change to the wire format until the next
