@@ -110,15 +110,9 @@ fn a_byte_order_mark_is_read_past() {
         &[b"\xef\xbb\xbf{\"error\":5}", b"\xef\xbb\xbf {\"error\":\"a\"}"],
         ErrorField::Present,
     );
+    assert_each_bytes(&[b"\xef\xbb\xbf{}", b"\xef\xbb\xbf{\"error\":null}"], ErrorField::Absent);
     // Only one mark is read past, so a second one means the body doesn't start as an object.
-    assert_each_bytes(
-        &[
-            b"\xef\xbb\xbf{}",
-            b"\xef\xbb\xbf{\"error\":null}",
-            b"\xef\xbb\xbf\xef\xbb\xbf{\"error\":5}",
-        ],
-        ErrorField::Absent,
-    );
+    assert_each_bytes(&[b"\xef\xbb\xbf\xef\xbb\xbf{\"error\":5}"], ErrorField::Absent);
     assert_each_bytes(&[b"\xef\xbb\xbf{", b"\xef\xbb\xbf{\"error\":5"], ErrorField::Unreadable);
 }
 
@@ -141,6 +135,8 @@ fn a_body_that_starts_as_an_object_but_is_not_one_in_utf_8_is_unreadable() {
         b"{\"error\":\"\xff\"}",
     ];
     assert_each_bytes(&bodies, ErrorField::Unreadable);
+    // A form feed is ASCII whitespace but not JSON whitespace, so the object after it doesn't parse.
+    assert_each_bytes(&[b"\x0c{}", b"\x0c{\"error\":5}"], ErrorField::Unreadable);
 }
 
 #[test]

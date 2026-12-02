@@ -29,8 +29,9 @@ pub enum ErrorField {
 }
 
 /// Reads `body`, after any byte order mark, as [`ErrorField`] says. A body is taken to be a JSON object when its first
-/// byte other than ASCII whitespace is `{`. The name `error` is compared after unescaping, and one field whose value
-/// isn't null is enough if `error` is repeated.
+/// byte other than ASCII whitespace is `{`. ASCII whitespace includes form feed, which JSON doesn't, so a form feed
+/// before `{` makes the body [`Unreadable`](ErrorField::Unreadable): a failure, never a missed `error`. The name `error`
+/// is compared after unescaping, and one field whose value isn't null is enough if `error` is repeated.
 pub fn error_field(body: &[u8]) -> ErrorField {
     let body = body.strip_prefix(BYTE_ORDER_MARK).unwrap_or(body);
     if body.trim_ascii_start().first() != Some(&b'{') {
