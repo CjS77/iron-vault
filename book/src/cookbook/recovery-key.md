@@ -97,10 +97,13 @@ Repeat the new vault passphrase:
 the vault is unlocked with the recovery key and has a new vault passphrase: the service is Ready
 ```
 
-From now on `unlock` takes the new passphrase only. It also counts as a recovery check. After 5 wrong keys it waits
-30 seconds before the next try, doubling up to 15 minutes; wrong vault passphrases don't count towards that.
+From now on `unlock` takes the new passphrase only. It also counts as a recovery check. After 5 keys in a row that
+could not be shown to open the vault, it waits 30 seconds before the next try, doubling up to 15 minutes; wrong vault
+passphrases don't count towards that.
 A copy of `identity.age` made before still opens with the forgotten passphrase, so if it may have leaked, rotate the
 credentials at their providers too.
+
+If it fails, see [If `unlock --recovery` fails](#if-unlock---recovery-fails) before anything else.
 
 ## What can go wrong
 
@@ -129,6 +132,34 @@ credentials at their providers too.
 
 Each check logs a `recovery.checked` record with `recovery_outcome` `opened`, `invalid`, `failed` or
 `unavailable`.
+
+## If `unlock --recovery` fails
+
+A damaged vault file can stop the right key working. It can cause error 14 (`unlock-denied`) with `the recovery key
+could not be shown to open this vault`, error 15 (`unlock-failed`) when the message names a file, and error 39
+(`recipient-inventory-damaged`); error 34 can come after five of error 14. None of these proves that the key is wrong.
+The [errors reference](../reference/errors.md#unlock---recovery) has each one. **`reset` discards the vault and can't
+be undone,** so work through these steps first:
+
+1. **Leave the vault files as they are.** Don't edit, delete or move anything in the
+   [state directory](../reference/files.md#the-state-directory). Before you restore a file, copy the whole directory to
+   a place outside it that only root can read (in development mode, only you), so you can put it back.
+2. **Try every recovery key you have,** including any you added with `recipient add --recovery`. Test each one with
+   `iron-vault recovery check`, which works while the service is Locked and has no attempt limit, then run
+   `unlock --recovery` with one that passes. Keep every key, even one that failed, but don't rely on one that has never
+   passed.
+3. **After error 39, another key won't help:** the key opened the vault, and the damage is in `recipients.age`, which
+   every recovery unlock needs. If you remember the vault passphrase after all, `iron-vault unlock` still works,
+   because it doesn't read that file.
+4. **Restore from a backup, if you have one.** Put back the file the message names, then run `unlock --recovery` again.
+   After error 39 that is `recipients.age`, which a backup holds correctly only if no recipient was added or removed
+   since; otherwise restore it together with `identity.age` from the same backup. After error 14 no file is named:
+   restore the whole state directory from one backup rather than mixing files from different times. A restored vault
+   is as it was then, so afterwards add again any credential you added since, remove again any recipient you removed
+   since, and follow what `status` says. If a restore doesn't help, put back your copy from step 1.
+5. **Only then, `reset`.** If no key, passphrase or backup gets you in, [reset the vault](reset-vault.md). It deletes
+   every credential, the config and its signatures, and can't be undone. Keep your keys and the copy from step 1 until
+   the new vault is working.
 
 ## Reference
 

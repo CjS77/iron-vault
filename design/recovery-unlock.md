@@ -8,8 +8,8 @@ forgotten, and sets a new vault passphrase in the same step, so the next start u
 the vault without the unlock method's secret or device, so a forgotten passphrase ... never strands the vault"; this
 command keeps that promise for the passphrase, with two exceptions under the default of [open question
 7](#open-questions): when the recipient inventory is missing or damaged, or the vault already holds 64 recipients, no
-rewrap can be built, and only `reset` is left. Terms follow the [glossary](glossary.md). Recovering a lost approval
-passphrase, and TPM or hardware-key recovery, are out of scope.
+rewrap can be built, and only `reset` is left, or for the first a backup of the inventory. Terms follow the
+[glossary](glossary.md). Recovering a lost approval passphrase, and TPM or hardware-key recovery, are out of scope.
 
 Passphrase unlock runs this chain ([storage-formats.md](storage-formats.md#passphrase-envelope)):
 
@@ -45,8 +45,8 @@ with its default and alternatives.
 ## Terms
 
 - **Recovery unlock**: the admin command `iron-vault unlock --recovery` described here.
-- **Recovery key attempt limit**: the count of wrong recovery keys at recovery unlock, with the passphrase attempt
-  limit's constants ([Attempt limit](#attempt-limit)).
+- **Recovery key attempt limit**: the count of recovery keys that could not be shown to open the vault at recovery
+  unlock, with the passphrase attempt limit's constants ([Attempt limit](#attempt-limit)).
 
 Both join the [glossary](glossary.md). "Forgotten passphrase" below means the vault passphrase `operational.age` is
 sealed to when the recovery unlock starts; the service cannot tell forgotten from known, and treats it the same.
@@ -107,15 +107,15 @@ No code is new. These widen to cover command 24:
 | Code | Name | For `recovery unlock` |
 |---|---|---|
 | `13` | `wrong-state` | the service is not Locked, at the request or at the re-check under the lock; the message says to run `iron-vault lock` first when it is Ready or Unavailable |
-| `14` | `unlock-denied` | the key does not open this vault (`the recovery key does not open this vault`), or opens it but is not enrolled as a `recovery` recipient (`the key opens this vault but is not one of its recovery keys`) |
+| `14` | `unlock-denied` | the key could not be shown to open this vault (`the recovery key could not be shown to open this vault`), which a wrong key causes and so can damage to the key's own stanza in `identity.age` or to `manifest.age`, as for a [recovery check](recovery.md#what-the-check-proves); or it opens the vault but is not enrolled as a `recovery` recipient (`the key opens this vault but is not one of its recovery keys`) |
 | `15` | `unlock-failed` | the vault is not Initialized, a file could not be read or is malformed, the inventory check could not write, or a write step failed; the message names the file or step and, for a write step, which vault passphrase opens the vault now and to run `iron-vault unlock --recovery` again |
 | `16` | `unlocked-unavailable` | every write finished, but the config check left the service Unavailable |
 | `18` | `passphrase-rejected` | the new passphrase broke a rule, at its prompts or, for the rule that it differs from every approval passphrase, at step 1 |
 | `27` | `memory-unprotected` | a protected install's memory is not locked |
 | `30` | `recovery-key-invalid` | the text is not an `AGE-SECRET-KEY-1…` recovery key |
-| `34` | `unlock-rate-limited` | the recovery key attempt limit is cooling down; the message gives the whole seconds to wait |
+| `34` | `unlock-rate-limited` | the recovery key attempt limit is cooling down; the message says that too many keys in a row could not be shown to open this vault, naming no cause, and gives the whole seconds to wait |
 | `38` | `recipient-set-invalid` | enrolling the new operational recipient would make more than 64 recipients |
-| `39` | `recipient-inventory-damaged` | the inventory check found the recipient inventory missing or damaged |
+| `39` | `recipient-inventory-damaged` | the inventory check found the recipient inventory missing or damaged; the message says that the key opens this vault, since step 1 opened it first, and names the damage |
 
 No refusal changes any file, except that the inventory check may first finish or discard an interrupted recipient
 change, as it does for every recipient command.
@@ -271,11 +271,16 @@ message gives the seconds left, rounded up, and is recorded as `vault.recovery-u
 `retry_after`.
 
 The key carries 256 bits, so the limit adds no strength against guessing. What it does is refuse fast retries and make
-each one a WARN record. Only a key that is judged and does not open this vault counts: `not_a_recipient` and
-`identity_unverified`. Unparsable text is a typo the Bech32 checksum caught, not a guess at a key, and a key that opens
-the vault but is not a `recovery` recipient is not a guess either; neither counts. `recovery check` keeps no limit
-([recovery.md](recovery.md#what-the-check-proves)), and this design does not add one there
-([open question 3](#open-questions)).
+each one a WARN record. Only a key that is judged and could not be shown to open this vault counts: `not_a_recipient`
+and `identity_unverified`. Damage to the key's own stanza in `identity.age`, or to `manifest.age`, gives the same two
+answers for the right key, and nothing the service reads tells them from a wrong key, so they count too: exempting them
+would exempt every wrong key. That costs an owner with a damaged vault a cooldown of at most 15 minutes, cleared by a
+restart, during which `recovery check`, which keeps no limit, can test the other keys. Damage the service can tell apart
+does not count: a file it could not use (`unavailable`) leaves the key unjudged, and a damaged inventory
+(`inventory_damaged`) is found only after the key opened the vault. Unparsable text is a typo the Bech32 checksum
+caught, not a guess at a key, and a key that opens the vault but is not a `recovery` recipient is not a guess either;
+neither counts. `recovery check` keeps no limit ([recovery.md](recovery.md#what-the-check-proves)), and this design does
+not add one there ([open question 3](#open-questions)).
 
 A successful recovery unlock clears both counts at step 5: the recovery key's, because the key was proved, and the
 vault passphrase's, because the passphrase those failures guessed at is retired.
@@ -360,7 +365,10 @@ Steps 2 and 4 are recipient changes, so a committed one writes `recipient.added`
 - **Host unlock** is unaffected: the `host-unlock` recipient is kept, and part 1 of the independence rule is not
   touched, because only `operational` entries change.
 - **`recovery check`** passes with the same key after a recovery unlock: the recovery stanza is rewrapped, not removed.
-- **`reset`** stays the way out when no recovery key opens the vault.
+- **`reset`** is the last way out, once no recovery key, vault passphrase or backup opens the vault. A refusal does not
+  show that a key is wrong, since damage gives `unlock-denied` too, and `reset` cannot be undone, so the manual has the
+  owner keep the files, try every key with `recovery check` and restore from a backup first ([recovery key
+  recipe](../book/src/cookbook/recovery-key.md#if-unlock---recovery-fails)).
 - **Old copies.** A recovery unlock never changes the vault identity, and every record and the manifest stay sealed
   to its public key. So the forgotten passphrase, with a copy of `operational.age` and `identity.age` taken before
   the recovery unlock, still yields the vault identity, and that identity decrypts every current record, as a removed
@@ -412,11 +420,12 @@ The design takes the default stated for each until the owner decides.
    leaves the passphrase uncompared and relies on the notice, which saves those seconds and lets the owner reuse an
    approval passphrase as the vault passphrase, against the rule `init` enforces.
 7. **No way to rewrap.** *Default:* a missing or damaged recipient inventory, or a vault already at 64 recipients, is
-   refused before any write, and the service stays Locked; with the passphrase lost the owner's only way out is
-   `reset`. The recipient inventory is the only record of the other recipients' keys, so without it no rewrap can keep
-   them. This conflicts with [§14](iron-vault-specification.md#14-recipients-startup-and-memory)'s promise that a
-   forgotten passphrase never strands the vault, and the way out [recipients.md](recipients.md#the-inventory-check)
-   gives for a damaged inventory, `export` and `import`, needs the forgotten passphrase. The alternatives:
+   refused before any write, and the service stays Locked; with the passphrase lost the owner's only way out is `reset`,
+   unless they hold a backup of the inventory that still describes `identity.age`. The recipient inventory is the only
+   record of the other recipients' keys, so without it no rewrap can keep them. This conflicts with
+   [§14](iron-vault-specification.md#14-recipients-startup-and-memory)'s promise that a forgotten passphrase never
+   strands the vault, and the way out [recipients.md](recipients.md#the-inventory-check) gives for a damaged inventory,
+   `export` and `import`, needs the forgotten passphrase. The alternatives:
    - after a confirmation typed at a terminal, as `reset` asks, rewrap `identity.age` to exactly two recipients, the
      new operational recipient and the recovery key just typed, and write a fresh inventory naming those two. Every
      other recipient, `host-unlock` and `added` ones included, is dropped and must be enrolled again; this keeps the
