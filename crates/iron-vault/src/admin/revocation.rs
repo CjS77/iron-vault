@@ -39,8 +39,9 @@ pub enum RevocationFailure {
     MaybeDelivered,
     /// The provider answered with this 5xx status.
     ServerError(u16),
-    /// The provider's answer could not be read whole, or its 2xx body starts as a JSON object but isn't one.
-    Unparseable,
+    /// The provider's answer could not be read whole, or its 2xx body starts as a JSON object but isn't one; with the
+    /// status, unless the body failed or ran over the size limit before it was read whole.
+    Unparseable(Option<u16>),
     /// The provider answered with an error, or with this status other than 2xx.
     Refused(u16),
 }
@@ -55,7 +56,7 @@ impl RevocationFailure {
             Self::NotDelivered => "not_delivered",
             Self::MaybeDelivered => "maybe_delivered",
             Self::ServerError(_) => "server_error",
-            Self::Unparseable => "unparseable",
+            Self::Unparseable(_) => "unparseable",
             Self::Refused(_) => "refused",
         }
     }
@@ -64,7 +65,8 @@ impl RevocationFailure {
     pub fn provider_status(self) -> Option<u16> {
         match self {
             Self::ServerError(status) | Self::Refused(status) => Some(status),
-            _ => None,
+            Self::Unparseable(status) => status,
+            Self::NotServing | Self::ClientUnreadable | Self::RequestCheck | Self::NotDelivered | Self::MaybeDelivered => None,
         }
     }
 
@@ -75,7 +77,7 @@ impl RevocationFailure {
         }
         match error.failure() {
             ProviderFailure::NotDelivered => Self::NotDelivered,
-            ProviderFailure::Unparseable => Self::Unparseable,
+            ProviderFailure::Unparseable => Self::Unparseable(None),
             ProviderFailure::MaybeDelivered | ProviderFailure::ServerError => Self::MaybeDelivered,
         }
     }
@@ -172,7 +174,7 @@ fn answered(response: &ProviderResponse) -> Result<(), RevocationFailure> {
     match error_field(body) {
         ErrorField::Absent => Ok(()),
         ErrorField::Present => Err(RevocationFailure::Refused(status.as_u16())),
-        ErrorField::Unreadable => Err(RevocationFailure::Unparseable),
+        ErrorField::Unreadable => Err(RevocationFailure::Unparseable(Some(status.as_u16()))),
     }
 }
 

@@ -835,7 +835,7 @@ The fields that only one event uses, or that only audit events use:
 | `display_name` | string | The verified account's display name (Google's `email`, GitHub's `login`), escaped |
 | `login_outcome` | string | How a login changed the account record: `added`, `same_account`, `account_changed` or `widened` |
 | `rotated` | boolean | Whether the provider's token response carried a refresh token |
-| `provider_status` | number | The provider's HTTP status; left out when no answer arrived, its body could not be read whole, or a revocation's 2xx body starts as a JSON object but isn't one |
+| `provider_status` | number | The provider's HTTP status; left out when no answer arrived, or its body could not be read whole |
 | `cause` | string | A needs-login cause: `refused` or `uncertain` |
 | `renames` | string | The publish renames run, as fixed labels in a [list](#field-rules) |
 | `signed_for` | number | The approval version a staged approval was signed for |

@@ -252,14 +252,12 @@ async fn rm_answered_by_a_json_object_cut_short_tells_the_owner_the_answer_was_u
     let shown = format!("{removed:?}");
     let told = "the revocation failed (unparseable): revoke the app's access for naomi@example.com";
     assert!(shown.contains(told), "{shown}");
-    let event = one_event(
-        &logs,
-        "credential.revoke-failed",
-        CREDENTIAL,
-        "WARN",
-        &["credential", "client", "failure"],
+    let own = ["credential", "client", "failure", "provider_status"];
+    let event = one_event(&logs, "credential.revoke-failed", CREDENTIAL, "WARN", &own);
+    assert_eq!(
+        (event["failure"].as_str(), event["provider_status"].as_u64()),
+        (Some("unparseable"), Some(200))
     );
-    assert_eq!(event["failure"].as_str(), Some("unparseable"));
     assert!(events_for(&logs, "credential.revoked", CREDENTIAL).is_empty());
     assert!(!shown.contains(BODY_TOKEN) && !logs.text().contains(BODY_TOKEN), "{shown}");
     assert_no_secret(&logs, &shown);

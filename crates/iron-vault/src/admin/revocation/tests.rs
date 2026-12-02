@@ -138,10 +138,15 @@ fn a_2xx_answer_that_starts_as_a_json_object_but_is_not_one_is_unparseable() {
         b"{\"error\":5,\"x\":\"\xff\"}",
         b"\xef\xbb\xbf{\"error\":5",
     ];
-    bodies
-        .into_iter()
-        .for_each(|body| assert_eq!(answer(200, body), Err(RevocationFailure::Unparseable), "{}", body.escape_ascii()));
-    assert_eq!(answer(204, b"{"), Err(RevocationFailure::Unparseable));
+    bodies.into_iter().for_each(|body| {
+        assert_eq!(
+            answer(200, body),
+            Err(RevocationFailure::Unparseable(Some(200))),
+            "{}",
+            body.escape_ascii()
+        )
+    });
+    assert_eq!(answer(204, b"{"), Err(RevocationFailure::Unparseable(Some(204))));
 }
 
 #[test]
