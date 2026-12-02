@@ -256,8 +256,12 @@ approval or vault write starts, and no other service can open the directories. A
 Unavailable (`RecoveryNeeded`) and stays so when the write ends, so admission stays closed. The write drops the vault
 identity before its share of the service-wide lock. A blocking task that has not started writes nothing.
 
-Removing uncommitted files is best effort. One left behind is a leftover that the next config check discards (see the
-recovery table).
+Removing uncommitted files is best effort. The staged approval goes first, then a directory fsync, which runs even
+when the staged approval is already gone, in case an earlier removal's fsync failed; then the pending config and
+another fsync. The first failure ends the removal and nothing is retried, so the pending config stays unless the
+staged approval's removal was fsynced: `init` relies on this, because a staged approval with no config beside it makes
+an unfinished vault Unrecognized ([vault initialization](vault-initialization.md#the-config-test)). One left behind is a
+leftover that a later config check tries again to discard, once the published pair verifies (see the recovery table).
 
 ### Settling an uncertain commit
 
@@ -370,8 +374,9 @@ does not verify as C, the service stays unavailable with `RecoveryNeeded`, and t
 published but not verified (`PublishNotVerified`), never `Unreadable`: the renames have run, so something was touched.
 The next recovery reads the files again and, once they read, resolves them as row 1.
 
-*Discard* means durable remove, then the `config.recovery-discarded` event naming each file and, for a staged
-approval, the version it was signed for. A discard that fails partway still records each file it removed. Discarding
+*Discard* means durable remove, as the transaction removes uncommitted files (the staged approval first), then the
+`config.recovery-discarded` event naming each file and, for a staged approval, the version it was signed for. A
+discard that fails partway still records each file it removed. Discarding
 never touches the counters: a discarded staged approval's version stays consumed.
 
 **Why rows 5 and 6 differ from rows 7 and 8.** Rows 5 and 6 hold a file of C waiting to be published, so a committed
@@ -458,7 +463,7 @@ the version after the highest one on disk, so a version a cut left reserved is n
 | call 34: step 6, rename onto `config.toml.sig` | keep both renames | v2 | 1 | Ready, approved policy |
 | call 34: step 6, rename onto `config.toml.sig` | keep only the first | v2 | 2 | Ready, approved policy: recovery renames the staged approval |
 | call 34: step 6, rename onto `config.toml.sig` | keep only the second | v2 | 3 | Ready, approved policy: recovery renames the pending config |
-| calls 35-49: step 6 directory fsync done; the config check, and the unlinks of the leftover pending and staged files | n/a | v2 | 1 | Ready, approved policy |
+| calls 35-50: step 6 directory fsync done; the config check, and its removal of leftover staged and pending files: an unlink, a directory fsync and an unlink, with neither file there | n/a | v2 | 1 | Ready, approved policy |
 
 A cut before call 30 never leaves version 2 committed, so the previous policy is served: the previous pair is intact
 at every point, because the transaction writes only `config.toml.pending`, `config.toml.sig.staged` and `approval.age`

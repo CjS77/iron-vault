@@ -640,17 +640,18 @@ fn a_check_records_the_publish_it_ran_and_each_leftover_it_discarded() {
     assert_eq!(
         events,
         [
-            ("config.recovery-discarded", "INFO"),
             ("config.conflicting-approval-discarded", "ERROR"),
+            ("config.recovery-discarded", "INFO"),
             ("config.recovery-discarded", "INFO"),
         ]
     );
-    assert_eq!(discarded[0].2["file"], "config.toml.pending");
+    // The staged approval is removed first, so its events come before the pending config's.
+    assert_eq!(discarded[0].2["version"].as_u64(), Some(2));
     assert_eq!(
-        (discarded[2].2["file"].as_str(), discarded[2].2["signed_for"].as_u64()),
+        (discarded[1].2["file"].as_str(), discarded[1].2["signed_for"].as_u64()),
         (Some("config.toml.sig.staged"), Some(2))
     );
-    assert_eq!(discarded[1].2["version"].as_u64(), Some(2));
+    assert_eq!(discarded[2].2["file"], "config.toml.pending");
 }
 
 #[test]

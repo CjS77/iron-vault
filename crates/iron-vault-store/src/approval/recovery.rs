@@ -181,7 +181,7 @@ impl RecoveredApproval {
         self.finished
     }
 
-    /// The uncommitted leftovers recovery removed, pending first.
+    /// The uncommitted leftovers recovery removed, staged approval first.
     pub fn discarded(&self) -> &[DiscardedFile] {
         &self.discarded
     }
@@ -316,9 +316,10 @@ fn serve_discarding_leftovers(
     }
 }
 
-/// Durably removes the pending config and staged approval beside a published pair that verifies, best effort. A
-/// leftover is never promoted, so the next config check discards one left behind. Reports every file that was removed,
-/// even when a later removal failed. The counters are not touched.
+/// Durably removes the staged approval and then the pending config beside a published pair that verifies, best effort.
+/// A leftover is never promoted, and a later config check tries again to discard one left behind, once the published
+/// pair verifies. Reports every file that was removed, staged approval first, even when a later step failed. The
+/// counters are not touched.
 fn discard_leftovers(config_dir: &ConfigDirLock, fs: &impl StoreFs, state: &ApprovalState, staged: Option<&[u8]>) -> Vec<DiscardedFile> {
     let removed = remove_pending_and_staged(config_dir, fs).unwrap_or_else(|failed| {
         let removed = failed.removed.iter().map(|file| file.as_str()).collect::<Vec<_>>().join(",");
@@ -326,7 +327,8 @@ fn discard_leftovers(config_dir: &ConfigDirLock, fs: &impl StoreFs, state: &Appr
         tracing::warn!(
             %error_kind,
             removed = removed.as_str(),
-            "cannot discard all of the uncommitted pending config and staged approval; the next config check retries"
+            "cannot durably discard all of the uncommitted pending config and staged approval; a later config check retries \
+             once the published pair verifies"
         );
         failed.removed
     });

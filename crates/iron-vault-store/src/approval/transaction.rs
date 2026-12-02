@@ -38,10 +38,11 @@
 //! Each failure names the step that failed and how far the transaction got ([`ApprovalProgress`]), so audit can tell a
 //! reserved version from a completed approval.
 //!
-//! A failure before the commit removes the uncommitted files, best effort. After `config approve`, a later config check
-//! discards any left behind, once the published pair verifies. After `init`, the next `init` or `import` discards them
-//! if the vault is still Unfinished. If `init` leaves a staged approval with no config file beside it, the state
-//! is Unrecognized instead, and both commands refuse it.
+//! A failure before the commit removes the uncommitted files, best effort: the staged approval, then the pending config.
+//! It stops at its first failure and keeps the pending config until the staged approval's removal has been fsynced, so
+//! no failure or power loss leaves a staged approval with no config beside it. After `config approve`, a later config
+//! check tries again to discard any left behind, once the published pair verifies. After `init`, the vault reads
+//! Unfinished, and the next `init` or `import` discards them.
 
 #[cfg(test)]
 pub(super) mod tests;
@@ -497,14 +498,14 @@ fn fail<F: StoreFs>(
     }
 }
 
-/// Removes the pending config and the staged approval, best effort. The module documentation says what
-/// happens to one left behind.
+/// Removes the staged approval, then the pending config, best effort. The module documentation says what happens to one
+/// left behind.
 fn discard_uncommitted<F: StoreFs>(config_dir: &ConfigDirLock, fs: &F) {
     if let Err(failed) = remove_pending_and_staged(config_dir, fs) {
         let error_kind = failed.cause.error_kind_label();
         tracing::warn!(
             %error_kind,
-            "cannot remove the uncommitted pending config and staged approval; the next config check discards them"
+            "cannot durably remove the uncommitted pending config and staged approval; one or both may remain or return after power loss"
         );
     }
 }

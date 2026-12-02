@@ -11,12 +11,10 @@
 //! one stops the run, except in step 8: the approval transaction settles a failed commit fsync with a second durable
 //! write ([settling an uncertain commit](../../../design/config-approval.md#settling-an-uncertain-commit)) and passes
 //! over a failed publish fsync, and the run goes on. The next run fsyncs both directories before it changes anything.
-//! Right after a failure at steps 2 to 9 the vault reads Unfinished, with three exceptions. After
+//! Right after a failure at steps 2 to 9 the vault reads Unfinished, with two exceptions. After
 //! [`InitStateError::FinishUncertain`] it reads Initialized, but may read Unfinished after power loss. If step 9's
-//! unlink fails and `init.unfinished` is not there, it can read Initialized. If a failed step 8 leaves
-//! `config.toml.sig.staged` with no config file beside it, it reads Unrecognized, and `init` and `import` refuse it. A
-//! failed discard or first marker write can leave Uninitialized or Unfinished. The next `init` or `import` discards an
-//! Unfinished vault
+//! unlink fails and `init.unfinished` is not there, it can read Initialized. A failed discard or first marker write can
+//! leave Uninitialized or Unfinished. The next `init` or `import` discards an Unfinished vault
 //! ([vault initialization](../../../design/vault-initialization.md#discarding-an-unfinished-initialization)).
 //!
 //! The write order:
@@ -271,12 +269,11 @@ impl InitializedVault {
 ///
 /// The caller holds the service-wide lock, has revealed the recovery key and had the owner confirm saving it, and
 /// passes the admission pause guard the approval's commit requires. Refusing the directories, or failing to read their
-/// state, changes nothing. Right after a failure at steps 2 to 9 the vault reads Unfinished, with three exceptions.
+/// state, changes nothing. Right after a failure at steps 2 to 9 the vault reads Unfinished, with two exceptions.
 /// After [`InitStateError::FinishUncertain`] it reads Initialized, but may read Unfinished after power loss. If step
-/// 9's unlink fails and `init.unfinished` is not there, it can read Initialized. If a failed step 8 leaves
-/// `config.toml.sig.staged` with no config file beside it, it reads Unrecognized, and `init` and `import` refuse it. A
-/// failed discard or first marker write can leave Uninitialized or Unfinished. The next `init` or `import` discards an
-/// Unfinished vault. Every key and both passphrases are dropped on return.
+/// 9's unlink fails and `init.unfinished` is not there, it can read Initialized. A failed discard or first marker write
+/// can leave Uninitialized or Unfinished. The next `init` or `import` discards an Unfinished vault. Every key and both
+/// passphrases are dropped on return.
 pub fn initialize<F: StoreFs>(
     state: &StateDirLock,
     config: &ConfigDirLock,

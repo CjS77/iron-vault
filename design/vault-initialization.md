@@ -137,8 +137,11 @@ when every one of the following holds:
 - `config.toml` and `config.toml.pending`, each only if present, hold exactly the [initial config](#initial-config),
   `schema_version = 1\n`. Step 8 writes nothing else to either, so a crash cannot leave other bytes there;
 - `config.toml.sig` and `config.toml.sig.staged`, each only if present, sit beside `config.toml` or
-  `config.toml.pending`. A signature file is opaque, so it is judged by the config it belongs to; publishing renames the
-  pending config before the signature, so a signature alone is never a crash state.
+  `config.toml.pending`. A signature file is opaque, so it is judged by the config it belongs to. A signature alone is
+  never a crash state: publishing renames the pending config before the signature, and a power loss that keeps only
+  the signature's rename leaves the pending config beside it. Every removal of these files removes the signatures
+  first and fsyncs the directory before it removes a config: the discard, and step 8's cleanup after a failure before
+  its commit, which stops at its first failure and keeps the pending config.
 
 A config file with other bytes is the owner's: it makes the state Unrecognized, for the same reason `config.toml`
 beside an empty state directory does. The test reads at most one byte more than the initial config.
@@ -355,7 +358,7 @@ nothing. What a new run does depends on the initialization state:
 | Unfinished, of either kind | it discards the unfinished vault, then goes on |
 | Initialized | `already-initialized`; nothing is changed |
 | Unfinished reset | `already-initialized`, saying to run `iron-vault reset` again; nothing is changed |
-| Unrecognized, as a failed step 8 of `init` can leave | `already-initialized`, naming the first files; nothing is changed |
+| Unrecognized | `already-initialized`, naming the first files; nothing is changed |
 
 On Uninitialized and Unfinished, before it changes anything, the new run fsyncs the config directory and then the
 state directory. A failed run may have unlinked a file and then failed that directory's fsync. The new run finds the
@@ -413,11 +416,10 @@ Notes on the steps:
   `locked`. No config check runs: the commit's read-back verification of the published pair is the check, and the
   first config check runs at `unlock`.
 - **Step 9** is the only durable change that turns Unfinished into Initialized. A failure at steps 2 to 8, or a step 9
-  unlink that fails with `init.unfinished` still there, leaves the vault Unfinished, so a re-run discards it. There is
-  one exception: if a failed step 8 leaves `config.toml.sig.staged` with no config file beside it, the vault reads
-  Unrecognized, and `init` and `import` refuse it. If step 9's unlink fails and `init.unfinished` is not there, the
-  vault can read Initialized. If step 9's unlink lands but the state directory's fsync fails, the vault reads
-  Initialized now and may read Unfinished after a power loss. After any failure at step 9, the service answers
+  unlink that fails with `init.unfinished` still there, leaves the vault Unfinished, so a re-run discards it. If step
+  9's unlink fails and `init.unfinished` is not there, the vault can read Initialized. If step 9's unlink lands but
+  the state directory's fsync fails, the vault reads Initialized now and may read Unfinished after a power loss.
+  After any failure at step 9, the service answers
   `init-failed` naming step 9, with the [unknown-outcome advice](#failing-after-the-reveal). Whether or not the marker
   comes back after that failed fsync, nothing is lost: the vault holds no credential until `add`, and `add`'s own
   directory fsync makes the earlier unlink durable.
