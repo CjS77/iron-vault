@@ -60,7 +60,8 @@ instead of a vault ID when:
   wrote it. If that release can still open the vault, go back to it instead of resetting.
 
 When `reset` can read the vault ID, it does not accept the path. The service keeps serving until you confirm, then
-stays Locked.
+stays Locked. On a host unlock installation, that relies on the owner-lock file: if `reset` can't write it and then
+stops before removing anything, a restart may open the vault again, and `reset` says so.
 
 On success it prints how many files it removed, and any file it left in place. After a path, the first line says
 `discarded the vault files` instead of naming a vault:
@@ -112,6 +113,11 @@ iron-vault list
 - **`reset-failed`.** A file could not be read or removed, or a directory could not be synced. Fix the cause the
   message names, or for a sync wait a while, and run `iron-vault reset` again. If `status` shows `reset unfinished`, some files may already be gone, and `unlock` and `init` refuse until
   `reset` finishes.
+- **`reset-failed` that ends `writing the owner-lock file failed or could not be confirmed`.** The vault may still be
+  whole, and if host unlock is set up, a restart, crash or reboot may open the vault unattended. Don't restart the service. Find
+  `owner-lock file write failed` in its log, fix the cause, and run `iron-vault reset` again: it writes the file again
+  before it removes anything. Don't run `unlock` to retry the write, as the [lock recipe](lock-unlock-restart.md) does
+  for `lock`: that opens the vault you mean to discard.
 - **`reset-failed`: `cannot read the vault ID from the manifest`.** Nothing was removed. For a permission or storage
   error, fix it and run `reset` again. If `manifest.age` is not a regular file, look at what is there and move it
   aside first. If the service is Ready and the file is damaged, run `iron-vault lock`, then `reset`, which asks for

@@ -223,7 +223,9 @@ which carries no arguments, in order:
      vault whose vault ID cannot be read from manifest.age" (with both possible causes, and that the confirmation is
      the path instead), "the unfinished initialization", "the unfinished import and its `<n>` record files", "the
      files of an interrupted reset", or "vault files with no Initialized vault";
-   - the service state, and that the service stops serving at once and stays Locked;
+   - the service state, and that the service stops serving at once and stays Locked, except that if the owner-lock
+     file cannot be written and the reset stops before it removes anything, a restart may open the vault through host
+     unlock;
    - the credentials that go with it: in Ready, their names, as `list` shows them; otherwise the count of
      `record-*.age` files, marked unverified, since only the manifest says which records are live;
    - that the config files go too: `config.toml`, its signature and any pending config, each named when present;
@@ -259,10 +261,17 @@ which carries no arguments, in order:
    `lock`'s withdrawal does. From Locked there is nothing to withdraw. The service then releases the context's mutex,
    so `status` answers during the discard, and keeps the service-wide lock. The withdrawal is `lock`'s, owner-lock file
    included: before it fires the event, with the mutex and the service-wide lock held, the service writes
-   `locked-by-owner` with `durable_replace` as `lock` does ([Interactions](#interactions)), from Locked too. A crash between the
-   withdrawal and step 5's write of `reset.unfinished` then cannot let a host-unlock restart reopen the unchanged
-   vault. A failed write is logged at WARN with the error kind only and the reset goes on: step 6 removes the file
-   either way, so a finished reset leaves none.
+   `locked-by-owner` with `durable_replace` as `lock` does ([Interactions](#interactions)), from Locked too. Once that
+   write succeeds, a crash between the withdrawal and step 5's write of `reset.unfinished` cannot let a host-unlock
+   restart reopen the unchanged vault. A failed write is logged at WARN with the error kind only and the reset goes on:
+   step 6 removes the file either way, so a finished reset leaves none. Until `reset.unfinished` is durable, though, an
+   Initialized vault with no owner-lock file can be opened by host unlock at the next start. So when the write failed or
+   could not be confirmed and the vault is Initialized, a `reset-failed` at `begin`, or a task that ends without a
+   result, ends its message by saying that a restart, crash or reboot may open the vault unattended if host unlock is
+   set up, and that running `reset` again writes the file again ([Result](#result)). A failure after `begin` needs no
+   warning: the directories read Unfinished reset, which host unlock refuses, and so does every other initialization
+   state a reset starts from. A crash, or a failed write of `vault.reset-confirmed`, which stops the service, leaves no
+   answer to warn in: only the WARN record in the log shows the failed write.
 5. **Begin.** The service records `vault.reset-confirmed`, then fsyncs the config directory and then the state
    directory ([why](#running-reset-again)), then writes `reset.unfinished` with `durable_replace`. That write is the
    commit point. A failed fsync or write ends with `reset-failed`, naming the step `begin`; a failed log write stops
@@ -392,7 +401,7 @@ before it or of its own row, because each durable write or remove is whole or ab
 
 | Last step durable | Initialization state | Service after restart | `unlock` | `reset` again | `init` and `import` |
 |---|---|---|---|---|---|
-| none (before `begin`) | as before the reset | Locked | as before the reset: Initialized opens, unless it is damaged | starts over from the summary, and works out the confirmation again | as before the reset |
+| none (before `begin`) | as before the reset | Locked, unless the owner-lock file's write failed or could not be confirmed: then host unlock, if set up, may open an Initialized vault | as before the reset: Initialized opens, unless it is damaged | starts over from the summary, and works out the confirmation again | as before the reset |
 | `begin`: `reset.unfinished` written | Unfinished reset | Locked | `unlock-failed`: reset interrupted | summary of an interrupted reset, then resumes, confirmed with the path | `already-initialized`: reset interrupted |
 | any removal | Unfinished reset | Locked | as the row above | as the row above | as the row above |
 | `finish`: `reset.unfinished` unlinked, the directory fsync failed, then a power loss before any `init` or `import` | Unfinished reset if it came back, over directories with no store-owned file; else Uninitialized, or Unrecognized with a foreign file | Locked | `unlock-failed`: reset interrupted, or not initialized | removes `reset.unfinished` again | `already-initialized`: reset interrupted, if it came back; else proceeds. Once `init` or `import` has begun it cannot come back: their first write's directory fsync makes the unlink durable |
@@ -420,6 +429,7 @@ codes 45 to 48).
 | `reset-failed` (new) | at step 1 or step 4, the directories could not be read, or the vault ID could not be read and the path [cannot stand in for it](#when-the-vault-id-cannot-be-read), or at step 1 the state directory's path is not UTF-8: nothing was removed |
 | | from step 5 on, the discard's checks, the fsync of either directory before `reset.unfinished` is written, writing it, or a removal failed; the message gives the cause, which names the file when it is about one, and says whether the vault is unchanged (`begin`) or the next reset resumes (every later step) |
 | | the task ended without a result; the message says the next reset resumes |
+| | either of the two rows above, at `begin` or with no result, over an Initialized vault whose owner-lock file's write failed or could not be confirmed: the message also ends by saying that a restart, crash or reboot may open the vault unattended if host unlock is set up, and that running `reset` again writes the file again ([step 4](#the-exchange)) |
 
 The CLI's own refusal when there is no terminal is not a service error: it is reported on stderr with exit code 3, and
 no request is sent.
@@ -468,7 +478,9 @@ event carries a secret, a typed confirmation or any file's contents.
   undo an explicit lock: while it exists, host unlock at startup is skipped, and a passphrase unlock or a recovery
   unlock clears it. It is store-owned and reset removes it with the other state files, so a new vault starts without it.
   Reset's withdrawal is `lock`'s, so it writes the file as `lock` does, in every state it runs from, and a reset that
-  fails at `begin` leaves the vault locked, with the file unless its write failed, as `lock` would.
+  fails at `begin` leaves the vault locked, with the file unless its write failed, as `lock` would. Without the file,
+  host unlock can open the vault at the next start, so the reset's answer warns, as `lock`'s does
+  ([step 4](#the-exchange)); a crash before the answer leaves only the log's WARN record.
 - **Linux package** ([linux-package.md](linux-package.md)). Purge still removes the directories by hand; reset is
   for keeping the installation and replacing the vault.
 

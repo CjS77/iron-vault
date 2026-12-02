@@ -274,9 +274,12 @@ package):
   contents do not depend on the profile; only the profiles that try host unlock read it. If the write fails
   or can't be confirmed, `lock` still clears the vault, logs that at WARN, and says so in its result. The CLI warns on
   stderr that a restart or reboot may open the vault unattended if host unlock is set up.
-- **`reset` writes it too**, the same way, before it withdraws the serving snapshot, and from Locked as well. A crash
-  before the discard begins then cannot let host unlock reopen the vault. If the write fails, `reset` logs the failure
-  at WARN and continues. Its discard removes the file, but a reset that stops before that can leave it.
+- **`reset` writes it too**, the same way, before it withdraws the serving snapshot, and from Locked as well. Once
+  the write succeeds, a crash before the discard begins cannot let host unlock reopen the vault. If the write fails or
+  can't be confirmed, `reset` logs that at WARN and continues, and until `reset.unfinished` is durable host unlock can
+  open the Initialized vault at the next start. A reset that stops there says so, as `lock` does
+  ([reset: step 4](reset.md#the-exchange)); a crash before the answer leaves only the log. Its discard removes the file,
+  but a reset that stops before that can leave it.
 - **Startup reads it first.** If anything is at that name, whatever its type, the service skips host unlock, records
   `owner_locked` and goes to Locked. The check lists the state directory and never opens the file. If it fails for any
   reason but a missing state directory, the file counts as present, so the check fails closed.

@@ -578,7 +578,7 @@ Rust: `StateFileName::owner_lock`,
 - **Temp file.** A crash during its durable replace can leave `.locked-by-owner.tmp`, a stale temp file. The startup
   sweep removes it like any other, and so does a `reset` that succeeds. Until it is removed, `lock` still locks, but
   fails to write the owner-lock file and says so. A `reset` that reaches the same write logs the failure at WARN and
-  continues.
+  continues, and says so if it then stops before `reset.unfinished` is durable.
 
 ## Recovery check record
 
