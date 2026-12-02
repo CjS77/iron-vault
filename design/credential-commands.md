@@ -150,8 +150,15 @@ remove credential old_key
 ```
 
 - The old kind and origins come from the record. A damaged record has neither, so the summary says
-  `unknown (record damaged: <damage>)` and adds `routes available again: <routes>` for the routes the repair would
-  bring back.
+  `unknown (record damaged: <damage>)`.
+- A replacement whose old record makes routes unavailable ends with `routes available again: <routes>`, naming the
+  routes the new record would bring back: a damaged record's, or, for a `login` that shows the summary, an account
+  record's that needs login or is unusable. A replacement that brings back no route, and every removal, has no such
+  line. Both the standing and the routes come from the last config check, so a cause a refresh has met since then
+  isn't in them, and such a login shows no line.
+- A route that also has a pinned CA fault stays unavailable, so the line leaves it out. The fault is the one the last
+  config check found: the summary doesn't read the CA files again, so a CA file changed since then can make the line
+  wrong. The config check after the write reads them, and it decides which routes serve.
 - The new record ID is drawn inside the write, so the summary cannot name it yet. The result carries it.
 - Routes and callers are in name order. Each caller is listed with the routes the active config grants it. Every
   configured name is printed with the configured-name escaping of the approval summary

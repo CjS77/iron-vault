@@ -41,8 +41,13 @@ pub struct RouteUse {
 
 impl VaultChangeSummary {
     /// Builds the summary of `change` to `current`, whose standing in the service's credential report is `before`, with the
-    /// routes `policy` has that use it. Only a damaged record's routes can become available again: a healthy record makes
-    /// none unavailable, and a route that also has a pinned CA fault stays unavailable.
+    /// routes `policy` has that use it.
+    ///
+    /// The routes available again are those `before` makes unavailable: a damaged record's, or an account record's that
+    /// needs login or is unusable. A healthy record makes none unavailable. A route that also has a pinned CA fault stays
+    /// unavailable, so it is left out. Both come from the last config check, the pinned CA faults included: the CA files
+    /// are not read again, so one changed since then can make the list wrong. The config check after the write reads
+    /// them, and decides which routes serve.
     pub fn new(change: PlannedChange, current: CurrentRecord, before: &CredentialStanding, policy: &ActivePolicy) -> Self {
         let config = policy.config();
         let routes = config
@@ -132,7 +137,7 @@ impl fmt::Display for VaultChangeSummary {
             }
         }
         writeln!(f, "  routes using {name}: {}", self.routes_line())?;
-        if matches!(self.current.standing, Standing::Damaged(_)) && matches!(self.change, PlannedChange::Replace { .. }) {
+        if matches!(self.change, PlannedChange::Replace { .. }) && !self.available_again.is_empty() {
             writeln!(f, "  routes available again: {}", names_line(&self.available_again))?;
         }
         Ok(())

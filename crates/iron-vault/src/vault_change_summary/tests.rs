@@ -7,7 +7,7 @@ use iron_vault_policy::{
 use iron_vault_store::{PermittedOrigins, RecordDamage};
 
 use super::*;
-use crate::standing::RecordSummary;
+use crate::standing::{NeedsLoginCause, RecordSummary, UnusableCause};
 
 const RECORD_ID: &str = "0b7c2f9e-6a51-4d1e-9d43-1f2a3b4c5d6e";
 
@@ -118,6 +118,15 @@ fn damaged() -> CredentialStanding {
     }
 }
 
+/// A record of `standing` that loaded and makes `routes` unavailable.
+fn loaded(standing: Standing, routes: &[&str]) -> CredentialStanding {
+    CredentialStanding {
+        standing,
+        unavailable_routes: routes.iter().map(|route| route.parse().unwrap()).collect(),
+        ..healthy()
+    }
+}
+
 /// The plan's record for `before`, under [`RECORD_ID`].
 fn current(before: &CredentialStanding) -> CurrentRecord {
     CurrentRecord {
@@ -152,6 +161,56 @@ fn a_damaged_replace_says_why_the_old_kind_is_unknown_and_which_routes_come_back
         "{text}"
     );
     assert!(text.ends_with("  routes available again: fx, fx-history\n"), "{text}");
+}
+
+#[test]
+fn a_replace_of_a_record_that_needs_login_lists_the_routes_it_makes_available_again() {
+    let before = loaded(Standing::NeedsLogin(NeedsLoginCause::Refused), &["fx"]);
+    let summary = VaultChangeSummary::new(replace(), current(&before), &before, &policy(false));
+    let text = summary.to_string();
+
+    assert!(text.contains("  kind: static -> static\n"), "{text}");
+    assert!(text.ends_with("  routes available again: fx\n"), "{text}");
+}
+
+#[test]
+fn a_replace_of_an_unusable_record_lists_the_routes_it_makes_available_again() {
+    let before = loaded(Standing::Unusable(UnusableCause::ClientMissing), &["fx", "fx-history"]);
+    let summary = VaultChangeSummary::new(replace(), current(&before), &before, &policy(false));
+
+    assert!(
+        summary.to_string().ends_with("  routes available again: fx, fx-history\n"),
+        "{summary}"
+    );
+}
+
+#[test]
+fn a_route_with_a_pinned_ca_fault_is_not_listed_as_available_again() {
+    let before = loaded(Standing::NeedsLogin(NeedsLoginCause::Uncertain), &["fx", "fx-history"]);
+    let pinned: RouteName = "fx".parse().unwrap();
+    let policy = policy(false).with_pinned_ca_unavailable([&pinned]);
+    let summary = VaultChangeSummary::new(replace(), current(&before), &before, &policy);
+
+    assert!(summary.to_string().ends_with("  routes available again: fx-history\n"), "{summary}");
+}
+
+#[test]
+fn a_replace_that_restores_no_route_has_no_available_again_line() {
+    let routes: Vec<RouteName> = ["fx", "fx-history"].iter().map(|route| route.parse().unwrap()).collect();
+    let all_pinned = policy(false).with_pinned_ca_unavailable(&routes);
+    let cases = [
+        (damaged(), all_pinned),
+        (loaded(Standing::NeedsLogin(NeedsLoginCause::Refused), &[]), policy(false)),
+    ];
+
+    cases.into_iter().for_each(|(before, policy)| {
+        let text = VaultChangeSummary::new(replace(), current(&before), &before, &policy).to_string();
+        assert!(!text.contains("available again"), "{text}");
+        assert!(
+            text.ends_with("routes using fx: fx (callers: fx-mcp), fx-history (callers: fx-mcp, reports)\n"),
+            "{text}"
+        );
+    });
 }
 
 #[test]
