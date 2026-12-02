@@ -746,6 +746,26 @@ async fn a_refused_token_request_does_not_show_a_token_sent_as_its_error_code() 
 }
 
 #[tokio::test]
+async fn a_refusal_with_a_known_code_names_it_in_fixed_text() {
+    // The description is response text the message must not copy, beside a code it names.
+    let description = "MADE-UP-DESCRIPTION-7a41";
+    let refusals = [
+        ("gmail_invalid_grant", 400, "invalid_grant"),
+        ("gmail_bad_refresh", 200, "bad_refresh_token"),
+    ];
+    for (credential, status, code) in refusals {
+        let answer = format!(r#"{{"error":"{code}","error_description":"{description}"}}"#);
+
+        let message = refused_token_request(credential, status, &answer, description).await;
+
+        assert_eq!(
+            message,
+            format!("the token request failed: HTTP {status}: the provider refused the request: {code}")
+        );
+    }
+}
+
+#[tokio::test]
 async fn an_out_of_range_expires_in_is_refused_without_showing_its_number() {
     let number = "730194628551";
     let answer = format!(r#"{{"access_token":"{ACCESS_TOKEN}","expires_in":{number},"refresh_token":"{REFRESH_TOKEN}"}}"#);
