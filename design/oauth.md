@@ -507,7 +507,8 @@ request (GitHub `/user`) or a revocation. Caller requests never become provider 
   check makes.
 - The upstream client sends it with a sibling of `send`, built-in roots only (never a route's pinned CA), no
   redirects, and reads at most 16 KiB of response into zeroizing memory. A provider response is never relayed to a
-  caller or the CLI.
+  caller or the CLI. A login error can name `invalid_grant` or `bad_refresh_token`, but in fixed text the service picks
+  from its own list, so the error copies no response byte.
 - Besides a caller request's slot, a provider request is the only way a secret leaves the service: the client secret
   in the form body or the Basic header; the code, verifier and refresh token in the form body of a token request; the
   refresh token in a revocation; and the new access token in the account request's bearer header. It is the one place

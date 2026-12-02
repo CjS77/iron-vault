@@ -1035,7 +1035,9 @@ pub enum ErrorCode {
     ConsentRefused = 57,
     /// `login`: the token request or the account request was not sent, failed or was refused, or the token response did
     /// not parse, has no refresh token or breaks an account record's rule. The message names the request (token or
-    /// account) and the HTTP status, error kind or rule, never a response byte.
+    /// account) and the HTTP status, error kind or rule, never a response byte. A refusal with `invalid_grant` or
+    /// `bad_refresh_token` names that code in fixed text the service picks, which is not a response byte; any other code
+    /// is left out.
     ProviderRequestFailed = 58,
     /// `login`: by the definition's mechanism, the `id_token` is missing or does not verify an account, or the account
     /// response did not parse or does not verify one; or the wall clock could not be read to check an `id_token`'s
