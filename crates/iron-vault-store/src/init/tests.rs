@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use secrecy::{ExposeSecret, SecretString};
 
@@ -13,7 +13,7 @@ use crate::{
     ConfigDigest, OsFs, RecoveryKeySecret, StanzaKind, StateFileName, read_passphrase_envelope, recover_approval, stanza_kinds,
     unlock_with_passphrase,
 };
-use crate::{UnfinishedKind, WriteStep, durable_replace};
+use crate::{ConfigFileName, UnfinishedKind, WriteStep, durable_replace};
 
 /// The passphrase work factor the tests seal at, so a run does not spend seconds in scrypt.
 const TEST_WORK_FACTOR: u8 = 2;
@@ -676,4 +676,129 @@ fn a_failed_fsync_anywhere_in_init_leaves_a_state_an_import_or_init_resumes() {
             assert_eq!(dirs.read(&fs), InitializationState::Initialized, "call {sync}");
         });
     });
+}
+
+/// Returns the path of the config file `name` in `dirs`.
+fn config_path(dirs: &Dirs, name: ConfigFileName) -> PathBuf {
+    dirs.config_dir.path().join(name.as_str())
+}
+
+/// Returns two calls of a fresh initialization: the directory fsync that makes `config.toml.sig.staged` durable, and
+/// the commit's creation of the temp file it renames to `approval.age`.
+fn stage_fsync_and_commit_start(dirs: &Dirs) -> (usize, usize) {
+    let probe = dirs.fault_fs();
+    dirs.init(&probe).unwrap();
+    let trace = probe.trace();
+    let staged = config_path(dirs, ConfigFileName::StagedSignature);
+    let rename = trace
+        .iter()
+        .position(|call| matches!(call, FsCall::Rename { to, .. } if *to == staged))
+        .unwrap();
+    assert_eq!(trace[rename + 1].op(), FsOp::SyncDir);
+    let create = (rename + 2..trace.len()).find(|&i| trace[i].op() == FsOp::CreatePrivate).unwrap();
+    assert!(matches!(&trace[create], FsCall::CreatePrivate(path) if path.parent() == Some(dirs.state_dir.path())));
+    (rename + 1, create)
+}
+
+/// Fails call `failed` of a fresh initialization and returns the calls that the cleanup of the uncommitted files makes
+/// after it, numbered: every later call in the config directory.
+fn cleanup_calls(dirs: &Dirs, failed: usize) -> Vec<(usize, FsCall)> {
+    let probe = dirs.fault_fs();
+    probe.fail_call(failed, io::ErrorKind::Other);
+    assert_eq!(dirs.init(&probe).unwrap_err().step(), InitStep::FirstApproval);
+    let config = dirs.config_dir.path();
+    probe
+        .trace()
+        .into_iter()
+        .enumerate()
+        .skip(failed + 1)
+        .filter(|(_, call)| match call {
+            FsCall::RemoveFile(path) => path.parent() == Some(config),
+            FsCall::SyncDir(path) => path == config,
+            _ => false,
+        })
+        .collect()
+}
+
+/// Returns the number of the cleanup's `n`th call (from 0) to `op`, and the path it acted on.
+fn nth_cleanup_call(calls: &[(usize, FsCall)], op: FsOp, n: usize) -> (usize, PathBuf) {
+    calls
+        .iter()
+        .filter(|(_, call)| call.op() == op)
+        .nth(n)
+        .map(|(i, call)| match call {
+            FsCall::RemoveFile(path) | FsCall::SyncDir(path) => (*i, path.clone()),
+            other => panic!("unexpected call {other:?}"),
+        })
+        .unwrap()
+}
+
+/// Fails call `failed` of a fresh initialization and then the cleanup's unlink of `config.toml.sig.staged`.
+fn fail_then_keep_staged(dirs: &Dirs, failed: usize) -> FaultFs {
+    let staged = config_path(dirs, ConfigFileName::StagedSignature);
+    let calls = cleanup_calls(dirs, failed);
+    let (unlink, _) = calls.iter().find(|(_, call)| *call == FsCall::RemoveFile(staged.clone())).unwrap();
+    let fs = dirs.fault_fs();
+    fs.fail_call(failed, io::ErrorKind::Other);
+    fs.fail_call(*unlink, io::ErrorKind::Other);
+    dirs.init(&fs).unwrap_err();
+    fs
+}
+
+/// Fails call `failed` of a fresh initialization, cuts the power at the cleanup's call `cut`, and loses power keeping
+/// the unsynced directory entry at `kept`.
+fn fail_then_lose_power(dirs: &Dirs, failed: usize, cut: usize, kept: &Path) -> FaultFs {
+    let fs = dirs.fault_fs();
+    fs.fail_call(failed, io::ErrorKind::Other);
+    fs.cut_power_after(cut);
+    dirs.init(&fs).unwrap_err();
+    fs.crash_keeping(&[kept]);
+    fs
+}
+
+/// Checks that `leave` leaves the vault Unfinished, and that the next `init` and the next `import` each finish, each
+/// from its own run of `leave`.
+fn assert_init_and_import_go_on(dirs: &Dirs, leave: impl Fn() -> FaultFs) {
+    let fs = leave();
+    assert_eq!(dirs.read(&fs), InitializationState::Unfinished(UnfinishedKind::Initialization));
+    dirs.init(&fs).unwrap();
+    assert_eq!(dirs.read(&fs), InitializationState::Initialized);
+    let fs = leave();
+    crate::import::tests::import_new_bundle(&dirs.state, &dirs.config, &fs).unwrap();
+    assert_eq!(dirs.read(&fs), InitializationState::Initialized);
+}
+
+#[test]
+fn a_failed_stage_fsync_then_a_failed_staged_unlink_leaves_unfinished() {
+    let dirs = Dirs::new("init-stage-fsync-staged-unlink");
+    let (stage_fsync, _) = stage_fsync_and_commit_start(&dirs);
+    assert_init_and_import_go_on(&dirs, || fail_then_keep_staged(&dirs, stage_fsync));
+}
+
+#[test]
+fn a_failed_commit_then_a_failed_staged_unlink_leaves_unfinished() {
+    let dirs = Dirs::new("init-commit-staged-unlink");
+    let (_, commit) = stage_fsync_and_commit_start(&dirs);
+    assert_init_and_import_go_on(&dirs, || fail_then_keep_staged(&dirs, commit));
+}
+
+/// The power is lost at the cleanup's first directory fsync, and the filesystem keeps only the pending config's unlink.
+#[test]
+fn a_failed_commit_then_power_loss_keeping_only_the_pending_unlink_leaves_unfinished() {
+    let dirs = Dirs::new("init-commit-keep-pending-unlink");
+    let (_, commit) = stage_fsync_and_commit_start(&dirs);
+    let (fsync, _) = nth_cleanup_call(&cleanup_calls(&dirs, commit), FsOp::SyncDir, 0);
+    let pending = config_path(&dirs, ConfigFileName::Pending);
+    assert_init_and_import_go_on(&dirs, || fail_then_lose_power(&dirs, commit, fsync, &pending));
+}
+
+/// The power is lost between the cleanup's two unlinks, and the filesystem keeps the first.
+#[test]
+fn a_failed_commit_then_power_loss_between_the_unlinks_leaves_unfinished() {
+    let dirs = Dirs::new("init-commit-between-unlinks");
+    let (_, commit) = stage_fsync_and_commit_start(&dirs);
+    let calls = cleanup_calls(&dirs, commit);
+    let (_, first) = nth_cleanup_call(&calls, FsOp::RemoveFile, 0);
+    let (second, _) = nth_cleanup_call(&calls, FsOp::RemoveFile, 1);
+    assert_init_and_import_go_on(&dirs, || fail_then_lose_power(&dirs, commit, second, &first));
 }

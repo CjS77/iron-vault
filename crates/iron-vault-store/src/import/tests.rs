@@ -146,6 +146,19 @@ fn source() -> (Fixture, Vec<u8>) {
     (fixture, encoded)
 }
 
+/// Imports a new source bundle with new keys, for tests elsewhere that check an import starts from the state they leave.
+pub(crate) fn import_new_bundle(state: &StateDirLock, config: &ConfigDirLock, fs: &impl StoreFs) -> Result<ImportedVault, ImportError> {
+    let (_fixture, encoded) = source();
+    let (keys, _recovery) = ImportKeys::generate();
+    import_vault_at(
+        (state, config),
+        fs,
+        (verify_encoded(&encoded).unwrap(), keys, vault_passphrase()),
+        (UtcSecond::EPOCH, TEST_WORK_FACTOR),
+        &mut Recorded::default(),
+    )
+}
+
 /// The vault opens with the identity the new vault passphrase unwraps, the recovery key opens the same identity, and
 /// the inventory names exactly the recipients `identity.age` was wrapped for, labelled by role.
 fn assert_opens(dirs: &Dirs, fs: &impl StoreFs, run: &Run, imported: &ImportedVault) {

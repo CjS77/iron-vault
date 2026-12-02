@@ -406,7 +406,7 @@ fn renames(fs: &FaultFs) -> Vec<PathBuf> {
 fn remove_pending_and_staged_is_durable_and_tolerates_absence() {
     let setup = Setup::new("cfg-remove");
     let fs = setup.staged_fs();
-    assert_eq!(remove_pending_and_staged(&setup.lock, &fs).unwrap(), [Pending, StagedSignature]);
+    assert_eq!(remove_pending_and_staged(&setup.lock, &fs).unwrap(), [StagedSignature, Pending]);
     assert_trace_properties(&fs.trace());
     fs.crash();
     assert_eq!((setup.contents(&fs, Pending), setup.contents(&fs, StagedSignature)), (None, None));
@@ -414,8 +414,32 @@ fn remove_pending_and_staged_is_durable_and_tolerates_absence() {
     assert_eq!(remove_pending_and_staged(&setup.lock, &fs).unwrap(), []);
 }
 
+/// An earlier call may have unlinked the staged approval and then failed its fsync, so the pending config's unlink waits
+/// for a directory fsync that succeeds even when the staged approval is already gone.
 #[test]
-fn remove_failure_at_each_call_names_the_step_and_the_file_and_tries_the_rest() {
+fn an_absent_staged_approval_is_still_fsynced_before_the_pending_config_is_unlinked() {
+    let setup = Setup::new("cfg-remove-absent-staged");
+    let fs = setup.staged_fs();
+    // An earlier call's unlink, which no fsync has made durable.
+    fs.remove_file(&setup.path(StagedSignature)).unwrap();
+    let base = fs.trace().len();
+    fs.fail_call(base + 1, io::ErrorKind::Other);
+    let cause = ConfigWriteError::Io {
+        step: WriteStep::SyncDir,
+        file: StagedSignature,
+        kind: io::ErrorKind::Other,
+    };
+    let error = RemoveStagingError { removed: vec![], cause };
+    assert_eq!(remove_pending_and_staged(&setup.lock, &fs), Err(error));
+    assert!(setup.contents(&fs, Pending).is_some());
+    let base = fs.trace().len();
+    assert_eq!(remove_pending_and_staged(&setup.lock, &fs).unwrap(), [Pending]);
+    let calls: Vec<_> = fs.trace()[base..].iter().map(FsCall::op).collect();
+    assert_eq!(calls, [FsOp::RemoveFile, FsOp::SyncDir, FsOp::RemoveFile, FsOp::SyncDir]);
+}
+
+#[test]
+fn remove_failure_at_each_call_names_the_step_and_the_file_and_keeps_the_pending_config() {
     let setup = Setup::new("cfg-remove-steps");
     let io = |step, file| ConfigWriteError::Io {
         step,
@@ -423,11 +447,13 @@ fn remove_failure_at_each_call_names_the_step_and_the_file_and_tries_the_rest() 
         kind: io::ErrorKind::PermissionDenied,
     };
     // For each call: the error, the files reported removed, then whether the pending config and the staged approval
-    // are left on disk.
+    // are left on disk. The first failure stops the removal, so the pending config stays until the staged approval's
+    // unlink and its fsync have succeeded.
     let cases = [
+        (io(WriteStep::Remove, StagedSignature), vec![], true, true),
+        (io(WriteStep::SyncDir, StagedSignature), vec![StagedSignature], true, false),
         (io(WriteStep::Remove, Pending), vec![StagedSignature], true, false),
-        (io(WriteStep::Remove, StagedSignature), vec![Pending], false, true),
-        (io(WriteStep::SyncDir, Pending), vec![Pending, StagedSignature], false, false),
+        (io(WriteStep::SyncDir, Pending), vec![StagedSignature, Pending], false, false),
     ];
     cases
         .into_iter()
@@ -440,22 +466,34 @@ fn remove_failure_at_each_call_names_the_step_and_the_file_and_tries_the_rest() 
             assert_eq!(setup.contents(&fs, Pending).is_some(), pending_left, "fault at call {i}");
             assert_eq!(setup.contents(&fs, StagedSignature).is_some(), staged_left, "fault at call {i}");
             assert_eq!(setup.active_pair(&fs), (Gen::Old, Gen::Old), "fault at call {i}");
-            // Every attempt reaches the directory fsync, so the unlink that did happen is made durable.
-            assert_eq!(fs.trace().len(), 3, "fault at call {i}");
+            // Nothing is retried, and nothing runs after the failure.
+            assert_eq!(fs.trace().len(), i + 1, "fault at call {i}");
         });
 }
 
+/// Power loss at any call, keeping any unsynced unlinks, never leaves the staged approval without the pending config.
 #[test]
 fn remove_survives_a_crash_at_every_point() {
     let setup = Setup::new("cfg-remove-crash");
-    (0..=3).for_each(|k| {
-        let fs = setup.staged_fs();
-        fs.cut_power_after(k);
-        let result = remove_pending_and_staged(&setup.lock, &fs);
-        fs.crash();
-        assert_eq!(setup.active_pair(&fs), (Gen::Old, Gen::Old));
-        let gone = (setup.contents(&fs, Pending), setup.contents(&fs, StagedSignature)) == (None, None);
-        assert!(result.is_err() || gone, "an Ok remove was undone by a crash at {k}");
+    let unsynced: [&[ConfigFileName]; 4] = [&[], &[Pending], &[StagedSignature], &[Pending, StagedSignature]];
+    (0..=4).for_each(|k| {
+        unsynced.iter().for_each(|kept| {
+            let fs = setup.staged_fs();
+            fs.cut_power_after(k);
+            let result = remove_pending_and_staged(&setup.lock, &fs);
+            let paths: Vec<_> = kept.iter().map(|&name| setup.path(name)).collect();
+            fs.crash_keeping(&paths.iter().map(PathBuf::as_path).collect::<Vec<_>>());
+            assert_eq!(setup.active_pair(&fs), (Gen::Old, Gen::Old));
+            let (pending, staged) = (setup.contents(&fs, Pending), setup.contents(&fs, StagedSignature));
+            assert!(
+                pending.is_some() || staged.is_none(),
+                "a staged approval alone after a crash at {k}, keeping {kept:?}"
+            );
+            assert!(
+                result.is_err() || (pending, staged) == (None, None),
+                "an Ok remove was undone by a crash at {k}"
+            );
+        });
     });
 }
 

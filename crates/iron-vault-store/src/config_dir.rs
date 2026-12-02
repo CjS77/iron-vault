@@ -141,8 +141,8 @@ impl ConfigReadError {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{cause}")]
 pub struct RemoveStagingError {
-    /// The files that were unlinked, pending first. After a [`WriteStep::SyncDir`] failure the unlinks are visible but
-    /// may not survive power loss.
+    /// The files that were unlinked, staged approval first. After a [`WriteStep::SyncDir`] failure the last unlink is
+    /// visible but may not survive power loss.
     pub removed: Vec<ConfigFileName>,
     /// The first failure.
     pub cause: ConfigWriteError,
@@ -225,33 +225,46 @@ pub fn read_config_file(lock: &ConfigDirLock, fs: &impl StoreFs, name: ConfigFil
     })
 }
 
-/// Durably removes `config.toml.pending` and `config.toml.sig.staged`, then fsyncs the directory once. Returns the
-/// files that existed and were removed, pending first.
+/// Durably removes `config.toml.sig.staged`, then `config.toml.pending`. Returns the files that existed and were
+/// removed, staged approval first.
 ///
-/// A file that is already absent is not an error. Both removals are tried even if the first fails, and the directory
-/// is fsynced if either one happened. The first failure is the one reported, beside the files that were removed. A
-/// [`WriteStep::SyncDir`] failure comes after the unlinks.
+/// A file that is already absent is not an error. The staged approval's unlink is followed by a directory fsync even
+/// when it was absent, because an earlier call may have unlinked it and then failed that fsync. The pending config is
+/// unlinked only once that fsync has succeeded, so power loss cannot keep its unlink and bring back a staged approval
+/// with no config beside it. That success does not prove that an earlier, failed fsync's unlink reached the disk: after a
+/// failed writeback, Linux can report a later fsync as a success. The pending config's unlink is fsynced only if it
+/// happened.
+///
+/// The first failure stops the call, keeping the pending config if it comes before that unlink, and is reported beside
+/// the files already removed. Nothing is retried. After a [`WriteStep::SyncDir`] failure the last unlink is visible but
+/// may not survive power loss.
 pub fn remove_pending_and_staged(lock: &ConfigDirLock, fs: &impl StoreFs) -> Result<Vec<ConfigFileName>, RemoveStagingError> {
-    let dir = lock.dir();
-    let attempts = STAGING_FILES.map(|name| (name, unlink_in(fs, dir, name.as_str())));
-    let removed: Vec<_> = attempts.iter().filter(|(_, r)| r.is_ok()).map(|(name, _)| *name).collect();
-    let first_error = attempts.iter().find_map(|(name, r)| match r {
-        Err(f) if f.kind != io::ErrorKind::NotFound => Some((*name, *f)),
-        _ => None,
-    });
-    let synced = match removed.first() {
-        Some(first) => fs
-            .sync_dir(dir)
-            .map_err(StepFailure::new(WriteStep::SyncDir))
-            .map_err(ConfigWriteError::io(*first)),
-        None => Ok(()),
-    };
-    let failure = first_error
-        .map(|(name, failure)| ConfigWriteError::io(name)(failure))
-        .or(synced.err());
-    match failure {
-        Some(cause) => Err(RemoveStagingError { removed, cause }),
-        None => Ok(removed),
+    let mut removed = Vec::new();
+    let result = [(ConfigFileName::StagedSignature, true), (ConfigFileName::Pending, false)]
+        .into_iter()
+        .try_for_each(|(name, always_sync)| {
+            let unlinked = unlink_staging_file(lock, fs, name)?;
+            removed.extend(unlinked.then_some(name));
+            if unlinked || always_sync {
+                fs.sync_dir(lock.dir())
+                    .map_err(StepFailure::new(WriteStep::SyncDir))
+                    .map_err(ConfigWriteError::io(name))
+            } else {
+                Ok(())
+            }
+        });
+    match result {
+        Ok(()) => Ok(removed),
+        Err(cause) => Err(RemoveStagingError { removed, cause }),
+    }
+}
+
+/// Unlinks the staging file `name` without the directory fsync. Returns `false` if it was already absent.
+fn unlink_staging_file(lock: &ConfigDirLock, fs: &impl StoreFs, name: ConfigFileName) -> Result<bool, ConfigWriteError> {
+    match unlink_in(fs, lock.dir(), name.as_str()) {
+        Ok(()) => Ok(true),
+        Err(failure) if failure.kind == io::ErrorKind::NotFound => Ok(false),
+        Err(failure) => Err(ConfigWriteError::io(name)(failure)),
     }
 }
 

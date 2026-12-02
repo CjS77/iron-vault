@@ -225,14 +225,14 @@ fn every_leftover_beside_a_verified_pair_is_discarded_and_never_promoted() {
             "uncommitted",
             Some(NEW_CONFIG),
             Some(signed(ApprovalPayload::new(vault, version(3), new_digest))),
-            vec![pending(Pending), staged(Some(3))],
+            vec![staged(Some(3)), pending(Pending)],
         ),
         ("superseded", None, Some(old_envelope), vec![staged(Some(1))]),
         (
             "duplicate",
             Some(NEW_CONFIG),
             Some(signed(ApprovalPayload::new(vault, version(2), new_digest))),
-            vec![pending(Pending), staged(Some(2))],
+            vec![staged(Some(2)), pending(Pending)],
         ),
         (
             "digest not committed",
@@ -287,13 +287,13 @@ fn a_staged_approval_never_committed_is_discarded_and_its_version_stays_consumed
     assert_eq!(recovered.published().config(), OLD_CONFIG);
     let discarded = [
         DiscardedFile {
-            file: Pending,
-            signed_for: None,
+            file: StagedSignature,
+            signed_for: Some(version(2)),
             conflicting: false,
         },
         DiscardedFile {
-            file: StagedSignature,
-            signed_for: Some(version(2)),
+            file: Pending,
+            signed_for: None,
             conflicting: false,
         },
     ];
@@ -518,7 +518,8 @@ fn the_first_unreadable_file_in_order_is_reported() {
     assert_eq!(fs.trace().len() - base, 3);
 }
 
-/// A discard that fails partway reports, and so logs, each leftover it removed.
+/// A discard that fails partway reports, and so logs, each leftover it removed, and keeps the pending config until the
+/// staged approval's removal is durable.
 #[test]
 fn a_partial_discard_still_reports_the_files_it_removed() {
     let setup = Setup::new("rcv-partial-discard");
@@ -532,20 +533,33 @@ fn a_partial_discard_still_reports_the_files_it_removed() {
         signed_for: Some(version(3)),
         conflicting: false,
     };
-    // For each failing call: what recovery reports discarding, and whether the pending config is left.
+    // For each failing call of the discard, counted from its first: what recovery reports discarding, and whether the
+    // pending config and the staged approval are left.
     let cases = [
-        (FsOp::RemoveFile, vec![staged], true),
-        (FsOp::SyncDir, vec![pending, staged], false),
+        (0, vec![], true, true),
+        (1, vec![staged], true, false),
+        (2, vec![staged], true, false),
+        (3, vec![staged, pending], false, false),
     ];
-    cases.into_iter().for_each(|(op, discarded, pending_left)| {
+    let leftovers = || {
         let (fs, state) = row(&setup, 1);
         let payload = ApprovalPayload::new(state.vault_id(), version(3), ConfigDigest::of(NEW_CONFIG));
         write_pending(&setup.config_lock, &fs, NEW_CONFIG).unwrap();
         write_staged(&setup.config_lock, &fs, &signed(payload)).unwrap();
-        fs.fail_first(op, io::ErrorKind::PermissionDenied);
+        (fs, state)
+    };
+    let (probe, state) = leftovers();
+    let base = probe.trace().len();
+    recover(&setup, &probe, &state).unwrap();
+    let first_unlink = (base..probe.trace().len())
+        .find(|&i| probe.trace()[i].op() == FsOp::RemoveFile)
+        .unwrap();
+    cases.into_iter().for_each(|(call, discarded, pending_left, staged_left)| {
+        let (fs, state) = leftovers();
+        fs.fail_call(first_unlink + call, io::ErrorKind::PermissionDenied);
         let recovered = recover(&setup, &fs, &state).unwrap();
-        assert_eq!(recovered.discarded(), discarded, "{op:?} fails");
-        assert_eq!(setup.read(&fs, Pending).is_some(), pending_left, "{op:?} fails");
-        assert_eq!(setup.read(&fs, StagedSignature), None, "{op:?} fails");
+        assert_eq!(recovered.discarded(), discarded, "call {call} fails");
+        assert_eq!(setup.read(&fs, Pending).is_some(), pending_left, "call {call} fails");
+        assert_eq!(setup.read(&fs, StagedSignature).is_some(), staged_left, "call {call} fails");
     });
 }
