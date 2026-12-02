@@ -44,9 +44,9 @@ desktop or a shared workstation. Each step links to its section of the
 The recipe ends when `sudo iron-vault status` shows Ready after `docker compose restart iron-vault`, and that request
 reaches its route.
 
-## Not yet built
-
-- The [TPM approval signer](tpm-approval.md): in this profile every approver uses an approval passphrase.
+Optionally, [approve with a TPM PIN](../installation/compose-install.md#approve-with-a-tpm-pin): the host runs the
+[TPM approval signer](tpm-approval.md) and the service reaches it through a mounted socket. On a Compose host it has had
+no release check on a real machine yet, so don't rely on it for real secrets there.
 
 ## Reference
 

@@ -108,7 +108,8 @@ Anything but `yes` declines. Nothing changes: `status` still shows `approval com
 What to check in a summary:
 
 - **Header.** `vault` is your vault, and `committed version` is the one `status` shows. After
-  [tamper detection](tamper-detection.md) it reads `no active config`, and every table is listed as added.
+  [tamper detection](tamper-detection.md) the summary's first line after the header reads `no active config`, and every
+  table is listed as added.
 - **`callers`** (`+` added, `-` removed, `~` changed). A new caller, a changed listener or `token changed` you didn't
   expect.
 - **`route grants`**: which caller gains or loses which route.

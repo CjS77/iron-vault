@@ -33,7 +33,7 @@ The diagram is the one in the specification. The table below says the same in wo
 | Locked | Checking | `iron-vault unlock` or `iron-vault unlock --recovery` opened the vault. |
 | Checking | Ready | The config check passed: storage and the current approval verify. |
 | Checking | Unavailable | The config check failed: the policy is invalid, or shared state is damaged. |
-| Ready | Checking | A reload (SIGHUP), a `config approve` about to commit, or a committed `replace` or `rm`. |
+| Ready | Checking | A reload (SIGHUP), a `config approve` about to commit, or a committed `replace`, `rm` or `login`. |
 | Ready | Locked | `iron-vault lock`. Key removal (a YubiKey) comes in a later phase. |
 | Unavailable | Checking | A config approval from `policy invalid`, or an authorized repair. |
 | Unavailable | Locked | `iron-vault lock`. |
@@ -103,9 +103,13 @@ when the vault is open. The rest run only where this table says; elsewhere they 
 | `unlock`, `unlock --recovery` | | yes | | | |
 | `init`, `import` | | yes | | | |
 | `recovery check` | | yes | | yes | |
+| `reset` | | yes | | yes | yes |
 | `lock` | | | | yes | yes |
 | `config approve` | | | | yes | `policy invalid` only |
-| `add`, `replace`, `rm`, `export` | | | | yes | |
+| `add`, `replace`, `rm`, `export`, `login` | | | | yes | |
+| `recipient list`, `recipient add`, `recipient remove` | | | | yes | |
+| `approver list`, `approver add`, `approver remove` | | | | yes | |
+| `forget-machine` | | | | yes | |
 | reload (SIGHUP) | | | | yes | |
 
 A SIGHUP in any state but Ready is ignored, so a reload is never a way out of Unavailable.

@@ -21,7 +21,7 @@ Every record has these fields:
 | Field | Type | Value |
 |---|---|---|
 | `timestamp` | string | RFC 3339 in UTC with fractional seconds, such as `2026-11-05T10:15:30.123456Z` |
-| `level` | string | `ERROR`, `WARN`, `INFO`, `DEBUG` or `TRACE` |
+| `level` | string | `ERROR`, `WARN` or `INFO`; the service logs nothing below `INFO` |
 | `target` | string | `iron-vault.request` for the request event, `iron-vault.audit` for audit events, a module path for a diagnostic record |
 | `service` | string | always `iron-vault` |
 | `service_version` | string | the release version |
@@ -30,8 +30,9 @@ Every record has these fields:
 | `message` | string | a short fixed phrase; values are in fields, never in the message |
 | `event` | string | the event name; request and audit events only |
 
-Request and audit events are always written, at any level set for diagnostic records, so no setting can turn
-the audit log off. A field with no value is left out, never written as `null` or `""`. Fixed labels are snake_case
+Request and audit events are always written, so no setting can turn the audit log off. A field with no value is left
+out, never written as `null`, with one exception: `vault.reset` always writes `files` and `foreign`, as `""` when the
+list is empty. Fixed labels are snake_case
 (`policy_invalid`, `wrong_passphrase`); event names are kebab-case after the dot. A list is one string with its items
 separated by `,`.
 
@@ -161,7 +162,8 @@ command's answer, if it gave one, says what happened.
 For the OAuth events, `credential` is the account and `client` is the OAuth client record it names. `failure` is
 `request_check` (the request broke the provider definition, so nothing was sent), `not_delivered`, `maybe_delivered`,
 `server_error`, `unparseable` or `provider_error` (the provider refused with another error code, such as
-`invalid_client`). For `credential.revoke-failed`, `failure` is `not_serving` (the service was not serving, so
+`invalid_client`). `credential.refresh-failed` can also have `marker_write`: a rotating refresh could not write its
+refresh marker, so nothing was sent. For `credential.revoke-failed`, `failure` is `not_serving` (the service was not serving, so
 nothing was sent; this includes a change that was written but whose config check then failed), `client_unreadable`,
 `request_check`, `not_delivered`, `maybe_delivered`, `server_error`, `unparseable` (the answer could not be read whole,
 or a 2xx body that starts as a JSON object isn't one) or `refused` (a string `error` that the service reads as a
@@ -268,7 +270,7 @@ of a credential record.
 | `migration.import-refused` | WARN | An import was refused after the bundle arrived and before anything was written | `refusal` (`bundle_invalid` or `wrong_passphrase`); `detail`, the fixed name of the failed rule or check, for `bundle_invalid` |
 | `migration.import-discarded` | WARN | An unfinished import was discarded by `import` or `init` | `files`: the names removed, `config.toml` among them when the import wrote one |
 | `migration.imported` | INFO | The import's last write is durable | `vault_id`, `records`, `approvers`, `committed_version`, `highest_reserved`, `recipient_roles` (the enrolled roles) |
-| `migration.import-failed` | WARN | A write of the import failed | `step` (the import's step number), `error_kind` |
+| `migration.import-failed` | WARN | A write of the import failed, or its task ended without a result | `step` (the import's step number, or `discard` when discarding an unfinished import failed) and `error_kind`; both left out when the task ended without a result |
 
 ## `jq` recipes
 

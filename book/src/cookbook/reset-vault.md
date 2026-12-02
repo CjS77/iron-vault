@@ -113,7 +113,7 @@ iron-vault list
 - **`reset-failed`.** A file could not be read or removed, or a directory could not be synced. Fix the cause the
   message names, or for a sync wait a while, and run `iron-vault reset` again. If `status` shows `reset unfinished`, some files may already be gone, and `unlock` and `init` refuse until
   `reset` finishes.
-- **`reset-failed` that ends `writing the owner-lock file failed or could not be confirmed`.** The vault may still be
+- **`reset-failed` that says `writing the owner-lock file failed or could not be confirmed`.** The vault may still be
   whole, and if host unlock is set up, a restart, crash or reboot may open the vault unattended. Don't restart the service. Find
   `owner-lock file write failed` in its log, fix the cause, and run `iron-vault reset` again: it writes the file again
   before it removes anything. Don't run `unlock` to retry the write, as the [lock recipe](lock-unlock-restart.md) does

@@ -8,7 +8,9 @@ directory are the same for every profile.
 Before the service unlocks anything, it checks each path it reads: every directory above the file must be owned by
 root or the service account and not writable by anyone else, and the file must have the owner and mode below. The log
 directory is the exception: a directory above it may be group-writable when root owns it, because Debian and Ubuntu
-ship `/var/log` as `drwxrwxr-x root syslog`. The service refuses to start on an unsafe path and names the path that
+ship `/var/log` as `drwxrwxr-x root syslog`. A root-owned sticky directory such as `/tmp` may be writable by others
+above the binary, the runtime directory and the log directory, but never above the state directory, the config
+directory or the config. The service refuses to start on an unsafe path and names the path that
 failed. The service never repairs a directory: an existing one with the wrong mode is refused. On a protected install,
 the package's `tmpfiles.d` puts back the owner and mode of its three directories (`/etc/iron-vault`,
 `/var/lib/iron-vault` and `/run/iron-vault`) at boot and on upgrade, so that refusal shows only until then.
@@ -165,12 +167,13 @@ writes its own copy.
 | `operational.age` | The passphrase envelope: the operational identity, sealed with the vault passphrase. |
 | `approver-<id>.age` | An approver key envelope, one per software approver: the key that signs config approvals for it, sealed with its approval passphrase. `init` writes one for its approver. |
 | `approver-<id>.tpm` | A TPM key blob, one per TPM approver, mode `0600`: the wrapped key only the TPM that made it can load. It is not secret. |
-| `approval.age` | The approval state: the committed and highest reserved approval versions. |
+| `approval.age` | The approval state: the pinned approvers and the committed and highest reserved approval versions. |
 | `manifest.age` | The vault manifest: which credential records exist, sealed with a code only the vault identity can make. |
 | `record-<id>-<digest prefix>.age` | One credential record: its kind, secret and permitted origins. `<digest prefix>` is the first 8 bytes of the file's digest in the manifest, in hex, so a rewritten record gets a new name. |
 | `recovery.toml` | When `recovery check` last proved the recovery key. Holds no secret. |
 | `init.unfinished` | An empty marker of an `init` that has not finished. `init` run again discards it. |
 | `import.unfinished` | An empty marker of an `import` that has not finished. While it is there `unlock` refuses; `import` or `init` run again discards it. |
+| `reset.unfinished` | An empty marker of a `reset` past its commit point that has not finished. While it is there `status` shows `reset unfinished`, and `unlock`, `init` and `import` refuse; run `iron-vault reset` again. |
 | `locked-by-owner` | An empty file that `lock` and `reset` write, and a passphrase `unlock` or `unlock --recovery` removes. While it is there, a Protected or Container service that starts, even after a crash or a reboot, skips host unlock and goes to Locked. `init`, `import` and `reset` remove it too. |
 | `lock` | The lock that keeps one writer at a time. |
 | `.<name>.tmp` | A temporary file a durable write uses before its rename. |
@@ -209,7 +212,7 @@ in both places. The [audit log reference](audit-log.md) lists what it holds, and
 
 The config pair is signed and the `.age` vault files are sealed, so a change the service did not make to any of them
 is caught, not obeyed. Editing one by hand, even to fix a typo, makes the service refuse it. `recovery.toml`,
-`init.unfinished`, the lock files, the temporary files and the log are neither signed nor sealed: only the owner and
+the `.unfinished` markers, the lock files, the temporary files and the log are neither signed nor sealed: only the owner and
 mode rules above protect them.
 
 - **`config.toml` and `config.toml.sig`.** On a SIGHUP, or at unlock, the service reads the pair and checks the
@@ -227,7 +230,8 @@ mode rules above protect them.
 - **`identity.age`, `operational.age` and `approval.age`.** Damage to the shared state makes `unlock`
   refuse, or sends the service to Unavailable (`recovery needed`), with `vault.shared-state-damaged` in the log.
 - **`approver-<id>.age`.** Only that approver's prompt reads it: a damaged or swapped key file makes its answer fail
-  for `config approve`, `replace`, `rm` and `recipient remove`, and signs nothing.
+  for `config approve`, `replace`, `rm`, `recipient remove`, `approver add`, `approver remove` and a `login` that needs
+  owner presence, and signs nothing.
 - **`recovery.toml`** is plain text, so reminders work while the vault is locked. It holds only two times, when
   reminders started counting and when the last recovery check ran, so an edit can change no more than when `status`
   reminds you to check the recovery key.

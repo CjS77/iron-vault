@@ -264,9 +264,16 @@ example, would send its requests to `http://localhost/gh` over the socket in pla
 every tool can talk to a socket file; for those, use the
 `http://127.0.0.1` listener with a caller token. The step-4 config has no such listener. Add one as described in
 [linux-install.md](linux-install.md#add-a-tcp-listener): it needs a listener socket unit, a `[listeners.<name>]` table
-with the same address, and a caller with `token_hash`. Get the token with
-`(umask 077; sudo iron-vault caller-token > ~/.iron-vault-token)`: the token goes to a file only the caller can read, and
-the `token_hash` line for the caller's table goes to the terminal. The service keeps only the hash.
+with the same address, and a caller with `token_hash`. Get the token from `alice`'s terminal, then give it to the
+caller's account, `code` here:
+
+```sh
+(umask 077; sudo iron-vault caller-token > caller-token.tmp)
+sudo install -o code -m 0600 caller-token.tmp ~code/.iron-vault-token && rm caller-token.tmp
+```
+
+The `token_hash` line for the caller's table goes to the terminal, and the token ends up in a file only `code` can read.
+The service keeps only the hash.
 Some command-line tools, such as `gh`, need more than a base URL change and are not supported yet
 ([future spec §3](../../../design/future-specifications.md#3-conditional-phase-forward-proxy-and-cli-compatibility)).
 

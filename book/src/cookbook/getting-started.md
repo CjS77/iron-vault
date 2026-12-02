@@ -95,6 +95,7 @@ AGE-SECRET-KEY-1…
 (QR code)
 Type yes once you have saved the recovery key: yes
 initialized vault 4b3faa85-…: approval version 1 committed
+recipients: operational, recovery
 run iron-vault unlock to start serving
 ```
 
@@ -300,7 +301,7 @@ Nothing leaves the machine. The log's `reason` field says why: `unauthenticated`
 ## What can go wrong
 
 - **``iron-vault: refusing to start: /home/alice/projects/iron-vault/target/debug/iron-vault is not trusted:
-  /home/alice/projects is writable by group 1001; run `chmod g-w /home/alice/projects` ``.** Run the binary from `~/.local`, not
+  /home/alice/projects is writable by group 'alice'; run `chmod g-w /home/alice/projects` ``.** Run the binary from `~/.local`, not
   from `target/` in a group-writable checkout, and run the `chmod` in step 1.
 - **`iron-vault: refusing to start: … is not trusted: /tmp is a shared directory other users can write; move the state
   directory, config, TLS key or certificate out of /tmp rather than changing its permissions`.** Point `XDG_CONFIG_HOME` and

@@ -100,8 +100,8 @@ sudo apt install ./target/debian/iron-vault_*.deb
 ```
 
 `scripts/build-deb.sh` builds both the service and the helper (`cargo deb` alone builds only the service), checks the package, and
-writes it to `target/debian/`. `IRON_VAULT_SKIP_LINTIAN=1` skips the `lintian` check
-([details](../../../design/linux-package.md#building-and-checking-the-package)).
+writes it to `target/debian/`. Without `lintian` installed the script stops, unless you set `IRON_VAULT_SKIP_LINTIAN=1`
+to build the package without that check ([details](../../../design/linux-package.md#building-and-checking-the-package)).
 
 The package creates the `iron-vault` account and its directories, and enables and starts `iron-vault.service`. The
 service starts Locked with no vault. The installer says how to check its state and which command to run next.

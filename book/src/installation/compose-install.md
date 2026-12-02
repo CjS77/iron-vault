@@ -161,8 +161,9 @@ This generates the host unlock identity and seals it to the TPM, as root. The se
 sudo packaging/compose/host/provision-host-unlock.sh
 ```
 
-It writes `/etc/iron-vault-host/host-unlock.cred` (root, `0600`) and prints one line to the terminal: the identity's
-recipient key, `age1...`. Note it down to compare with what you enrol. The script refuses to run if the credential
+It writes `/etc/iron-vault-host/host-unlock.cred` (root, `0600`) and prints the identity's recipient key, `age1...`,
+then a line on stderr that starts `sealed /etc/iron-vault-host/host-unlock.cred`. Note the key down to compare with what
+you enrol. The script refuses to run if the credential
 already exists. `--with-key host+tpm2` also ties the seal to the host's `/var/lib/systemd/credential.secret`; no other
 value is accepted.
 
@@ -267,8 +268,9 @@ Use the body your application sends. A request outside the caller's routes is re
 ## Approve with a TPM PIN
 
 This is optional. A signing key that never leaves the host's TPM can approve your configs, and the changes that need
-you present, once you type its PIN. It adds an approver and replaces none. Ubuntu 24.04 LTS only, as on a protected
-install, and **it has had no release check on a real machine yet, so don't rely on it for real secrets.**
+you present, once you type its PIN. It adds an approver and replaces none. The host runs Ubuntu 26.04 LTS (24.04 LTS
+also runs), as on a protected install. The signer completed its release check on a protected install, but **on a
+Compose host it has had no release check on a real machine yet, so don't rely on it for real secrets there.**
 
 The container never touches the TPM. The host runs the TPM signing helper from the Linux package, and the service
 reaches its socket through the read-only mount of `/run/iron-vault-tpm`. The helper answers only uid 460, the service
@@ -305,8 +307,8 @@ and the helper's one permitted peer are already the service. `tpm-udev` gives th
 helper's unit adds for the helper alone. A container whose Compose file mounts `/run/iron-vault-tpm` sees the socket at
 once; it needs no restart.
 
-**A stack set up from 0.7.0-alpha or earlier** has no such mount, and its service answers `approver add --kind tpm`
-with exit code 44 however the host is set up. Give it the mount before you enrol:
+**A stack set up from 0.6.0-alpha or earlier** has no such mount, and its service refuses `approver add --kind tpm`
+with error 44 (`approver-kind-unavailable`) however the host is set up. Give it the mount before you enrol:
 
 1. Install this release's tmpfiles file, which adds `/run/iron-vault-tpm`, and create the directory:
 
@@ -527,7 +529,7 @@ new host CLI out of the image as in step 2, so it matches the service. Without a
 
 If you take a new reference `compose.yaml`, install the same release's tmpfiles file and run `sudo systemd-tmpfiles
 --create` first ([step 1](#1-install-the-host-files)): a bind whose source directory is missing, such as
-`/run/iron-vault-tpm` on a host set up from 0.7.0-alpha or earlier, makes Docker refuse to start the service ("bind
+`/run/iron-vault-tpm` on a host set up from 0.6.0-alpha or earlier, makes Docker refuse to start the service ("bind
 source path does not exist"). The vault is unharmed; the service stays down until the directory exists.
 
 Read the release's **Breaking changes** in the changelog first. If it says the new release cannot open the old vault, as

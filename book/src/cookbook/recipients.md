@@ -114,9 +114,10 @@ was lost, rotate the provider credentials too.
 
 ### 5. Add another machine's key
 
-Whoever holds an enrolled key's secret half can open every credential. **Enrol only a key you control.** It is used by
-the [host unlock handoff](../reference/files.md#container) in the [Container profile](../installation/compose-install.md);
-no other v0 command uses it.
+Whoever holds an enrolled key's secret half can open every credential. **Enrol only a key you control.** A key enrolled
+this way has the role `added`: it is the alternate migration path, and no Iron Vault command asks for it. A host unlock
+identity, such as one provisioned after a lost TPM, is enrolled with
+[`recipient add --host-unlock`](../reference/cli.md#iron-vault-recipient-add) instead, under the role `host-unlock`.
 
 Generate the key on the other machine, for example with `age-keygen`, and enrol its public `age1…` key:
 

@@ -71,18 +71,22 @@ The checks run in four stages, and the detail depends on which stage refused the
    ```
 
    Look at that line and check it against the rules below. The parser's own message for each rule is listed in this
-   page's tables so that you can tell which rule a value breaks. Two parse faults are named in the detail:
+   page's tables so that you can tell which rule a value breaks. Three parse faults are named in the detail:
 
    ```text
+   config is not valid UTF-8 at line 3, column 9
    config has no schema_version at line 1, column 1
    config schema_version 2 is unsupported at line 1, column 18
    ```
 
 2. **Validation** checks the tables against each other, for example that every route a caller is granted is defined.
-   It reports every fault it finds, joined by `; `, in full.
+   It reports every fault it finds, joined by `; `, in full, except two that would quote your file: an
+   `isolated-network` caller's address (`caller backoffice needs listener backoffice to bind a dedicated address`) and
+   an overlapping prefix (`route fx prefix overlaps route fx-v2 prefix`).
 
 3. **Activation** checks the config against the vault and the host: that each credential exists and permits the
-   route's upstream, and that each peer caller's account exists. It also reports every fault in full.
+   route's upstream, and that each peer caller's account exists. It also reports every fault in full, except that a
+   refused upstream is not named: `route brave sends credential brave to an origin its record does not permit`.
 
 4. **Serving checks** run last. The service builds the upstream HTTP clients the routes need and, when the config moves
    the log, checks the new [log destination](#logging). A failure here gives one fixed phrase, such as
