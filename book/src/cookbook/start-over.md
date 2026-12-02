@@ -1,7 +1,5 @@
 # Start over in development mode
 
-*Checked with `iron-vault 0.2.0-alpha (features: dev-mode)`, built from `main` at `378d57d`.*
-
 Delete a development install's vault, config and log, so the service starts ready for `init`. **This deletes every
 credential in the development vault; the recovery key cannot bring them back.**
 

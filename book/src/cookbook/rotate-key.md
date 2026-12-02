@@ -1,7 +1,5 @@
 # Rotate a provider key
 
-*Checked with `iron-vault 0.2.0-alpha (features: dev-mode)`, built from `main` at `378d57d`.*
-
 Give a stored credential a new secret; every route that uses it sends the new one, with no config change or restart.
 Revoke the old key at the provider afterwards: the provider accepts it until you do.
 
@@ -82,12 +80,11 @@ jq -c 'select(.event == "credential.replaced")' ~/iron-vault-dev.log
 ```
 
 ```json
-{"service":"iron-vault","service_version":"0.2.0-alpha","schema_version":1,"deployment_profile":"development","timestamp":"2026-11-07T10:20:34.208637Z","level":"INFO","message":"credential replaced","event":"credential.replaced","credential":"httpbin_key","old_record_id":"f40ebf97-…","record_id":"22327b62-…","kind":"static","origins":"https://httpbin.org:443","old_kind":"static","old_origins":"https://httpbin.org:443","target":"iron-vault.audit"}
+{"service":"iron-vault","service_version":"0.9.0-beta","schema_version":2,"deployment_profile":"development","timestamp":"2026-11-07T10:20:34.208637Z","level":"INFO","message":"credential replaced","event":"credential.replaced","credential":"httpbin_key","old_record_id":"f40ebf97-…","record_id":"22327b62-…","kind":"static","origins":"https://httpbin.org:443","old_kind":"static","old_origins":"https://httpbin.org:443","target":"iron-vault.audit"}
 ```
 
 Before it comes a `credential.change-authorized` record, written when your approval passphrase is accepted, before you
-type the new secret. Its `vault_change_summary` holds the summary from step 1. The version this page was checked with
-doesn't write that record.
+type the new secret. Its `vault_change_summary` holds the summary from step 1.
 
 ### 4. Revoke the old key at the provider
 

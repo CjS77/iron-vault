@@ -1,7 +1,5 @@
 # Point a real application at Iron Vault
 
-*Checked with `iron-vault 0.2.0-alpha (features: dev-mode)`, built from `main` at `cc59b80`.*
-
 Configure an application to reach its API through Iron Vault in **base-URL mode**, send its caller token, and check
 that it sends every request through the route. The application must let you change the address it sends to. The
 examples use `curl` against httpbin.org; no particular application was tested.

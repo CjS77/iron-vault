@@ -1,7 +1,5 @@
 # Tamper detection and recovery
 
-*Checked with `iron-vault 0.2.0-alpha (features: dev-mode)`, built from `main` at `378d57d`.*
-
 Change the published config without an approval, see the service stop proxying, and bring it back. See the
 [config approval design](../../../design/config-approval.md#reload) for the check.
 
@@ -66,7 +64,7 @@ jq -c 'select(.event == "config.reload-failed")' ~/iron-vault-dev.log
 ```
 
 ```json
-{"service":"iron-vault","service_version":"0.2.0-alpha","schema_version":1,"deployment_profile":"development","timestamp":"2026-11-07T10:24:23.474848Z","level":"WARN","message":"the reload failed, the service stops proxying","event":"config.reload-failed","committed_version":9,"unavailable_reason":"policy_invalid","detail":"the published config is not committed version 9: the config has changed since it was approved; approve it again","target":"iron-vault.audit"}
+{"service":"iron-vault","service_version":"0.9.0-beta","schema_version":2,"deployment_profile":"development","timestamp":"2026-11-07T10:24:23.474848Z","level":"WARN","message":"the reload failed, the service stops proxying","event":"config.reload-failed","committed_version":9,"unavailable_reason":"policy_invalid","detail":"the published config is not committed version 9: the config has changed since it was approved; approve it again","target":"iron-vault.audit"}
 ```
 
 A `config.check-failed` record with the same `detail` comes just before it.

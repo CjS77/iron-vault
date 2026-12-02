@@ -1,7 +1,5 @@
 # Give an AI agent or MCP server an API key
 
-*Checked with `iron-vault 0.2.0-alpha (features: dev-mode)`, built from `main` at `cc59b80`.*
-
 Let an agent or MCP server call Brave Search, Venice and an FX API through Iron Vault, holding a base URL, a placeholder
 key and a caller token, never a provider key:
 

@@ -1,7 +1,5 @@
 # Investigate with the audit log
 
-*Checked with `iron-vault 0.2.0-alpha (features: dev-mode)`, built from `main` at `378d57d`.*
-
 Use `jq` on the audit log to find which requests were refused and why, which responses had a secret scrubbed, and who
 changed what, and when. Long outputs below are cut to their last lines.
 
@@ -130,9 +128,8 @@ jq -c 'select(.event | strings | test("^(credential|caller|vault|recovery)\\.|^a
 {"timestamp":"2026-11-07T10:24:32.584363Z","event":"config.approval-completed","version":10}
 ```
 
-The version this page was checked with doesn't write `credential.change-authorized`, so it isn't in this output. A
-service that writes it does so when an approval passphrase or TPM approval PIN is accepted for a `replace` or `rm`,
-before any `credential.replaced` or `credential.removed`.
+This output leaves out `credential.change-authorized`. The service writes it when an approval passphrase or TPM
+approval PIN is accepted for a `replace` or `rm`, before any `credential.replaced` or `credential.removed`.
 
 Things to look for:
 

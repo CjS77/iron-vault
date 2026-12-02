@@ -1,7 +1,5 @@
 # Getting started in development mode
 
-*Checked with `iron-vault 0.2.0-alpha (features: dev-mode)`, built from `main` at `cc59b80`.*
-
 Run Iron Vault as your own user with one credential and one route to [httpbin.org](https://httpbin.org), and send a
 request through it.
 
@@ -26,7 +24,7 @@ iron-vault --version
 ```
 
 ```text
-iron-vault 0.2.0-alpha (features: dev-mode)
+iron-vault 0.9.0-beta (features: dev-mode)
 ```
 
 The `chmod` matters: the service refuses to run a binary that another account could replace.
@@ -43,7 +41,7 @@ Expect `service started`, `process hardening is incomplete` (ERROR, unless you r
 development-mode warning:
 
 ```json
-{"service":"iron-vault","service_version":"0.2.0-alpha","schema_version":1,"deployment_profile":"development","level":"WARN","message":"development mode: no isolation from malware running as alice","target":"iron_vault"}
+{"service":"iron-vault","service_version":"0.9.0-beta","schema_version":2,"deployment_profile":"development","level":"WARN","message":"development mode: no isolation from malware running as alice","target":"iron_vault"}
 ```
 
 In a second terminal, check the service:

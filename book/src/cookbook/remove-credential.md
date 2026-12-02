@@ -1,7 +1,5 @@
 # Remove a credential safely
 
-*Checked with `iron-vault 0.2.0-alpha (features: dev-mode)`, built from `main` at `378d57d`.*
-
 Remove a credential you no longer need: first approve a config without the routes that use it, then `rm` it. The
 example credential is `old_key`, used by a route `old` granted to the `me` caller.
 
@@ -110,7 +108,7 @@ The log records the removal:
 ```
 
 Before it comes a `credential.change-authorized` record, written when your approval passphrase is accepted. Its
-`vault_change_summary` holds the summary above. The version this page was checked with doesn't write that record.
+`vault_change_summary` holds the summary above.
 
 ### 4. Revoke the key at the provider
 

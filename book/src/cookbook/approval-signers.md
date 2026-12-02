@@ -1,7 +1,5 @@
 # Rotate the approval passphrase, and keep a second approver
 
-*Checked with `iron-vault 0.3.0-alpha (features: dev-mode)`, built from `main` at `539cea4`.*
-
 Enrol a new approval passphrase, approve the active config with it, then remove the old one; every route keeps serving
 throughout. Each **approver** is a pinned approval signer, and any one of them gives your approval.
 

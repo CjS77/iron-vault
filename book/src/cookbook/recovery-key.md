@@ -1,7 +1,5 @@
 # Check and store your recovery key
 
-*Checked with `iron-vault 0.2.0-alpha (features: dev-mode)`, built from `main` at `378d57d`.*
-
 Store the **recovery key**, the `AGE-SECRET-KEY-1…` line `init` showed you once, and prove it opens your vault. The
 service keeps no copy. Check it while the vault passphrase still works, so a bad copy can still be replaced. See the
 [recovery design](../../../design/recovery.md) for what the check proves.

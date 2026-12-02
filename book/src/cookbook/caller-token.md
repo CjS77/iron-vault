@@ -1,7 +1,5 @@
 # Rotate or revoke a caller token
 
-*Checked with `iron-vault 0.2.0-alpha (features: dev-mode)`, built from `main` at `378d57d`.*
-
 Give a caller a new caller token, or remove the caller. Both are a config change: the old token stops working when
 the new config is approved, not before.
 

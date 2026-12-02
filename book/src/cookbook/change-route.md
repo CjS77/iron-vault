@@ -1,7 +1,5 @@
 # Widen or narrow a route
 
-*Checked with `iron-vault 0.2.0-alpha (features: dev-mode)`, built from `main` at `378d57d`.*
-
 Make a route allow more, or less, and check the **approval summary** before you type `yes`: it shows what the
 approval changes, including any edit to the file you didn't make.
 

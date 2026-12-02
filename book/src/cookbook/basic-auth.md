@@ -1,7 +1,5 @@
 # Basic authentication upstreams
 
-*Checked with `iron-vault 0.2.0-alpha (features: dev-mode)`, built from `main` at `cc59b80`.*
-
 Store a username and password and have Iron Vault send them upstream as `Authorization: Basic …`. The test endpoint,
 httpbin's `/basic-auth/<user>/<password>`, puts both values in its path; a real upstream's caller knows neither.
 Every command below was run against httpbin.org.

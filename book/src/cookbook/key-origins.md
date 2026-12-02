@@ -1,7 +1,5 @@
 # A route can't send a key to another host
 
-*Checked with `iron-vault 0.2.0-alpha (features: dev-mode)`, built from `main` at `e10f09e`.*
-
 See Iron Vault refuse to send a stored key anywhere its credential record doesn't permit, from a config approval or a
 `replace`.
 

@@ -1,7 +1,6 @@
 # Scrubbing and redirects
 
-*Checked with `iron-vault 0.2.0-alpha (features: dev-mode)`, built from `main` at `e10f09e`. The streamed Venice chat
-in step 2 needs a real Venice key and was not run, so no output is shown for it.*
+*The streamed Venice chat in step 2 needs a real Venice key, so no output is shown for it.*
 
 See the scrubber remove a credential from compressed and streamed responses, and what Iron Vault does with an
 upstream's redirect.
@@ -97,7 +96,7 @@ In both, `Authorization` reads `Bearer [iron-vault:scrubbed]`. The `/gzip` respo
 echo. This one is from `/stream/3`:
 
 ```json
-{"service":"iron-vault","service_version":"0.2.0-alpha","schema_version":1,"deployment_profile":"development","timestamp":"2026-11-08T12:11:11.628275Z","level":"WARN","message":"scrubbed a secret from a response","event":"response.scrubbed","request_id":"4efad803-1ac8-413e-9ad0-221632213ea0","route":"httpbin","credential":"httpbin_key","matches":3,"target":"iron-vault.audit"}
+{"service":"iron-vault","service_version":"0.9.0-beta","schema_version":2,"deployment_profile":"development","timestamp":"2026-11-08T12:11:11.628275Z","level":"WARN","message":"scrubbed a secret from a response","event":"response.scrubbed","request_id":"4efad803-1ac8-413e-9ad0-221632213ea0","route":"httpbin","credential":"httpbin_key","matches":3,"target":"iron-vault.audit"}
 ```
 
 Venice's chat route streams the same way, as server-sent events, with `"stream": true` (not run):

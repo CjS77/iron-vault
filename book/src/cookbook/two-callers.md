@@ -1,7 +1,5 @@
 # Two keys, two callers, different permissions
 
-*Checked with `iron-vault 0.2.0-alpha (features: dev-mode)`, built from `main` at `cc59b80`.*
-
 Give two Venice API keys one job each, each used by its own caller:
 
 | Credential    | Caller | Route         | Allows                                                        |
