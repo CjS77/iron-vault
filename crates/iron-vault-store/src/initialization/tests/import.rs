@@ -2,7 +2,6 @@
 //! The unfinished import: its classification, its discard by either command and the marker swap.
 
 use super::*;
-use crate::sweep_stale_temps;
 
 const RECORD: &str = "record-7c9e6679-7425-40de-944b-e07fc1f90ae7-0123456789abcdef.age";
 const OTHER_RECORD: &str = "record-1b4e28ba-2fa1-41d2-883f-0016d3cca427-0123456789abcdef.age";
@@ -242,33 +241,6 @@ fn a_power_cut_during_a_discard_or_marker_swap_leaves_a_state_a_second_run_compl
                 assert_resumable(&dirs, &fs, own, &context);
             });
         });
-    });
-}
-
-/// The rewrite's rename fails, and so does the unlink that cleans up its temp file.
-#[test]
-fn a_leftover_marker_temp_blocks_the_same_command_until_a_sweep_removes_it() {
-    [INIT, IMPORT].into_iter().for_each(|kind| {
-        let dirs = Dirs::new("marker-temp");
-        let probe = dirs.fault_fs();
-        dirs.put_bytes(&probe, kind.marker().as_str(), b"");
-        dirs.begin_as(&probe, kind).unwrap();
-        let rename = probe.trace().iter().rposition(|call| call.op() == FsOp::Rename).unwrap();
-        let fs = dirs.fault_fs();
-        dirs.put_bytes(&fs, kind.marker().as_str(), b"");
-        [rename, rename + 1]
-            .iter()
-            .for_each(|&call| fs.fail_call(call, io::ErrorKind::Other));
-        let step_of = |error: BeginError| match error.cause {
-            InitStateError::State(WriteError::Io { step, .. }) => step,
-            other => panic!("{kind:?}: {other:?}"),
-        };
-        assert_eq!(step_of(dirs.begin_as(&fs, kind).unwrap_err()), WriteStep::Rename);
-        assert_eq!(step_of(dirs.begin_as(&fs, kind).unwrap_err()), WriteStep::CreateTemp);
-        assert_eq!(dirs.read(&fs), InitializationState::Unfinished(kind));
-        assert_eq!(sweep_stale_temps(&dirs.state, &fs).unwrap(), [kind.marker()]);
-        dirs.begin_as(&fs, kind).unwrap();
-        dirs.assert_only_marker(&fs, kind, &format!("{kind:?}"));
     });
 }
 

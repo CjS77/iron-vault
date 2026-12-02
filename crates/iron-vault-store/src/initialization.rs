@@ -156,6 +156,22 @@ pub enum InitStateError {
     /// Removing a stale owner-lock file from an Uninitialized directory failed. Nothing else was written.
     #[error("cannot remove the stale owner-lock file: {0}")]
     LeftoverOwnerLock(WriteError),
+    /// The temporary file a failed write of `marker` left could not be checked or removed, so the marker was not
+    /// written. Nothing else was changed by the marker write.
+    #[error("cannot remove {}, which a failed write of {marker} left: {kind}", marker.temp_name())]
+    MarkerTemp {
+        /// The marker whose temporary file it is.
+        marker: StateFileName,
+        /// The underlying error kind.
+        kind: io::ErrorKind,
+    },
+    /// Something other than a regular file is at `marker`'s temporary name, so it was neither followed nor removed, and
+    /// the marker was not written.
+    #[error("{} is not a regular file, so {marker} was not written; inspect it and move it aside", marker.temp_name())]
+    MarkerTempNotRegular {
+        /// The marker whose temporary name it is.
+        marker: StateFileName,
+    },
     /// Removing a config file failed.
     #[error(transparent)]
     Config(ConfigWriteError),
@@ -273,6 +289,9 @@ pub fn ensure_initializable(
 ///   signature alone, and returns them for the `vault.init-discarded` or `migration.import-discarded` audit event. A
 ///   discard that fails part-way names them on its error. An unfinished import's marker is removed last. Then
 ///   `init.unfinished` is durably written, even when it is already there.
+/// - Before either marker write, it removes `.init.unfinished.tmp` if a failed write left it, so a retry is not blocked
+///   by its own failure. Something other than a regular file there is refused with
+///   [`InitStateError::MarkerTempNotRegular`].
 /// - On Initialized, Unfinished reset and Unrecognized, it refuses and changes nothing.
 pub fn begin_initialization(state: &StateDirLock, config: &ConfigDirLock, fs: &impl StoreFs) -> Result<Option<Discarded>, BeginError> {
     begin(state, config, fs, UnfinishedKind::Initialization)
@@ -313,8 +332,34 @@ pub(crate) fn sync_dirs(state: &StateDirLock, config: &ConfigDirLock, fs: &impl 
     fs.sync_dir(state.dir()).map_err(|e| DirSyncError::State { kind: e.kind() })
 }
 
+/// Durably writes `kind`'s marker, after removing the temporary file a failed write of the same marker left.
+///
+/// A durable replace refuses a temporary file that is already there, and its cleanup after a failed write can fail too,
+/// or be lost to power loss. Without this removal every later run of the same command would fail at its marker until a
+/// startup sweep succeeded. The removal is safe: only this marker's durable replace writes that name, the marker is
+/// empty, and the service-wide lock and the state-directory lock keep any other writer out. It is not an audit event,
+/// since the file holds nothing of a vault. Its unlink shares the directory fsync that follows the marker's rename.
 fn write_marker(state: &StateDirLock, fs: &impl StoreFs, kind: UnfinishedKind) -> Result<(), InitStateError> {
-    durable_replace(state, fs, &kind.marker(), b"").map_err(InitStateError::State)
+    let marker = kind.marker();
+    remove_marker_temp(state, fs, &marker)?;
+    durable_replace(state, fs, &marker, b"").map_err(InitStateError::State)
+}
+
+/// Removes `marker`'s leftover temporary file if there is one. An entry there that is not a regular file is refused, never
+/// followed or removed: `read_bounded` checks it without following it, and with a limit of zero reads nothing of a
+/// non-empty file.
+fn remove_marker_temp(state: &StateDirLock, fs: &impl StoreFs, marker: &StateFileName) -> Result<(), InitStateError> {
+    let temp = state.dir().join(marker.temp_name());
+    let failed = |kind| InitStateError::MarkerTemp {
+        marker: marker.clone(),
+        kind,
+    };
+    match fs.read_bounded(&temp, 0).map_err(|e| e.kind()) {
+        Err(io::ErrorKind::NotFound) => Ok(()),
+        Err(io::ErrorKind::InvalidInput) => Err(InitStateError::MarkerTempNotRegular { marker: marker.clone() }),
+        Ok(_) | Err(io::ErrorKind::FileTooLarge) => fs.remove_file(&temp).map_err(|e| failed(e.kind())),
+        Err(kind) => Err(failed(kind)),
+    }
 }
 
 /// Finishes an initialization: durably removes `init.unfinished`, its commit point.
