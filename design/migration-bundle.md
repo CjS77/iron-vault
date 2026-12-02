@@ -368,7 +368,7 @@ fsync).
 
 | Step | What the service does | Durable change |
 |---|---|---|
-| 1 | Fsyncs the config directory, then the state directory; if either fails, stops with nothing changed. Removes a leftover `recovery.toml` and a stale owner-lock file `locked-by-owner` on Uninitialized, as `init` does ([recovery.md](recovery.md#initialization), [vault-initialization.md](vault-initialization.md#discarding-an-unfinished-initialization)), or discards an unfinished vault. Writes the empty file `import.unfinished`; after a discard, this write is part of the discard. | `import.unfinished` |
+| 1 | Fsyncs the config directory, then the state directory; if either fails, stops with nothing changed. Removes a leftover `recovery.toml` and a stale owner-lock file `locked-by-owner` on Uninitialized, as `init` does ([recovery.md](recovery.md#initialization), [vault-initialization.md](vault-initialization.md#discarding-an-unfinished-initialization)), or discards an unfinished vault. Writes the empty file `import.unfinished`, after removing the [temp file](storage-formats.md#unfinished-initialization-file) a failed write of it left; after a discard, this write is part of the discard. | `import.unfinished` |
 | 2 | Writes every record file, in ascending record ID, the bundle's bytes. | `record-<record ID>-<digest prefix>.age` |
 | 3 | Writes every approver key file, in ascending approver ID: the envelope inside its bundled approver key. | `approver-<approver ID>.age` |
 | 4 | Writes `approval.age`, the bundle's bytes. | `approval.age` |

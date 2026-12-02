@@ -389,7 +389,7 @@ or a store function built on it, so each is whole or absent after a crash.
 
 | Step | What the service does | Durable change |
 |---|---|---|
-| 1 | Fsyncs the config directory, then the state directory, and stops with nothing changed if either fails ([Running the command again](#running-the-command-again)). Writes the empty file `init.unfinished` in the state directory, unless the [discard](#discarding-an-unfinished-initialization) has just written it. From here on the state directory reads Unfinished until step 9. | `init.unfinished` |
+| 1 | Fsyncs the config directory, then the state directory, and stops with nothing changed if either fails ([Running the command again](#running-the-command-again)). Writes the empty file `init.unfinished` in the state directory, after removing the [temp file](storage-formats.md#unfinished-initialization-file) a failed write of it left, unless the [discard](#discarding-an-unfinished-initialization) has just written it. From here on the state directory reads Unfinished until step 9. | `init.unfinished` |
 | 2 | Wraps the vault identity for the recipient set {operational recipient key, recovery recipient key}, plus the host unlock recipient key with `--host-unlock`, with `wrap_identity` and writes it. Then reads `identity.age` back and unwraps it with `unwrap_identity` once with each identity, and requires every one to give the generated vault identity (same public key). Then writes the [recipient inventory](recipients.md#initialization) with `write_recipient_inventory`: the `operational` and `recovery` entries, labelled `vault passphrase` and `recovery key`, and with `--host-unlock` a `host-unlock` entry labelled `host unlock`, the init time, the vault ID generated with the keys and the digest of the envelope as read back. Reads it back and requires that it opens with the vault identity and equals what was written. The recovery and host unlock identities are dropped. | `identity.age`, then `recipients.age` |
 | 3 | Seals the operational identity to the vault passphrase with `seal_passphrase_envelope` and writes it. The operational identity is dropped. | `operational.age` |
 | 4 | Seals the software signer key to the approval passphrase with `seal_signer_key` and writes it with `write_signer_key`, named by the approver ID generated with the keys. The signer key is dropped. | `approver-<approver ID>.age` |
@@ -450,8 +450,9 @@ writer and writes the initial config alone.
 **The marker write.** Once every removal has succeeded, the discard ends by writing the command's own marker with
 `durable_replace`, even when that marker is already there: the run that left it may have failed at the marker's
 directory fsync. So the marker is durable before step 2 writes a file. If this write fails, the discard fails, and the
-command ends at `discard`, not step 1. A removal that fails stops the discard before this write. A leftover temp file
-can make the write fail on every run; see the [file format](storage-formats.md#unfinished-initialization-file).
+command ends at `discard`, not step 1. A removal that fails stops the discard before this write. Before it writes, the
+command removes the temp file a failed write of its own marker left, so that file doesn't block a retry; see the
+[file format](storage-formats.md#unfinished-initialization-file).
 
 **Either command discards either kind.** `init` and `import` each discard an unfinished initialization and an
 unfinished import. [An import's discard](migration-bundle.md#the-unfinished-import) removes the files an import writes,

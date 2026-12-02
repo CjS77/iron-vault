@@ -486,32 +486,42 @@ the next `init` discards the files the unfinished run wrote and starts over. See
   `.import.unfinished.tmp`. One stays in either of these cases:
 
   - the write, file fsync or rename fails, and the unlink that cleans up fails too;
-  - power is lost during one of those steps, or after a cleanup unlink, which has no directory fsync of its own; the
-    temp file is there afterwards, and the startup sweep can't remove it. The service still starts.
+  - power is lost after the temp file is created and before the directory fsync succeeds, or after a cleanup unlink,
+    which has no directory fsync of its own. The startup sweep removes the file then, unless the sweep fails; the
+    service still starts.
 
-  While it is there, every run of the command that writes that marker fails: the durable replace creates the temp file
-  exclusively and finds the name taken. The other command writes another temp file, so this one doesn't block it, but
-  its discard doesn't remove this one. The state depends on what the command found, as long as power loss doesn't undo
-  an earlier change:
+  **The next marker write of the same command removes it first**, in the same running service and after a failed
+  sweep alike, so the retry the failure message advises works. Before each marker write, `init` or `import` checks
+  its own marker's temp name, without following it, and unlinks a regular file found there:
 
-  | The command found | State left |
-  |---|---|
-  | Uninitialized: its first marker | Uninitialized |
-  | Unfinished by the other command | Uninitialized: the other marker is already removed |
-  | Unfinished by the same command | Unfinished: the old marker is still there |
+  - **Why it is safe.** Only that marker's durable replace writes the name, and the marker is empty, so the file holds
+    nothing of a vault. The service-wide lock and the state-directory lock keep every other writer out while the
+    command checks and removes it.
+  - **Durability.** The unlink has no directory fsync of its own: it shares the one that follows the marker's rename.
+    A power loss before that fsync may bring the temp file back, and the next marker write removes it again.
+  - **Audit.** It is not an audit event, and the `files` field of `vault.init-discarded` or
+    `migration.import-discarded` doesn't name it. It is part of the marker write, not the discard, and from
+    Uninitialized no discard event is written at all.
+  - **Failure.** If the check or the unlink fails, the marker isn't written, and the error names the temp file. The
+    command fails at the step its marker write belongs to: `begin` from Uninitialized, `discard` from Unfinished. The
+    state is what a marker write that fails before its rename leaves: Uninitialized from Uninitialized or from the
+    other command's Unfinished, whose marker the discard already removed, and Unfinished from the same command's.
+  - **Not a regular file.** A directory, symlink or other entry at the temp name is refused, never followed or
+    removed. The marker isn't written, and the error says to inspect the entry and move it aside. The startup sweep
+    can't remove a directory either.
 
-  The service removes the temp file in two ways:
+  The other command writes another temp file, so this one doesn't block it, and it stays until the same command's
+  next marker write, a startup sweep that succeeds, or a [`reset`](reset.md#states) that succeeds. That `reset`
+  removes it only if the state directory holds a vault file: a marker is one, but temp files and config files aren't.
+  `reset` also discards everything else left of the vault, and the config files
+  ([removal order](reset.md#removal-order)).
 
-  - **The startup sweep**, in any state. A restart whose sweep can't remove the file doesn't help.
-  - **A [`reset`](reset.md#states) that succeeds**, with no restart, but only if the state directory holds a vault
-    file. A marker is a vault file; temp files and config files aren't. So `reset` can remove the temp file in
-    Unfinished, but in Uninitialized it ends with `nothing-to-reset` and leaves it. `reset` also discards everything
-    else left of the vault, and the config files ([removal order](reset.md#removal-order)). A leftover
-    [`.reset.unfinished.tmp`](#unfinished-reset-file) makes it fail before it removes anything.
-
-  Markers aren't the only files affected. A temp file left at step 2 blocks that step in the same way:
-  `.identity.age.tmp` for `init`, or a record file's temp file for an `import` that writes the same record file. The
-  same two ways remove it, and the marker that step 1 wrote is the vault file that `reset` needs.
+  **Writes this doesn't cover.** The writes after the marker remove no leftover temp file of their own. A temp file
+  that one of them leaves blocks that write in the same way when the next run reaches it: its durable replace creates
+  the temp file exclusively and finds the name taken. This includes `.identity.age.tmp` at `init`'s step 2 and
+  `import`'s step 6, and a record file's temp file at `import`'s step 2 when the next import writes the same record
+  file. The startup sweep and `reset` remove such a file as above, and the command's own marker is the vault file that
+  `reset` needs. [`reset.unfinished`](#unfinished-reset-file) isn't covered either.
 
 ## Unfinished import file
 
@@ -527,8 +537,9 @@ See [migration-bundle.md](migration-bundle.md#the-unfinished-import). Rust: `Sta
   `init.unfinished`: with it the state is Unfinished if the state directory holds only the files an import writes and the
   config directory holds no config file but `config.toml`, whatever its bytes. It is not sealed or MAC'd, for the same
   reason as `init.unfinished`.
-- **Temp file.** Its durable replace can leave `.import.unfinished.tmp`, which can block `import` as the "Temp file"
-  entry of the [unfinished initialization file](#unfinished-initialization-file) describes.
+- **Temp file.** Its durable replace can leave `.import.unfinished.tmp`, which the next `import` removes before its
+  marker write, as the "Temp file" entry of the [unfinished initialization file](#unfinished-initialization-file)
+  describes.
 
 ## Unfinished reset file
 
@@ -545,7 +556,8 @@ remain. See [reset.md](reset.md#removal-order). Rust: `StateFileName::unfinished
   MAC'd, for the same reason as `init.unfinished`.
 - **Temp file.** A crash during its durable replace can leave `.reset.unfinished.tmp`, a stale temp file that only the
   startup sweep removes. Until then the next reset fails at `begin`: its durable replace creates the temp file
-  exclusively and finds the name taken.
+  exclusively and finds the name taken. Unlike `init` and `import`, reset's marker write doesn't remove its own
+  leftover temp file first: that write is reset's commit point, and nothing is added to it.
 
 ## Owner-lock file
 
