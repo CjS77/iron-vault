@@ -15,7 +15,7 @@ use iron_vault::admin::ADMIN_SOCKET_NAME;
 use iron_vault::admin::dispatch::{AdminHandler, HandlerFuture, Handlers};
 use iron_vault::admin::principal::{AdminPrincipal, AdminPrincipals};
 use iron_vault::admin::protocol::{
-    self, AdminCommand, AdminRequest, AdminResponse, Decoded, ErrorCode, Frame, OwnerInput, Prompt, PromptAnswer,
+    self, AdminCommand, AdminRequest, AdminResponse, Decoded, ErrorCode, Frame, OwnerInput, PROTOCOL_VERSION, Prompt, PromptAnswer,
 };
 use iron_vault::admin::server::{AdminServer, Exchange, ExchangeError, Limits};
 use iron_vault::admin::socket::{AdminSocket, BindError};
@@ -203,7 +203,7 @@ async fn ping_round_trips_and_the_connection_closes() {
 async fn a_malformed_frame_is_answered_malformed_frame() {
     let dir = RuntimeDir::new();
     let server = start(&dir, Limits::default());
-    let truncated_field = raw(1, 1, 5, &[0, 1, 0, 0, 0]);
+    let truncated_field = raw(PROTOCOL_VERSION, 1, 5, &[0, 1, 0, 0, 0]);
     assert_eq!(
         error_code(&exchange(&server.path, &truncated_field).await),
         ErrorCode::MalformedFrame
@@ -216,7 +216,7 @@ async fn an_oversized_length_is_answered_from_the_header_alone() {
     let dir = RuntimeDir::new();
     let server = start(&dir, Limits::default());
     let oversized = u32::try_from(protocol::MAX_BODY_LEN + 1).unwrap();
-    let response = exchange(&server.path, &raw(1, 1, oversized, &[])).await;
+    let response = exchange(&server.path, &raw(PROTOCOL_VERSION, 1, oversized, &[])).await;
     assert_eq!(error_code(&response), ErrorCode::MalformedFrame);
     server.stop().await.unwrap();
 }
@@ -225,9 +225,12 @@ async fn an_oversized_length_is_answered_from_the_header_alone() {
 async fn version_and_frame_kind_faults_get_their_own_codes() {
     let dir = RuntimeDir::new();
     let server = start(&dir, Limits::default());
-    let newer = raw(2, 1, 0, &[]);
+    // Version 1 is what the released alphas speak; a frame of it is refused like any other version.
+    let older = raw(1, 1, 0, &[]);
+    assert_eq!(error_code(&exchange(&server.path, &older).await), ErrorCode::UnsupportedVersion);
+    let newer = raw(PROTOCOL_VERSION + 1, 1, 0, &[]);
     assert_eq!(error_code(&exchange(&server.path, &newer).await), ErrorCode::UnsupportedVersion);
-    let unknown_command = raw(1, 1, 8, &[0, 1, 0, 0, 0, 2, 0, 9]);
+    let unknown_command = raw(PROTOCOL_VERSION, 1, 8, &[0, 1, 0, 0, 0, 2, 0, 9]);
     assert_eq!(
         error_code(&exchange(&server.path, &unknown_command).await),
         ErrorCode::UnknownCommand
@@ -610,7 +613,7 @@ async fn a_prompt_answered_out_of_turn_is_answered_unexpected_frame() {
 async fn a_prompt_answered_with_a_malformed_frame_is_answered_malformed_frame() {
     let (mut cli, mut received, served) = serve_prompting(PATIENCE);
     ping_until_prompted(&mut cli).await;
-    cli.write_all(&raw(1, 10, 0, &[])).await.unwrap();
+    cli.write_all(&raw(PROTOCOL_VERSION, 10, 0, &[])).await.unwrap();
     assert_eq!(error_code(&read_response(&mut cli).await), ErrorCode::MalformedFrame);
     assert!(handler_answer(&mut received).await.unwrap_err().starts_with("Malformed"));
     served.await.unwrap();

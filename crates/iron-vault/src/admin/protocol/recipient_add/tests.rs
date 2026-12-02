@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-use super::super::{Decoded, Frame};
+use super::super::{Decoded, Frame, PROTOCOL_VERSION};
 use super::*;
 
 const KEY: &str = "age1v4q6gqhc84l6yrmyeqcske956a65frdww5rc4jnrdfhkpsdglqksx4muhw";
@@ -12,7 +12,7 @@ fn field(tag: u16, value: &[u8]) -> Vec<u8> {
 
 fn raw(kind: u8, body: &[u8]) -> Vec<u8> {
     [
-        &1u16.to_be_bytes()[..],
+        &PROTOCOL_VERSION.to_be_bytes()[..],
         &[kind],
         &u32::try_from(body.len()).unwrap().to_be_bytes(),
         body,

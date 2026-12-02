@@ -689,13 +689,13 @@ fn every_frame_kind_round_trips_with_its_kind_byte() {
 
 #[test]
 fn ping_has_the_documented_encoding() {
-    let expected = [0, 1, 1, 0, 0, 0, 8, 0, 1, 0, 0, 0, 2, 0, 1];
+    let expected = [0, 2, 1, 0, 0, 0, 8, 0, 1, 0, 0, 0, 2, 0, 1];
     assert_eq!(encoded(&Frame::Request(AdminRequest::Ping)), expected);
 }
 
 #[test]
 fn status_has_command_id_6() {
-    let expected = [0, 1, 1, 0, 0, 0, 8, 0, 1, 0, 0, 0, 2, 0, 6];
+    let expected = [0, 2, 1, 0, 0, 0, 8, 0, 1, 0, 0, 0, 2, 0, 6];
     assert_eq!(encoded(&Frame::Request(AdminRequest::Status)), expected);
     assert_eq!(AdminRequest::Status.command(), AdminCommand::Status);
     assert_eq!(AdminCommand::Status.name(), "status");
@@ -704,7 +704,7 @@ fn status_has_command_id_6() {
 #[test]
 fn a_status_request_takes_no_arguments() {
     let with_argument = body(&[field(1, &[0, 6]), field(2, b"x")]);
-    assert_eq!(decode_err(&raw(1, 1, &with_argument)), FrameError::UnknownTag(2));
+    assert_eq!(decode_err(&raw(PROTOCOL_VERSION, 1, &with_argument)), FrameError::UnknownTag(2));
 }
 
 #[test]
@@ -727,32 +727,35 @@ fn a_status_result_with_a_field_missing_or_extra_is_refused() {
     let mut full = encoded(&frame);
     let last = field(20, b"").len();
     let older = &full[HEADER_LEN..full.len() - last];
-    assert_eq!(decode_err(&raw(1, 4, older)), FrameError::MissingField(20));
+    assert_eq!(decode_err(&raw(PROTOCOL_VERSION, 4, older)), FrameError::MissingField(20));
     let extra = field(21, b"x");
     full.extend_from_slice(&extra);
     let length = u32::try_from(full.len() - HEADER_LEN).unwrap().to_be_bytes();
     full[3..HEADER_LEN].copy_from_slice(&length);
     assert_eq!(decode_err(&full), FrameError::UnknownTag(21));
-    assert_eq!(decode_err(&raw(1, 4, &field(1, &[0, 6]))), FrameError::MissingField(2));
+    assert_eq!(
+        decode_err(&raw(PROTOCOL_VERSION, 4, &field(1, &[0, 6]))),
+        FrameError::MissingField(2)
+    );
 }
 
 #[test]
 fn ping_result_has_the_documented_encoding() {
-    let protected = [0, 1, 4, 0, 0, 0, 15, 0, 1, 0, 0, 0, 2, 0, 1, 0, 2, 0, 0, 0, 1, 1];
+    let protected = [0, 2, 4, 0, 0, 0, 15, 0, 1, 0, 0, 0, 2, 0, 1, 0, 2, 0, 0, 0, 1, 1];
     assert_eq!(
         encoded(&Frame::Response(AdminResponse::Ping {
             profile: DeploymentProfile::Protected
         })),
         protected
     );
-    let (development, _) = decoded(&raw(1, 4, &body(&[field(1, &[0, 1]), field(2, &[2])])));
+    let (development, _) = decoded(&raw(PROTOCOL_VERSION, 4, &body(&[field(1, &[0, 1]), field(2, &[2])])));
     assert!(same(
         &development,
         &Frame::Response(AdminResponse::Ping {
             profile: DeploymentProfile::Development
         })
     ));
-    let (container, _) = decoded(&raw(1, 4, &body(&[field(1, &[0, 1]), field(2, &[3])])));
+    let (container, _) = decoded(&raw(PROTOCOL_VERSION, 4, &body(&[field(1, &[0, 1]), field(2, &[3])])));
     assert!(same(
         &container,
         &Frame::Response(AdminResponse::Ping {
@@ -765,14 +768,18 @@ fn ping_result_has_the_documented_encoding() {
 fn lock_has_the_documented_encoding() {
     assert_eq!(
         encoded(&Frame::Request(AdminRequest::Lock)),
-        [0, 1, 1, 0, 0, 0, 8, 0, 1, 0, 0, 0, 2, 0, 5]
+        [0, 2, 1, 0, 0, 0, 8, 0, 1, 0, 0, 0, 2, 0, 5]
     );
     let cleared = [
-        0, 1, 4, 0, 0, 0, 22, 0, 1, 0, 0, 0, 2, 0, 5, 0, 2, 0, 0, 0, 1, 1, 0, 3, 0, 0, 0, 1, 0,
+        0, 2, 4, 0, 0, 0, 22, 0, 1, 0, 0, 0, 2, 0, 5, 0, 2, 0, 0, 0, 1, 1, 0, 3, 0, 0, 0, 1, 0,
     ];
     let lock = |cleared, persisted| Frame::Response(AdminResponse::Lock { cleared, persisted });
     assert_eq!(encoded(&lock(true, false)), cleared);
-    let (held, _) = decoded(&raw(1, 4, &body(&[field(1, &[0, 5]), field(2, &[0]), field(3, &[1])])));
+    let (held, _) = decoded(&raw(
+        PROTOCOL_VERSION,
+        4,
+        &body(&[field(1, &[0, 5]), field(2, &[0]), field(3, &[1])]),
+    ));
     assert!(same(&held, &lock(false, true)));
 }
 
@@ -781,22 +788,28 @@ fn unlock_has_the_documented_result() {
     let removed = Frame::Response(AdminResponse::Unlock { owner_lock_removed: true });
     assert_eq!(
         encoded(&removed),
-        [0, 1, 4, 0, 0, 0, 15, 0, 1, 0, 0, 0, 2, 0, 4, 0, 2, 0, 0, 0, 1, 1]
+        [0, 2, 4, 0, 0, 0, 15, 0, 1, 0, 0, 0, 2, 0, 4, 0, 2, 0, 0, 0, 1, 1]
     );
-    let (kept, _) = decoded(&raw(1, 4, &body(&[field(1, &[0, 4]), field(2, &[0])])));
+    let (kept, _) = decoded(&raw(PROTOCOL_VERSION, 4, &body(&[field(1, &[0, 4]), field(2, &[0])])));
     assert!(same(&kept, &Frame::Response(AdminResponse::Unlock { owner_lock_removed: false })));
-    assert_eq!(decode_err(&raw(1, 4, &field(1, &[0, 4]))), FrameError::MissingField(2));
+    assert_eq!(
+        decode_err(&raw(PROTOCOL_VERSION, 4, &field(1, &[0, 4]))),
+        FrameError::MissingField(2)
+    );
 }
 
 #[test]
 fn lock_takes_no_arguments_and_its_result_needs_a_flag() {
     let with_argument = body(&[field(1, &[0, 5]), field(2, b"x")]);
-    assert_eq!(decode_err(&raw(1, 1, &with_argument)), FrameError::UnknownTag(2));
-    assert_eq!(decode_err(&raw(1, 4, &field(1, &[0, 5]))), FrameError::MissingField(2));
+    assert_eq!(decode_err(&raw(PROTOCOL_VERSION, 1, &with_argument)), FrameError::UnknownTag(2));
+    assert_eq!(
+        decode_err(&raw(PROTOCOL_VERSION, 4, &field(1, &[0, 5]))),
+        FrameError::MissingField(2)
+    );
     let no_persisted = body(&[field(1, &[0, 5]), field(2, &[1])]);
-    assert_eq!(decode_err(&raw(1, 4, &no_persisted)), FrameError::MissingField(3));
+    assert_eq!(decode_err(&raw(PROTOCOL_VERSION, 4, &no_persisted)), FrameError::MissingField(3));
     let not_a_flag = body(&[field(1, &[0, 5]), field(2, &[2]), field(3, &[1])]);
-    assert_eq!(decode_err(&raw(1, 4, &not_a_flag)), FrameError::InvalidValue(2));
+    assert_eq!(decode_err(&raw(PROTOCOL_VERSION, 4, &not_a_flag)), FrameError::InvalidValue(2));
 }
 
 #[test]
@@ -809,14 +822,14 @@ fn wrong_state_is_error_code_13() {
 #[test]
 fn a_success_result_must_name_a_command_with_a_result_and_a_known_profile() {
     let no_command = field(2, &[1]);
-    assert_eq!(decode_err(&raw(1, 4, &no_command)), FrameError::MissingField(1));
+    assert_eq!(decode_err(&raw(PROTOCOL_VERSION, 4, &no_command)), FrameError::MissingField(1));
     let unknown = body(&[field(1, &[0, 25]), field(2, &[1])]);
-    assert_eq!(decode_err(&raw(1, 4, &unknown)), FrameError::UnknownCommand(25));
+    assert_eq!(decode_err(&raw(PROTOCOL_VERSION, 4, &unknown)), FrameError::UnknownCommand(25));
     let without_profile = field(1, &[0, 1]);
-    assert_eq!(decode_err(&raw(1, 4, &without_profile)), FrameError::MissingField(2));
+    assert_eq!(decode_err(&raw(PROTOCOL_VERSION, 4, &without_profile)), FrameError::MissingField(2));
     [&[][..], &[0], &[4], &[1, 1]].into_iter().for_each(|profile| {
         let bad = body(&[field(1, &[0, 1]), field(2, profile)]);
-        assert_eq!(decode_err(&raw(1, 4, &bad)), FrameError::InvalidValue(2));
+        assert_eq!(decode_err(&raw(PROTOCOL_VERSION, 4, &bad)), FrameError::InvalidValue(2));
     });
 }
 
@@ -844,10 +857,10 @@ fn a_request_names_its_command() {
 
 #[test]
 fn unlock_has_the_documented_encoding() {
-    let expected = [0, 1, 1, 0, 0, 0, 8, 0, 1, 0, 0, 0, 2, 0, 4];
+    let expected = [0, 2, 1, 0, 0, 0, 8, 0, 1, 0, 0, 0, 2, 0, 4];
     assert_eq!(encoded(&Frame::Request(AdminRequest::Unlock)), expected);
     let with_argument = body(&[field(1, &[0, 4]), field(2, b"x")]);
-    assert_eq!(decode_err(&raw(1, 1, &with_argument)), FrameError::UnknownTag(2));
+    assert_eq!(decode_err(&raw(PROTOCOL_VERSION, 1, &with_argument)), FrameError::UnknownTag(2));
 }
 
 #[test]
@@ -908,7 +921,7 @@ fn every_truncated_prefix_asks_for_the_missing_bytes() {
 
 #[test]
 fn an_oversized_length_is_refused_from_the_header_alone() {
-    let header = |len: u32| [&[0, 1, 3][..], &len.to_be_bytes()].concat();
+    let header = |len: u32| [&[0, 2, 3][..], &len.to_be_bytes()].concat();
     assert_eq!(
         decode_err(&header(u32::try_from(MAX_BODY_LEN).unwrap() + 1)),
         FrameError::BodyTooLong
@@ -924,103 +937,133 @@ fn an_oversized_length_is_refused_from_the_header_alone() {
 fn an_unsupported_version_is_refused_before_the_kind() {
     let ping = encoded(&Frame::Request(AdminRequest::Ping));
     assert_eq!(decode_err(&raw(0, 1, &ping[HEADER_LEN..])), FrameError::UnsupportedVersion(0));
-    assert_eq!(decode_err(&raw(2, 1, &ping[HEADER_LEN..])), FrameError::UnsupportedVersion(2));
-    assert_eq!(decode_err(&raw(2, 99, &[])), FrameError::UnsupportedVersion(2));
+    // Version 1 is the released alphas' version: a peer from one of them is told the versions differ.
+    assert_eq!(decode_err(&raw(1, 1, &ping[HEADER_LEN..])), FrameError::UnsupportedVersion(1));
+    assert_eq!(decode_err(&raw(3, 1, &ping[HEADER_LEN..])), FrameError::UnsupportedVersion(3));
+    assert_eq!(decode_err(&raw(3, 99, &[])), FrameError::UnsupportedVersion(3));
 }
 
 #[test]
 fn unknown_frame_kinds_are_refused() {
     [0, 10, 255]
         .into_iter()
-        .for_each(|kind| assert_eq!(decode_err(&raw(1, kind, &[])), FrameError::UnknownKind(kind)));
+        .for_each(|kind| assert_eq!(decode_err(&raw(PROTOCOL_VERSION, kind, &[])), FrameError::UnknownKind(kind)));
 }
 
 #[test]
 fn unknown_tags_are_refused() {
     let request = body(&[field(1, &[0, 1]), field(2, b"")]);
-    assert_eq!(decode_err(&raw(1, 1, &request)), FrameError::UnknownTag(2));
+    assert_eq!(decode_err(&raw(PROTOCOL_VERSION, 1, &request)), FrameError::UnknownTag(2));
     let prompt = body(&[field(1, b"label"), field(2, &[1]), field(3, &[0]), field(4, b"")]);
-    assert_eq!(decode_err(&raw(1, 2, &prompt)), FrameError::UnknownTag(4));
+    assert_eq!(decode_err(&raw(PROTOCOL_VERSION, 2, &prompt)), FrameError::UnknownTag(4));
     let ping_result = body(&[field(1, &[0, 1]), field(2, &[1]), field(3, b"")]);
-    assert_eq!(decode_err(&raw(1, 4, &ping_result)), FrameError::UnknownTag(3));
+    assert_eq!(decode_err(&raw(PROTOCOL_VERSION, 4, &ping_result)), FrameError::UnknownTag(3));
     let error = body(&[field(0, b""), field(1, &[0, 1]), field(2, b"m")]);
-    assert_eq!(decode_err(&raw(1, 5, &error)), FrameError::UnknownTag(0));
+    assert_eq!(decode_err(&raw(PROTOCOL_VERSION, 5, &error)), FrameError::UnknownTag(0));
 }
 
 #[test]
 fn unknown_commands_are_refused_whatever_follows() {
-    assert_eq!(decode_err(&raw(1, 1, &field(1, &[0, 25]))), FrameError::UnknownCommand(25));
+    assert_eq!(
+        decode_err(&raw(PROTOCOL_VERSION, 1, &field(1, &[0, 25]))),
+        FrameError::UnknownCommand(25)
+    );
     let with_arguments = body(&[field(1, &[0xff, 0xff]), field(2, b"argument")]);
-    assert_eq!(decode_err(&raw(1, 1, &with_arguments)), FrameError::UnknownCommand(0xffff));
+    assert_eq!(
+        decode_err(&raw(PROTOCOL_VERSION, 1, &with_arguments)),
+        FrameError::UnknownCommand(0xffff)
+    );
 }
 
 #[test]
 fn duplicate_and_out_of_order_tags_are_refused() {
     let duplicate = body(&[field(1, b"label"), field(1, b"label"), field(2, &[1])]);
-    assert_eq!(decode_err(&raw(1, 2, &duplicate)), FrameError::DuplicateTag(1));
+    assert_eq!(decode_err(&raw(PROTOCOL_VERSION, 2, &duplicate)), FrameError::DuplicateTag(1));
     let reordered = body(&[field(2, &[1]), field(1, b"label")]);
-    assert_eq!(decode_err(&raw(1, 2, &reordered)), FrameError::TagOutOfOrder(1));
+    assert_eq!(decode_err(&raw(PROTOCOL_VERSION, 2, &reordered)), FrameError::TagOutOfOrder(1));
 }
 
 #[test]
 fn missing_fields_are_refused() {
-    assert_eq!(decode_err(&raw(1, 1, &[])), FrameError::MissingField(1));
-    assert_eq!(decode_err(&raw(1, 2, &field(1, b"label"))), FrameError::MissingField(2));
+    assert_eq!(decode_err(&raw(PROTOCOL_VERSION, 1, &[])), FrameError::MissingField(1));
+    assert_eq!(
+        decode_err(&raw(PROTOCOL_VERSION, 2, &field(1, b"label"))),
+        FrameError::MissingField(2)
+    );
     let without_switchable = body(&[field(1, b"label"), field(2, &[1])]);
-    assert_eq!(decode_err(&raw(1, 2, &without_switchable)), FrameError::MissingField(3));
-    assert_eq!(decode_err(&raw(1, 5, &field(2, b"message"))), FrameError::MissingField(1));
+    assert_eq!(
+        decode_err(&raw(PROTOCOL_VERSION, 2, &without_switchable)),
+        FrameError::MissingField(3)
+    );
+    assert_eq!(
+        decode_err(&raw(PROTOCOL_VERSION, 5, &field(2, b"message"))),
+        FrameError::MissingField(1)
+    );
 }
 
 #[test]
 fn invalid_utf8_is_refused() {
     let prompt = body(&[field(1, &[0xff]), field(2, &[0]), field(3, &[0])]);
-    assert_eq!(decode_err(&raw(1, 2, &prompt)), FrameError::InvalidUtf8(1));
+    assert_eq!(decode_err(&raw(PROTOCOL_VERSION, 2, &prompt)), FrameError::InvalidUtf8(1));
     let error = body(&[field(1, &[0, 2]), field(2, &[0xc3])]);
-    assert_eq!(decode_err(&raw(1, 5, &error)), FrameError::InvalidUtf8(2));
+    assert_eq!(decode_err(&raw(PROTOCOL_VERSION, 5, &error)), FrameError::InvalidUtf8(2));
 }
 
 #[test]
 fn malformed_fixed_width_values_and_flags_are_refused() {
-    assert_eq!(decode_err(&raw(1, 1, &field(1, &[0, 0, 1]))), FrameError::InvalidValue(1));
+    assert_eq!(
+        decode_err(&raw(PROTOCOL_VERSION, 1, &field(1, &[0, 0, 1]))),
+        FrameError::InvalidValue(1)
+    );
     [&[][..], &[2], &[1, 0]].into_iter().for_each(|flag| {
         let prompt = body(&[field(1, b"label"), field(2, flag), field(3, &[0])]);
-        assert_eq!(decode_err(&raw(1, 2, &prompt)), FrameError::InvalidValue(2));
+        assert_eq!(decode_err(&raw(PROTOCOL_VERSION, 2, &prompt)), FrameError::InvalidValue(2));
         let prompt = body(&[field(1, b"label"), field(2, &[1]), field(3, flag)]);
-        assert_eq!(decode_err(&raw(1, 2, &prompt)), FrameError::InvalidValue(3));
+        assert_eq!(decode_err(&raw(PROTOCOL_VERSION, 2, &prompt)), FrameError::InvalidValue(3));
     });
     let error = body(&[field(1, &[2]), field(2, b"m")]);
-    assert_eq!(decode_err(&raw(1, 5, &error)), FrameError::InvalidValue(1));
+    assert_eq!(decode_err(&raw(PROTOCOL_VERSION, 5, &error)), FrameError::InvalidValue(1));
 }
 
 #[test]
 fn unknown_error_codes_are_refused() {
     [0, 63, 0xffff].into_iter().for_each(|code: u16| {
         let error = body(&[field(1, &code.to_be_bytes()), field(2, b"m")]);
-        assert_eq!(decode_err(&raw(1, 5, &error)), FrameError::UnknownErrorCode(code));
+        assert_eq!(decode_err(&raw(PROTOCOL_VERSION, 5, &error)), FrameError::UnknownErrorCode(code));
     });
 }
 
 #[test]
 fn fields_that_run_past_the_body_are_refused() {
-    assert_eq!(decode_err(&raw(1, 2, &[0, 1, 0, 0, 0])), FrameError::TruncatedField);
-    assert_eq!(decode_err(&raw(1, 2, &[0, 1, 0, 0, 0, 9, b'x'])), FrameError::TruncatedField);
+    assert_eq!(decode_err(&raw(PROTOCOL_VERSION, 2, &[0, 1, 0, 0, 0])), FrameError::TruncatedField);
+    assert_eq!(
+        decode_err(&raw(PROTOCOL_VERSION, 2, &[0, 1, 0, 0, 0, 9, b'x'])),
+        FrameError::TruncatedField
+    );
     let after_a_good_field = body(&[field(1, b"label"), vec![0, 2]]);
-    assert_eq!(decode_err(&raw(1, 2, &after_a_good_field)), FrameError::TruncatedField);
+    assert_eq!(
+        decode_err(&raw(PROTOCOL_VERSION, 2, &after_a_good_field)),
+        FrameError::TruncatedField
+    );
 }
 
 #[test]
 fn no_error_carries_the_bytes_of_the_frame_it_refused() {
     let marker = MARKER.as_bytes();
     let refused = [
-        raw(2, 3, marker),
-        raw(1, 10, marker),
-        raw(1, 1, &body(&[field(1, &[0, 1]), field(2, marker)])),
-        raw(1, 1, &body(&[field(1, &[0, 9]), field(2, marker)])),
-        raw(1, 2, &body(&[field(1, &[marker, &[0xff][..]].concat()), field(2, &[1])])),
-        raw(1, 2, &body(&[field(1, marker), field(1, marker)])),
-        raw(1, 2, &[&field(1, marker)[..], &[0, 2, 0, 0, 0, 99], marker].concat()),
-        raw(1, 4, &field(7, marker)),
-        raw(2, 7, marker),
+        raw(3, 3, marker),
+        raw(PROTOCOL_VERSION, 10, marker),
+        raw(PROTOCOL_VERSION, 1, &body(&[field(1, &[0, 1]), field(2, marker)])),
+        raw(PROTOCOL_VERSION, 1, &body(&[field(1, &[0, 9]), field(2, marker)])),
+        raw(
+            PROTOCOL_VERSION,
+            2,
+            &body(&[field(1, &[marker, &[0xff][..]].concat()), field(2, &[1])]),
+        ),
+        raw(PROTOCOL_VERSION, 2, &body(&[field(1, marker), field(1, marker)])),
+        raw(PROTOCOL_VERSION, 2, &[&field(1, marker)[..], &[0, 2, 0, 0, 0, 99], marker].concat()),
+        raw(PROTOCOL_VERSION, 4, &field(7, marker)),
+        raw(3, 7, marker),
     ];
     refused.iter().for_each(|bytes| {
         let error = decode_err(bytes);
@@ -1068,7 +1111,7 @@ fn add_has_command_id_8_and_the_documented_encoding() {
     assert_eq!((AdminCommand::Add as u16, request.command().name()), (8, "add"));
     let origins = [&[1][..], &origin_bytes(b"api.fx.example", 443)].concat();
     let expected = add_body_of(&[2], &origins, b"");
-    assert_eq!(encoded(&Frame::Request(request.clone())), raw(1, 1, &expected));
+    assert_eq!(encoded(&Frame::Request(request.clone())), raw(PROTOCOL_VERSION, 1, &expected));
     assert_round_trips(&Frame::Request(request));
 }
 
@@ -1081,7 +1124,7 @@ fn an_oauth_client_add_is_kind_3_with_no_origins_and_the_definition() {
     assert_eq!(request.command().name(), "add");
     assert_eq!(
         encoded(&Frame::Request(request.clone())),
-        raw(1, 1, &add_body_of(&[3], b"", b"token = 1"))
+        raw(PROTOCOL_VERSION, 1, &add_body_of(&[3], b"", b"token = 1"))
     );
     assert_round_trips(&Frame::Request(request));
 }
@@ -1096,16 +1139,16 @@ fn the_field_an_add_kind_leaves_out_must_be_empty() {
         (add_body_of(&[3], b"", &[0xff]), FrameError::InvalidUtf8(5)),
     ]
     .iter()
-    .for_each(|(request, error)| assert_eq!(decode_err(&raw(1, 1, request)), *error));
+    .for_each(|(request, error)| assert_eq!(decode_err(&raw(PROTOCOL_VERSION, 1, request)), *error));
 }
 
 #[test]
 fn a_provider_definition_over_16_kib_is_neither_encoded_nor_decoded() {
     let longest = "d".repeat(MAX_PROVIDER_DEFINITION_LEN);
-    assert!(decode(&raw(1, 1, &add_body_of(&[3], b"", longest.as_bytes()))).is_ok());
+    assert!(decode(&raw(PROTOCOL_VERSION, 1, &add_body_of(&[3], b"", longest.as_bytes()))).is_ok());
     let over = format!("{longest}d");
     assert_eq!(
-        decode_err(&raw(1, 1, &add_body_of(&[3], b"", over.as_bytes()))),
+        decode_err(&raw(PROTOCOL_VERSION, 1, &add_body_of(&[3], b"", over.as_bytes()))),
         FrameError::InvalidValue(5)
     );
     let request = AdminRequest::AddOAuthClient {
@@ -1141,27 +1184,40 @@ fn add_and_replace_refuse_to_encode_an_oauth_kind() {
 fn the_add_result_carries_the_raw_record_id() {
     let record_id = v4([7; 16]);
     let expected = body(&[field(1, &[0, 8]), field(2, record_id.as_bytes())]);
-    assert_eq!(encoded(&Frame::Response(AdminResponse::Add { record_id })), raw(1, 4, &expected));
+    assert_eq!(
+        encoded(&Frame::Response(AdminResponse::Add { record_id })),
+        raw(PROTOCOL_VERSION, 4, &expected)
+    );
     let short = body(&[field(1, &[0, 8]), field(2, &[7; 15])]);
-    assert_eq!(decode_err(&raw(1, 4, &short)), FrameError::InvalidValue(2));
+    assert_eq!(decode_err(&raw(PROTOCOL_VERSION, 4, &short)), FrameError::InvalidValue(2));
     let not_v4 = body(&[field(1, &[0, 8]), field(2, &[0; 16])]);
-    assert_eq!(decode_err(&raw(1, 4, &not_v4)), FrameError::InvalidValue(2));
+    assert_eq!(decode_err(&raw(PROTOCOL_VERSION, 4, &not_v4)), FrameError::InvalidValue(2));
 }
 
 #[test]
 fn add_origin_counts_outside_1_to_32_are_refused() {
     let one = origin_bytes(b"h", 443);
     let many = |count: u8| [&[count][..], &one.repeat(usize::from(count))].concat();
-    assert!(decode(&raw(1, 1, &add_body(&many(32)))).is_ok());
-    [many(0), many(33), Vec::new()]
-        .iter()
-        .for_each(|origins| assert_eq!(decode_err(&raw(1, 1, &add_body(origins))), FrameError::InvalidValue(4)));
+    assert!(decode(&raw(PROTOCOL_VERSION, 1, &add_body(&many(32)))).is_ok());
+    [many(0), many(33), Vec::new()].iter().for_each(|origins| {
+        assert_eq!(
+            decode_err(&raw(PROTOCOL_VERSION, 1, &add_body(origins))),
+            FrameError::InvalidValue(4)
+        )
+    });
 }
 
 #[test]
 fn add_hosts_must_be_1_to_253_bytes_of_text_and_ports_non_zero() {
     let max = "h".repeat(MAX_ORIGIN_HOST_LEN);
-    assert!(decode(&raw(1, 1, &add_body(&[&[1][..], &origin_bytes(max.as_bytes(), 1)].concat()))).is_ok());
+    assert!(
+        decode(&raw(
+            PROTOCOL_VERSION,
+            1,
+            &add_body(&[&[1][..], &origin_bytes(max.as_bytes(), 1)].concat())
+        ))
+        .is_ok()
+    );
     let refused = [
         ([&[1][..], &origin_bytes(b"", 443)].concat(), FrameError::InvalidValue(4)),
         ([&[1][..], &origin_bytes(&[b'h'; 254], 443)].concat(), FrameError::InvalidValue(4)),
@@ -1170,7 +1226,7 @@ fn add_hosts_must_be_1_to_253_bytes_of_text_and_ports_non_zero() {
     ];
     refused
         .iter()
-        .for_each(|(origins, error)| assert_eq!(decode_err(&raw(1, 1, &add_body(origins))), *error));
+        .for_each(|(origins, error)| assert_eq!(decode_err(&raw(PROTOCOL_VERSION, 1, &add_body(origins))), *error));
 }
 
 #[test]
@@ -1178,7 +1234,12 @@ fn add_origins_must_be_whole_with_nothing_after_them() {
     let whole = [&[1][..], &origin_bytes(b"h", 443)].concat();
     [&[&whole[..], &[0][..]].concat(), &whole[..whole.len() - 1], &[1, 5, b'h']]
         .iter()
-        .for_each(|origins| assert_eq!(decode_err(&raw(1, 1, &add_body(origins))), FrameError::InvalidValue(4)));
+        .for_each(|origins| {
+            assert_eq!(
+                decode_err(&raw(PROTOCOL_VERSION, 1, &add_body(origins))),
+                FrameError::InvalidValue(4)
+            )
+        });
 }
 
 #[test]
@@ -1186,16 +1247,16 @@ fn add_refuses_an_unknown_kind_and_a_missing_field() {
     let origins = [&[1][..], &origin_bytes(b"h", 443)].concat();
     [&[0][..], &[4], &[], &[1, 1]].into_iter().for_each(|kind| {
         assert_eq!(
-            decode_err(&raw(1, 1, &add_body_of(kind, &origins, b""))),
+            decode_err(&raw(PROTOCOL_VERSION, 1, &add_body_of(kind, &origins, b""))),
             FrameError::InvalidValue(3)
         );
     });
     let no_kind = body(&[field(1, &[0, 8]), field(2, b"fx"), field(4, &origins), field(5, b"")]);
-    assert_eq!(decode_err(&raw(1, 1, &no_kind)), FrameError::MissingField(3));
+    assert_eq!(decode_err(&raw(PROTOCOL_VERSION, 1, &no_kind)), FrameError::MissingField(3));
     let no_origins = body(&[field(1, &[0, 8]), field(2, b"fx"), field(3, &[1]), field(5, b"")]);
-    assert_eq!(decode_err(&raw(1, 1, &no_origins)), FrameError::MissingField(4));
+    assert_eq!(decode_err(&raw(PROTOCOL_VERSION, 1, &no_origins)), FrameError::MissingField(4));
     let no_definition = body(&[field(1, &[0, 8]), field(2, b"fx"), field(3, &[1]), field(4, &origins)]);
-    assert_eq!(decode_err(&raw(1, 1, &no_definition)), FrameError::MissingField(5));
+    assert_eq!(decode_err(&raw(PROTOCOL_VERSION, 1, &no_definition)), FrameError::MissingField(5));
     let reordered = body(&[
         field(1, &[0, 8]),
         field(3, &[1]),
@@ -1203,7 +1264,7 @@ fn add_refuses_an_unknown_kind_and_a_missing_field() {
         field(4, &origins),
         field(5, b""),
     ]);
-    assert_eq!(decode_err(&raw(1, 1, &reordered)), FrameError::TagOutOfOrder(2));
+    assert_eq!(decode_err(&raw(PROTOCOL_VERSION, 1, &reordered)), FrameError::TagOutOfOrder(2));
 }
 
 #[test]
@@ -1279,12 +1340,12 @@ fn replace_has_command_id_10_and_adds_encoding() {
     assert_eq!((AdminCommand::Replace as u16, request.command().name()), (10, "replace"));
     let origins = [&[1][..], &origin_bytes(b"api.fx.example", 443)].concat();
     let expected = body(&[field(1, &[0, 10]), field(2, b"fx"), field(3, &[2]), field(4, &origins)]);
-    assert_eq!(encoded(&Frame::Request(request.clone())), raw(1, 1, &expected));
+    assert_eq!(encoded(&Frame::Request(request.clone())), raw(PROTOCOL_VERSION, 1, &expected));
     assert_round_trips(&Frame::Request(request));
     let no_origin = body(&[field(1, &[0, 10]), field(2, b"fx"), field(3, &[1]), field(4, &[0])]);
-    assert_eq!(decode_err(&raw(1, 1, &no_origin)), FrameError::InvalidValue(4));
+    assert_eq!(decode_err(&raw(PROTOCOL_VERSION, 1, &no_origin)), FrameError::InvalidValue(4));
     let client = body(&[field(1, &[0, 10]), field(2, b"fx"), field(3, &[3]), field(4, &origins)]);
-    assert_eq!(decode_err(&raw(1, 1, &client)), FrameError::InvalidValue(3));
+    assert_eq!(decode_err(&raw(PROTOCOL_VERSION, 1, &client)), FrameError::InvalidValue(3));
 }
 
 #[test]
@@ -1292,16 +1353,16 @@ fn the_replace_result_carries_the_raw_record_id_under_its_own_command() {
     let record_id = v4([9; 16]);
     let expected = body(&[field(1, &[0, 10]), field(2, record_id.as_bytes())]);
     let frame = Frame::Response(AdminResponse::Replace { record_id });
-    assert_eq!(encoded(&frame), raw(1, 4, &expected));
+    assert_eq!(encoded(&frame), raw(PROTOCOL_VERSION, 4, &expected));
     assert_round_trips(&frame);
     let not_v4 = body(&[field(1, &[0, 10]), field(2, &[0; 16])]);
-    assert_eq!(decode_err(&raw(1, 4, &not_v4)), FrameError::InvalidValue(2));
+    assert_eq!(decode_err(&raw(PROTOCOL_VERSION, 4, &not_v4)), FrameError::InvalidValue(2));
 }
 
 #[test]
 fn list_has_command_id_9_no_arguments_and_its_own_error_code() {
     let request = Frame::Request(AdminRequest::List);
-    assert_eq!(encoded(&request), [0, 1, 1, 0, 0, 0, 8, 0, 1, 0, 0, 0, 2, 0, 9]);
+    assert_eq!(encoded(&request), [0, 2, 1, 0, 0, 0, 8, 0, 1, 0, 0, 0, 2, 0, 9]);
     assert_round_trips(&request);
     assert_eq!((AdminCommand::List as u16, AdminCommand::List.name()), (9, "list"));
     assert_eq!(
@@ -1316,7 +1377,10 @@ fn rm_has_command_id_11_carries_the_name_and_has_no_result() {
     let request = Frame::Request(AdminRequest::Rm {
         name: "old_key".to_owned(),
     });
-    assert_eq!(encoded(&request), raw(1, 1, &body(&[field(1, &[0, 11]), field(2, b"old_key")])));
+    assert_eq!(
+        encoded(&request),
+        raw(PROTOCOL_VERSION, 1, &body(&[field(1, &[0, 11]), field(2, b"old_key")]))
+    );
     assert_round_trips(&request);
     assert_eq!((AdminCommand::Rm as u16, AdminCommand::Rm.name()), (11, "rm"));
     assert_eq!(request_command(&request), Some(AdminCommand::Rm));
@@ -1325,8 +1389,8 @@ fn rm_has_command_id_11_carries_the_name_and_has_no_result() {
 
 #[test]
 fn rm_refuses_a_request_without_exactly_a_name() {
-    let without_name = raw(1, 1, &field(1, &[0, 11]));
-    let extra = raw(1, 1, &body(&[field(1, &[0, 11]), field(2, b"a"), field(3, b"b")]));
+    let without_name = raw(PROTOCOL_VERSION, 1, &field(1, &[0, 11]));
+    let extra = raw(PROTOCOL_VERSION, 1, &body(&[field(1, &[0, 11]), field(2, b"a"), field(3, b"b")]));
     [without_name, extra].iter().for_each(|bytes| assert!(decode(bytes).is_err()));
 }
 
@@ -1356,7 +1420,7 @@ fn config_approve(config: &[u8]) -> Frame {
 
 #[test]
 fn config_approve_has_command_id_2_and_carries_the_exact_bytes() {
-    let expected = [&[0, 1, 1, 0, 0, 0, 17, 0, 1, 0, 0, 0, 2, 0, 2, 0, 2, 0, 0, 0, 3][..], b"a\0\xff"].concat();
+    let expected = [&[0, 2, 1, 0, 0, 0, 17, 0, 1, 0, 0, 0, 2, 0, 2, 0, 2, 0, 0, 0, 3][..], b"a\0\xff"].concat();
     assert_eq!(encoded(&config_approve(b"a\0\xff")), expected);
     assert_eq!(AdminCommand::ConfigApprove.name(), "config approve");
     assert_round_trips(&config_approve(b""));
@@ -1366,16 +1430,19 @@ fn config_approve_has_command_id_2_and_carries_the_exact_bytes() {
 fn a_config_over_the_limit_is_refused_by_the_decoder_and_cannot_be_built() {
     assert!(ProposedConfig::new(vec![b'#'; MAX_CONFIG_LEN + 1]).is_none());
     let longest = body(&[field(1, &[0, 2]), field(2, &vec![b'#'; MAX_CONFIG_LEN])]);
-    assert!(decode(&raw(1, 1, &longest)).is_ok());
+    assert!(decode(&raw(PROTOCOL_VERSION, 1, &longest)).is_ok());
     let over = body(&[field(1, &[0, 2]), field(2, &vec![b'#'; MAX_CONFIG_LEN + 1])]);
-    assert_eq!(decode_err(&raw(1, 1, &over)), FrameError::InvalidValue(2));
+    assert_eq!(decode_err(&raw(PROTOCOL_VERSION, 1, &over)), FrameError::InvalidValue(2));
 }
 
 #[test]
 fn config_approve_needs_its_config_and_nothing_else() {
-    assert_eq!(decode_err(&raw(1, 1, &field(1, &[0, 2]))), FrameError::MissingField(2));
+    assert_eq!(
+        decode_err(&raw(PROTOCOL_VERSION, 1, &field(1, &[0, 2]))),
+        FrameError::MissingField(2)
+    );
     let extra = body(&[field(1, &[0, 2]), field(2, b"x"), field(3, b"sig")]);
-    assert_eq!(decode_err(&raw(1, 1, &extra)), FrameError::UnknownTag(3));
+    assert_eq!(decode_err(&raw(PROTOCOL_VERSION, 1, &extra)), FrameError::UnknownTag(3));
 }
 
 #[test]
@@ -1395,7 +1462,7 @@ fn the_approval_result_has_the_documented_fields_and_widths() {
         field(3, &[0xab; 32]),
         field(4, b"callers: none"),
     ]);
-    let (frame, _) = decoded(&raw(1, 4, &result));
+    let (frame, _) = decoded(&raw(PROTOCOL_VERSION, 4, &result));
     let expected = AdminResponse::ConfigApprove(ApprovalResult {
         version: 7,
         digest: [0xab; 32],
@@ -1408,9 +1475,9 @@ fn the_approval_result_has_the_documented_fields_and_widths() {
         field(3, &[0xab; 31]),
         field(4, b""),
     ]);
-    assert_eq!(decode_err(&raw(1, 4, &short_digest)), FrameError::InvalidValue(3));
+    assert_eq!(decode_err(&raw(PROTOCOL_VERSION, 4, &short_digest)), FrameError::InvalidValue(3));
     let short_version = body(&[field(1, &[0, 2]), field(2, &[7]), field(3, &[0xab; 32]), field(4, b"")]);
-    assert_eq!(decode_err(&raw(1, 4, &short_version)), FrameError::InvalidValue(2));
+    assert_eq!(decode_err(&raw(PROTOCOL_VERSION, 4, &short_version)), FrameError::InvalidValue(2));
 }
 
 #[test]
@@ -1432,8 +1499,11 @@ fn the_approval_error_codes_have_their_documented_numbers_and_names() {
 
 #[test]
 fn a_notice_needs_its_text_as_utf8() {
-    assert_eq!(decode_err(&raw(1, 6, &[])), FrameError::MissingField(1));
-    assert_eq!(decode_err(&raw(1, 6, &field(1, &[0xff]))), FrameError::InvalidUtf8(1));
+    assert_eq!(decode_err(&raw(PROTOCOL_VERSION, 6, &[])), FrameError::MissingField(1));
+    assert_eq!(
+        decode_err(&raw(PROTOCOL_VERSION, 6, &field(1, &[0xff]))),
+        FrameError::InvalidUtf8(1)
+    );
     assert_round_trips(&Frame::Notice(Notice {
         text: "a".repeat(MAX_NOTICE_LEN),
     }));
@@ -1467,7 +1537,7 @@ fn a_reveal_carries_its_value_unframed_and_round_trips() {
 
 #[test]
 fn a_reveal_over_the_body_bound_is_refused_at_the_header() {
-    let header = [&[0, 1, 7][..], &(u32::try_from(MAX_BODY_LEN).unwrap() + 1).to_be_bytes()].concat();
+    let header = [&[0, 2, 7][..], &(u32::try_from(MAX_BODY_LEN).unwrap() + 1).to_be_bytes()].concat();
     assert_eq!(decode_err(&header), FrameError::BodyTooLong);
     let mut out = vec![9];
     assert_eq!(encode_reveal(&vec![0; MAX_BODY_LEN + 1], &mut out), Err(FrameError::BodyTooLong));
@@ -1488,14 +1558,14 @@ fn a_switchable_prompt_round_trips_with_its_flag_at_tag_3() {
 
 #[test]
 fn a_switch_frame_is_a_bare_header_and_a_body_is_malformed() {
-    assert_eq!(encoded(&Frame::Switch), raw(1, 8, &[]));
-    assert_eq!(decode_err(&raw(1, 8, &[0])), FrameError::UnexpectedBody(8));
+    assert_eq!(encoded(&Frame::Switch), raw(PROTOCOL_VERSION, 8, &[]));
+    assert_eq!(decode_err(&raw(PROTOCOL_VERSION, 8, &[0])), FrameError::UnexpectedBody(8));
     assert_eq!(ErrorCode::for_frame_error(FrameError::UnexpectedBody(8)), ErrorCode::MalformedFrame);
 }
 
 #[test]
 fn an_empty_reveal_is_refused_both_ways() {
-    assert_eq!(decode_err(&raw(1, 7, &[])), FrameError::EmptyBody(7));
+    assert_eq!(decode_err(&raw(PROTOCOL_VERSION, 7, &[])), FrameError::EmptyBody(7));
     assert_eq!(encode(&reveal(b""), &mut Vec::new()), Err(FrameError::EmptyBody(7)));
 }
 
@@ -1515,7 +1585,7 @@ fn init_has_command_id_7_and_takes_the_host_unlock_flag() {
         let request = Frame::Request(init(*flag));
         assert_eq!(
             encoded(&request),
-            raw(1, 1, &body(&[field(1, &[0, 7]), field(2, &[u8::from(*flag)])]))
+            raw(PROTOCOL_VERSION, 1, &body(&[field(1, &[0, 7]), field(2, &[u8::from(*flag)])]))
         );
         assert_round_trips(&request);
     });
@@ -1529,7 +1599,7 @@ fn init_has_command_id_7_and_takes_the_host_unlock_flag() {
     ];
     refused
         .iter()
-        .for_each(|(request, error)| assert_eq!(decode_err(&raw(1, 1, request)), *error));
+        .for_each(|(request, error)| assert_eq!(decode_err(&raw(PROTOCOL_VERSION, 1, request)), *error));
 }
 
 #[test]
@@ -1546,7 +1616,7 @@ fn the_init_result_carries_the_raw_vault_id_the_committed_version_and_the_recipi
         version: 1,
         recipients: enrolled(true),
     });
-    assert_eq!(encoded(&result), raw(1, 4, &expected));
+    assert_eq!(encoded(&result), raw(PROTOCOL_VERSION, 4, &expected));
     assert_round_trips(&result);
     let refused = [
         (
@@ -1572,7 +1642,7 @@ fn the_init_result_carries_the_raw_vault_id_the_committed_version_and_the_recipi
     ];
     refused
         .iter()
-        .for_each(|(result, error)| assert_eq!(decode_err(&raw(1, 4, result)), *error));
+        .for_each(|(result, error)| assert_eq!(decode_err(&raw(PROTOCOL_VERSION, 4, result)), *error));
 }
 
 #[test]
@@ -1595,9 +1665,12 @@ fn caller_token_has_command_id_3_and_takes_no_arguments() {
         (AdminCommand::CallerToken as u16, AdminRequest::CallerToken.command().name()),
         (3, "caller-token")
     );
-    assert_eq!(encoded(&Frame::Request(AdminRequest::CallerToken)), raw(1, 1, &field(1, &[0, 3])));
+    assert_eq!(
+        encoded(&Frame::Request(AdminRequest::CallerToken)),
+        raw(PROTOCOL_VERSION, 1, &field(1, &[0, 3]))
+    );
     let with_argument = body(&[field(1, &[0, 3]), field(2, b"x")]);
-    assert_eq!(decode_err(&raw(1, 1, &with_argument)), FrameError::UnknownTag(2));
+    assert_eq!(decode_err(&raw(PROTOCOL_VERSION, 1, &with_argument)), FrameError::UnknownTag(2));
 }
 
 /// A valid token's text: `ivt_`, then 43 base64url characters of which the last is a canonical ending.
@@ -1611,7 +1684,10 @@ fn the_caller_token_result_carries_the_token_text_and_round_trips() {
     assert_eq!(text.len(), CALLER_TOKEN_LEN);
     let token = CallerToken::parse(text.as_bytes()).unwrap();
     let result = Frame::Response(AdminResponse::CallerToken { token });
-    assert_eq!(encoded(&result), raw(1, 4, &body(&[field(1, &[0, 3]), field(2, text.as_bytes())])));
+    assert_eq!(
+        encoded(&result),
+        raw(PROTOCOL_VERSION, 4, &body(&[field(1, &[0, 3]), field(2, text.as_bytes())]))
+    );
     assert_round_trips(&result);
 }
 
@@ -1631,7 +1707,7 @@ fn a_caller_token_result_with_an_invalid_token_is_malformed_and_names_no_token_b
         replaced(0, b'x'),
     ];
     refused.iter().for_each(|token| {
-        let error = decode_err(&raw(1, 4, &body(&[field(1, &[0, 3]), field(2, token)])));
+        let error = decode_err(&raw(PROTOCOL_VERSION, 4, &body(&[field(1, &[0, 3]), field(2, token)])));
         assert_eq!(error, FrameError::InvalidValue(2));
         assert_eq!(ErrorCode::for_frame_error(error), ErrorCode::MalformedFrame);
         let message = error.to_string();
@@ -1654,7 +1730,7 @@ fn recovery_unlock_has_the_documented_command_and_result() {
         (24, "unlock --recovery", "recovery_unlock")
     );
     assert_eq!(request.command().operation(), AdminOperation::Unlock);
-    assert_eq!(encoded(&Frame::Request(request)), raw(1, 1, &field(1, &[0, 24])));
+    assert_eq!(encoded(&Frame::Request(request)), raw(PROTOCOL_VERSION, 1, &field(1, &[0, 24])));
     let vault_id = VaultId::from_bytes(v4_bytes([9; 16])).unwrap();
     let result = Frame::Response(AdminResponse::RecoveryUnlock {
         owner_lock_removed: true,
@@ -1662,7 +1738,7 @@ fn recovery_unlock_has_the_documented_command_and_result() {
         recorded: false,
     });
     let expected = body(&[field(1, &[0, 24]), field(2, &[1]), field(3, vault_id.as_bytes()), field(4, &[0])]);
-    assert_eq!(encoded(&result), raw(1, 4, &expected));
+    assert_eq!(encoded(&result), raw(PROTOCOL_VERSION, 4, &expected));
     assert_round_trips(&result);
 }
 
@@ -1674,7 +1750,7 @@ fn recovery_check_has_the_documented_command_result_and_error_codes() {
     );
     assert_eq!(
         encoded(&Frame::Request(AdminRequest::RecoveryCheck)),
-        raw(1, 1, &field(1, &[0, 12]))
+        raw(PROTOCOL_VERSION, 1, &field(1, &[0, 12]))
     );
     let vault_id = VaultId::from_bytes(v4_bytes([7; 16])).unwrap();
     let result = Frame::Response(AdminResponse::RecoveryCheck {
@@ -1688,7 +1764,7 @@ fn recovery_check_has_the_documented_command_result_and_error_codes() {
         field(3, &1_700_000_000u64.to_be_bytes()),
         field(4, &[0]),
     ]);
-    assert_eq!(encoded(&result), raw(1, 4, &expected));
+    assert_eq!(encoded(&result), raw(PROTOCOL_VERSION, 4, &expected));
     assert_round_trips(&result);
     [
         (ErrorCode::RecoveryKeyInvalid, 30, "recovery-key-invalid"),
@@ -1712,7 +1788,7 @@ fn recipient_list_has_its_documented_command_id() {
     );
     assert_eq!(
         encoded(&Frame::Request(AdminRequest::RecipientList)),
-        raw(1, 1, &field(1, &[0, 13]))
+        raw(PROTOCOL_VERSION, 1, &field(1, &[0, 13]))
     );
 }
 
@@ -1741,11 +1817,11 @@ fn recipient_remove_has_its_documented_ids_and_bodies() {
     );
     assert_eq!(
         encoded(&Frame::Request(request)),
-        raw(1, 1, &[field(1, &[0, 15]), field(2, b"age1x")].concat())
+        raw(PROTOCOL_VERSION, 1, &[field(1, &[0, 15]), field(2, b"age1x")].concat())
     );
     assert_eq!(
         encoded(&Frame::Response(AdminResponse::RecipientRemove { recipients: 2 })),
-        raw(1, 4, &[field(1, &[0, 15]), field(2, &[2])].concat())
+        raw(PROTOCOL_VERSION, 4, &[field(1, &[0, 15]), field(2, &[2])].concat())
     );
     [
         (ErrorCode::RecipientInvalid, 35, "recipient-invalid"),
@@ -1762,7 +1838,7 @@ fn recipient_remove_has_its_documented_ids_and_bodies() {
 
 #[test]
 fn a_recipient_count_of_any_other_width_is_refused() {
-    let body = raw(1, 4, &[field(1, &[0, 15]), field(2, &[0, 2])].concat());
+    let body = raw(PROTOCOL_VERSION, 4, &[field(1, &[0, 15]), field(2, &[0, 2])].concat());
     assert_eq!(decode_err(&body), FrameError::InvalidValue(2));
 }
 
@@ -1775,7 +1851,11 @@ fn approver_add_has_its_documented_ids_and_bodies() {
     assert_eq!((AdminCommand::ApproverAdd as u16, request.command().name()), (17, "approver add"));
     assert_eq!(
         encoded(&Frame::Request(request)),
-        raw(1, 1, &[field(1, &[0, 17]), field(2, &[1]), field(3, b"backup")].concat())
+        raw(
+            PROTOCOL_VERSION,
+            1,
+            &[field(1, &[0, 17]), field(2, &[1]), field(3, b"backup")].concat()
+        )
     );
     let id = ApproverId::from_bytes(v4_bytes([7; 16])).unwrap();
     assert_eq!(
@@ -1783,7 +1863,11 @@ fn approver_add_has_its_documented_ids_and_bodies() {
             approver: id,
             approvers: 2
         })),
-        raw(1, 4, &[field(1, &[0, 17]), field(2, id.as_bytes()), field(3, &[2])].concat())
+        raw(
+            PROTOCOL_VERSION,
+            4,
+            &[field(1, &[0, 17]), field(2, id.as_bytes()), field(3, &[2])].concat()
+        )
     );
     [
         (ErrorCode::ApproverInvalid, 40, "approver-invalid"),
@@ -1806,11 +1890,11 @@ fn approver_remove_has_its_documented_ids_and_bodies() {
     );
     assert_eq!(
         encoded(&Frame::Request(request)),
-        raw(1, 1, &[field(1, &[0, 18]), field(2, &[7; 16])].concat())
+        raw(PROTOCOL_VERSION, 1, &[field(1, &[0, 18]), field(2, &[7; 16])].concat())
     );
     assert_eq!(
         encoded(&Frame::Response(AdminResponse::ApproverRemove { approvers: 1 })),
-        raw(1, 4, &[field(1, &[0, 18]), field(2, &[1])].concat())
+        raw(PROTOCOL_VERSION, 4, &[field(1, &[0, 18]), field(2, &[1])].concat())
     );
     [
         (ErrorCode::UnknownApprover, 41, "unknown-approver"),
@@ -1826,7 +1910,7 @@ fn approver_remove_has_its_documented_ids_and_bodies() {
 #[test]
 fn an_approver_id_that_is_not_16_bytes_is_a_malformed_frame() {
     [&[7; 15][..], &[7; 17], &[]].into_iter().for_each(|id| {
-        let body = raw(1, 1, &[field(1, &[0, 18]), field(2, id)].concat());
+        let body = raw(PROTOCOL_VERSION, 1, &[field(1, &[0, 18]), field(2, id)].concat());
         assert_eq!(decode_err(&body), FrameError::InvalidValue(2));
     });
 }
@@ -1834,10 +1918,18 @@ fn an_approver_id_that_is_not_16_bytes_is_a_malformed_frame() {
 #[test]
 fn an_approver_kind_outside_its_codes_is_a_malformed_frame() {
     [0, 4, 255].into_iter().for_each(|kind| {
-        let body = raw(1, 1, &[field(1, &[0, 17]), field(2, &[kind]), field(3, b"backup")].concat());
+        let body = raw(
+            PROTOCOL_VERSION,
+            1,
+            &[field(1, &[0, 17]), field(2, &[kind]), field(3, b"backup")].concat(),
+        );
         assert_eq!(decode_err(&body), FrameError::InvalidValue(2));
     });
-    let wide = raw(1, 1, &[field(1, &[0, 17]), field(2, &[0, 1]), field(3, b"backup")].concat());
+    let wide = raw(
+        PROTOCOL_VERSION,
+        1,
+        &[field(1, &[0, 17]), field(2, &[0, 1]), field(3, b"backup")].concat(),
+    );
     assert_eq!(decode_err(&wide), FrameError::InvalidValue(2));
 }
 
@@ -1860,11 +1952,11 @@ fn chunk(len: usize) -> Frame {
 fn a_bundle_data_frame_is_its_bytes_unframed_with_kind_9() {
     [0, 1, MAX_BODY_LEN].into_iter().for_each(|len| {
         let frame = chunk(len);
-        assert_eq!(encoded(&frame), raw(1, 9, &vec![0xa5; len]));
+        assert_eq!(encoded(&frame), raw(PROTOCOL_VERSION, 9, &vec![0xa5; len]));
         assert_round_trips(&frame);
     });
     let end = Frame::BundleData(BundleChunk::end());
-    assert_eq!(encoded(&end), raw(1, 9, &[]));
+    assert_eq!(encoded(&end), raw(PROTOCOL_VERSION, 9, &[]));
     assert!(matches!(decoded(&encoded(&end)).0, Frame::BundleData(chunk) if chunk.is_end()));
 }
 
@@ -1875,7 +1967,7 @@ fn a_bundle_data_frame_over_the_body_bound_is_refused_both_ways() {
         encode_bundle_data(&vec![0; MAX_BODY_LEN + 1], &mut Vec::new()),
         Err(FrameError::BodyTooLong)
     );
-    let header = raw(1, 9, &[])[..HEADER_LEN - 4]
+    let header = raw(PROTOCOL_VERSION, 9, &[])[..HEADER_LEN - 4]
         .iter()
         .copied()
         .chain(u32::try_from(MAX_BODY_LEN + 1).unwrap().to_be_bytes())
@@ -1895,10 +1987,10 @@ fn a_bundle_chunk_shows_only_its_length_in_debug() {
 fn export_has_command_id_19_and_takes_no_arguments() {
     assert_eq!((AdminCommand::Export as u16, AdminRequest::Export.command().name()), (19, "export"));
     let request = Frame::Request(AdminRequest::Export);
-    assert_eq!(encoded(&request), raw(1, 1, &field(1, &[0, 19])));
+    assert_eq!(encoded(&request), raw(PROTOCOL_VERSION, 1, &field(1, &[0, 19])));
     assert_round_trips(&request);
     assert_eq!(
-        decode_err(&raw(1, 1, &body(&[field(1, &[0, 19]), field(2, &[0])]))),
+        decode_err(&raw(PROTOCOL_VERSION, 1, &body(&[field(1, &[0, 19]), field(2, &[0])]))),
         FrameError::UnknownTag(2)
     );
 }
@@ -1911,7 +2003,7 @@ fn import_has_command_id_20_and_takes_the_host_unlock_flag_at_tag_2() {
         let request = Frame::Request(import(*flag));
         assert_eq!(
             encoded(&request),
-            raw(1, 1, &body(&[field(1, &[0, 20]), field(2, &[u8::from(*flag)])]))
+            raw(PROTOCOL_VERSION, 1, &body(&[field(1, &[0, 20]), field(2, &[u8::from(*flag)])]))
         );
         assert_round_trips(&request);
     });
@@ -1926,7 +2018,7 @@ fn import_has_command_id_20_and_takes_the_host_unlock_flag_at_tag_2() {
     ];
     refused
         .iter()
-        .for_each(|(request, error)| assert_eq!(decode_err(&raw(1, 1, request)), *error));
+        .for_each(|(request, error)| assert_eq!(decode_err(&raw(PROTOCOL_VERSION, 1, request)), *error));
 }
 
 #[test]
@@ -1943,7 +2035,7 @@ fn the_export_result_carries_the_vault_id_the_record_count_and_the_byte_count() 
         field(3, &3u64.to_be_bytes()),
         field(4, &4096u64.to_be_bytes()),
     ]);
-    assert_eq!(encoded(&result), raw(1, 4, &expected));
+    assert_eq!(encoded(&result), raw(PROTOCOL_VERSION, 4, &expected));
     assert_round_trips(&result);
     let refused = [
         (
@@ -1975,7 +2067,7 @@ fn the_export_result_carries_the_vault_id_the_record_count_and_the_byte_count() 
     ];
     refused
         .iter()
-        .for_each(|(result, error)| assert_eq!(decode_err(&raw(1, 4, result)), *error));
+        .for_each(|(result, error)| assert_eq!(decode_err(&raw(PROTOCOL_VERSION, 4, result)), *error));
 }
 
 #[test]
@@ -1991,7 +2083,7 @@ fn the_import_result_carries_the_versions_the_config_digest_and_the_recipient_ro
         field(7, &[1, 2, 6]),
     ]);
     let frame = Frame::Response(AdminResponse::Import(result.clone()));
-    assert_eq!(encoded(&frame), raw(1, 4, &expected));
+    assert_eq!(encoded(&frame), raw(PROTOCOL_VERSION, 4, &expected));
     assert_round_trips(&frame);
     let with = |tag: u16, value: &[u8]| {
         let fields = [
@@ -2003,7 +2095,11 @@ fn the_import_result_carries_the_versions_the_config_digest_and_the_recipient_ro
             (7, vec![1]),
         ]
         .map(|(t, v)| if t == tag { field(t, value) } else { field(t, &v) });
-        raw(1, 4, &[field(1, &[0, 20])].into_iter().chain(fields).collect::<Vec<_>>().concat())
+        raw(
+            PROTOCOL_VERSION,
+            4,
+            &[field(1, &[0, 20])].into_iter().chain(fields).collect::<Vec<_>>().concat(),
+        )
     };
     [(2, &[7; 15][..]), (3, &[0; 7]), (4, &[0; 9]), (5, &[]), (6, &[0; 31]), (7, &[4])]
         .into_iter()
@@ -2057,7 +2153,7 @@ fn forget_machine_has_command_id_22_one_key_argument_and_a_fixed_result() {
     );
     assert_eq!(
         encoded(&Frame::Request(request)),
-        raw(1, 1, &body(&[field(1, &[0, 22]), field(2, b"age1abc")]))
+        raw(PROTOCOL_VERSION, 1, &body(&[field(1, &[0, 22]), field(2, b"age1abc")]))
     );
     let result = AdminResponse::ForgetMachine {
         independence: None,
@@ -2069,7 +2165,7 @@ fn forget_machine_has_command_id_22_one_key_argument_and_a_fixed_result() {
     assert_eq!(
         encoded(&Frame::Response(result)),
         raw(
-            1,
+            PROTOCOL_VERSION,
             4,
             &body(&[
                 field(1, &[0, 22]),
@@ -2135,7 +2231,7 @@ fn login_has_command_id_23_and_the_documented_encoding() {
     let scopes = [&[2][..], &scope_bytes(b"email"), &scope_bytes(b"openid")].concat();
     assert_eq!(
         encoded(&Frame::Request(request.clone())),
-        raw(1, 1, &login_body(&scopes, &one_origin()))
+        raw(PROTOCOL_VERSION, 1, &login_body(&scopes, &one_origin()))
     );
     assert_round_trips(&Frame::Request(request));
 }
@@ -2144,11 +2240,11 @@ fn login_has_command_id_23_and_the_documented_encoding() {
 fn a_login_may_ask_for_no_scope_and_up_to_64() {
     let many = |count: u8| [&[count][..], &scope_bytes(b"s").repeat(usize::from(count))].concat();
     [0, 1, 64].into_iter().for_each(|count| {
-        let (frame, _) = decoded(&raw(1, 1, &login_body(&many(count), &one_origin())));
+        let (frame, _) = decoded(&raw(PROTOCOL_VERSION, 1, &login_body(&many(count), &one_origin())));
         assert!(matches!(frame, Frame::Request(AdminRequest::Login { scopes, .. }) if scopes.len() == usize::from(count)));
     });
     assert_eq!(
-        decode_err(&raw(1, 1, &login_body(&many(65), &one_origin()))),
+        decode_err(&raw(PROTOCOL_VERSION, 1, &login_body(&many(65), &one_origin()))),
         FrameError::InvalidValue(4)
     );
 }
@@ -2166,19 +2262,28 @@ fn login_scopes_must_be_1_to_255_bytes_of_text_with_nothing_after_them() {
     ];
     refused
         .iter()
-        .for_each(|(scopes, error)| assert_eq!(decode_err(&raw(1, 1, &login_body(scopes, &one_origin()))), *error));
+        .for_each(|(scopes, error)| assert_eq!(decode_err(&raw(PROTOCOL_VERSION, 1, &login_body(scopes, &one_origin()))), *error));
     let longest = [&[1][..], &scope_bytes(&[b's'; MAX_SCOPE_LEN])].concat();
-    assert!(decode(&raw(1, 1, &login_body(&longest, &one_origin()))).is_ok());
+    assert!(decode(&raw(PROTOCOL_VERSION, 1, &login_body(&longest, &one_origin()))).is_ok());
 }
 
 #[test]
 fn login_origins_are_adds_encoding_at_tag_5() {
     let none = [0u8];
-    assert_eq!(decode_err(&raw(1, 1, &login_body(&[0], &none))), FrameError::InvalidValue(5));
+    assert_eq!(
+        decode_err(&raw(PROTOCOL_VERSION, 1, &login_body(&[0], &none))),
+        FrameError::InvalidValue(5)
+    );
     let bad_port = [&[1][..], &origin_bytes(b"h", 0)].concat();
-    assert_eq!(decode_err(&raw(1, 1, &login_body(&[0], &bad_port))), FrameError::InvalidValue(5));
+    assert_eq!(
+        decode_err(&raw(PROTOCOL_VERSION, 1, &login_body(&[0], &bad_port))),
+        FrameError::InvalidValue(5)
+    );
     let bad_host = [&[1][..], &origin_bytes(&[0xff], 443)].concat();
-    assert_eq!(decode_err(&raw(1, 1, &login_body(&[0], &bad_host))), FrameError::InvalidUtf8(5));
+    assert_eq!(
+        decode_err(&raw(PROTOCOL_VERSION, 1, &login_body(&[0], &bad_host))),
+        FrameError::InvalidUtf8(5)
+    );
 }
 
 #[test]
@@ -2191,7 +2296,7 @@ fn login_refuses_a_missing_or_reordered_field() {
         field(4, &scopes),
         field(5, &one_origin()),
     ]);
-    assert_eq!(decode_err(&raw(1, 1, &no_account)), FrameError::MissingField(6));
+    assert_eq!(decode_err(&raw(PROTOCOL_VERSION, 1, &no_account)), FrameError::MissingField(6));
     let reordered = body(&[
         field(1, &[0, 23]),
         field(3, b"c"),
@@ -2200,7 +2305,7 @@ fn login_refuses_a_missing_or_reordered_field() {
         field(5, &one_origin()),
         field(6, b"a"),
     ]);
-    assert_eq!(decode_err(&raw(1, 1, &reordered)), FrameError::TagOutOfOrder(2));
+    assert_eq!(decode_err(&raw(PROTOCOL_VERSION, 1, &reordered)), FrameError::TagOutOfOrder(2));
 }
 
 #[test]
@@ -2238,7 +2343,7 @@ fn the_login_result_has_the_documented_encoding() {
         field(5, &[2]),
     ]);
     let frame = Frame::Response(AdminResponse::Login(result));
-    assert_eq!(encoded(&frame), raw(1, 4, &expected));
+    assert_eq!(encoded(&frame), raw(PROTOCOL_VERSION, 4, &expected));
     assert_round_trips(&frame);
 }
 
@@ -2263,7 +2368,7 @@ fn every_login_outcome_has_its_documented_byte_and_name_and_no_other_byte_decode
             field(4, &[0]),
             field(5, outcome),
         ]);
-        assert_eq!(decode_err(&raw(1, 4, &result)), FrameError::InvalidValue(5));
+        assert_eq!(decode_err(&raw(PROTOCOL_VERSION, 4, &result)), FrameError::InvalidValue(5));
     });
 }
 

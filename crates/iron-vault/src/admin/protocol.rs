@@ -7,7 +7,7 @@
 //!
 //! ```text
 //! offset  size  field
-//! 0       2     protocol version, u16 big-endian: 1
+//! 0       2     protocol version, u16 big-endian: 2
 //! 2       1     frame kind: 1 request, 2 prompt, 3 owner input, 4 success, 5 error, 6 notice, 7 reveal, 8 switch,
 //!               9 bundle data
 //! 3       4     body length, u32 big-endian: at most 65 536
@@ -25,7 +25,7 @@
 //! assert_eq!(
 //!     bytes,
 //!     [
-//!         0x00, 0x01, // protocol version 1
+//!         0x00, 0x02, // protocol version 2
 //!         0x01, // frame kind 1: admin request
 //!         0x00, 0x00, 0x00, 0x08, // body length 8
 //!         0x00, 0x01, // field tag 1: the command
@@ -80,7 +80,7 @@ pub use recovery_status::RecoveryStatus;
 pub use status::{MemoryStatus, StatusReport, UnlockedVault, VaultStatus};
 
 /// The protocol version this code writes and the only one it reads.
-pub const PROTOCOL_VERSION: u16 = 1;
+pub const PROTOCOL_VERSION: u16 = 2;
 /// The largest body a frame may carry, 64 KiB; a declared length above it is refused before any body byte is read.
 pub const MAX_BODY_LEN: usize = 64 * 1024;
 /// The fixed header size: version (2), kind (1), body length (4).

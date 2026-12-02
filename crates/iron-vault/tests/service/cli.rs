@@ -15,8 +15,8 @@ use std::time::Duration;
 use iron_vault::admin::dispatch::{AdminHandler, HandlerFuture, Handlers};
 use iron_vault::admin::principal::{AdminPrincipal, AdminPrincipals};
 use iron_vault::admin::protocol::{
-    AdminCommand, AdminRequest, AdminResponse, ErrorCode, MemoryStatus, Prompt, PromptAnswer, RecoveryStatus, RequestedOrigin,
-    StatusReport, VaultStatus,
+    AdminCommand, AdminRequest, AdminResponse, ErrorCode, Frame, HEADER_LEN, MemoryStatus, PROTOCOL_VERSION, Prompt, PromptAnswer,
+    RecoveryStatus, RequestedOrigin, StatusReport, VaultStatus, encode,
 };
 use iron_vault::admin::server::{AdminServer, Exchange, Limits};
 use iron_vault::admin::socket::AdminSocket;
@@ -139,7 +139,7 @@ async fn ping_reports_the_services_profile() {
     let output = ping_server_as(&dir, invoking_user().unwrap().uid).await;
     let (stdout, stderr) = (text(&output.stdout), text(&output.stderr));
     assert_eq!(output.status.code(), Some(0), "stderr: {stderr}");
-    assert_eq!(stdout, "the service is running: protected profile, admin protocol version 1\n");
+    assert_eq!(stdout, "the service is running: protected profile, admin protocol version 2\n");
     assert_eq!(stderr, "", "a client command logs nothing");
 }
 
@@ -152,6 +152,42 @@ async fn a_refusing_service_gives_the_sudo_hint() {
     assert_eq!(output.status.code(), Some(1), "stderr: {stderr}");
     assert!(stderr.contains("error 5 (not-admin-principal)"), "{stderr}");
     assert!(stderr.contains("run the command with sudo"), "{stderr}");
+}
+
+/// A service from a released alpha, which speaks version 1: it reads one request and answers `unsupported-version`,
+/// encoded at its own version, as the service does for a frame of any version but its own.
+fn serve_a_version_1_refusal(listener: UnixListener) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut header = [0; HEADER_LEN];
+        stream.read_exact(&mut header).unwrap();
+        let body_len = u32::from_be_bytes(header[3..].try_into().unwrap());
+        // The whole request is read, so closing does not reset the connection under the CLI.
+        stream.read_exact(&mut vec![0; usize::try_from(body_len).unwrap()]).unwrap();
+        let refusal = AdminResponse::Error {
+            code: ErrorCode::UnsupportedVersion,
+            message: format!("unsupported admin protocol version {PROTOCOL_VERSION}; this side speaks version 1"),
+        };
+        let mut frame = Vec::new();
+        encode(&Frame::Response(refusal), &mut frame).unwrap();
+        frame[..2].copy_from_slice(&1u16.to_be_bytes());
+        stream.write_all(&frame).unwrap();
+    })
+}
+
+#[tokio::test]
+async fn a_service_that_speaks_version_1_is_reported_as_a_version_mismatch() {
+    let dir = TempDir::new();
+    let served = serve_a_version_1_refusal(UnixListener::bind(dir.socket()).unwrap());
+    let output = run_cli(ping_args(&dir.socket())).await;
+    served.join().unwrap();
+    let stderr = text(&output.stderr);
+    assert_eq!(output.status.code(), Some(3), "stderr: {stderr}");
+    let expected = format!(
+        "iron-vault: the CLI and the service versions differ: this CLI speaks admin protocol version {PROTOCOL_VERSION}, the \
+         service version 1; install matching versions\n"
+    );
+    assert_eq!(stderr, expected);
 }
 
 #[tokio::test]
@@ -232,7 +268,7 @@ async fn piped_lines_answer_the_services_prompts() {
     let (stdout, stderr) = (text(&output.stdout), text(&output.stderr));
     assert_eq!(output.status.code(), Some(0), "stderr: {stderr}");
     assert_eq!(values, [MARKER.as_bytes().to_vec(), b"plain".to_vec()]);
-    assert_eq!(stdout, "the service is running: protected profile, admin protocol version 1\n");
+    assert_eq!(stdout, "the service is running: protected profile, admin protocol version 2\n");
     assert_eq!(stderr, "", "labels go to stderr only when it is a terminal");
 }
 
