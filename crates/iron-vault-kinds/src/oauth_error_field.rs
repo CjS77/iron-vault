@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Checks a revocation answer for an `error` field ([oauth.md § Removal](../../../design/oauth.md#removal)).
 //!
-//! The body is untrusted and may hold tokens. The check returns only a `bool`: it skips each value without building it,
-//! and drops serde_json's errors, which can quote the body. A top-level field's name that the JSON escapes is unescaped
-//! into serde_json's scratch buffer, which is never wiped; no value is copied.
+//! The body is untrusted and may hold tokens. The check returns only an [`ErrorField`]: it skips each value without
+//! building it, and drops serde_json's errors, which can quote the body. A top-level field's name that the JSON escapes
+//! is unescaped into serde_json's scratch buffer, which is never wiped; no value is copied.
 
 use std::fmt;
 use std::iter;
@@ -12,24 +12,53 @@ use serde::de::{Deserialize, Deserializer, Error, IgnoredAny, MapAccess, Visitor
 
 use crate::oauth_token_response::MAX_RESPONSE_LEN;
 
-/// Whether `body` is one JSON object, in UTF-8 and at most [`MAX_RESPONSE_LEN`] bytes, with a top-level `error` whose
-/// value isn't null. The name is compared after unescaping, and one such field is enough if `error` is repeated.
-///
-/// `false` doesn't show that there is no `error`: it is also the answer for a body that can't be read this way.
-pub fn has_error_field(body: &[u8]) -> bool {
-    body.len() <= MAX_RESPONSE_LEN && body.trim_ascii_start().first() == Some(&b'{') && str::from_utf8(body).is_ok_and(object_has_error)
+/// The byte order mark some servers put before a UTF-8 body. JSON doesn't allow it, so it is read past.
+const BYTE_ORDER_MARK: &[u8] = b"\xef\xbb\xbf";
+
+/// What a revocation answer's body says about a top-level `error` field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ErrorField {
+    /// The body isn't a JSON object, such as an empty body, plain text, HTML or a compressed body, or it is one with no
+    /// top-level `error`, or only a null one.
+    Absent,
+    /// The body is one JSON object with a top-level `error` whose value isn't null.
+    Present,
+    /// The body starts as a JSON object but isn't one, in UTF-8 and at most [`MAX_RESPONSE_LEN`] bytes, so an `error`
+    /// may be there unread.
+    Unreadable,
+}
+
+/// Reads `body`, after any byte order mark, as [`ErrorField`] says. A body is taken to be a JSON object when its first
+/// byte other than ASCII whitespace is `{`. The name `error` is compared after unescaping, and one field whose value
+/// isn't null is enough if `error` is repeated.
+pub fn error_field(body: &[u8]) -> ErrorField {
+    let body = body.strip_prefix(BYTE_ORDER_MARK).unwrap_or(body);
+    if body.trim_ascii_start().first() != Some(&b'{') {
+        return ErrorField::Absent;
+    }
+    match str::from_utf8(body) {
+        Ok(text) if body.len() <= MAX_RESPONSE_LEN => object_error(text),
+        _ => ErrorField::Unreadable,
+    }
 }
 
 /// Reading names as bytes accepts a lone surrogate escape, which has no UTF-8 form, but also a raw control character,
 /// which JSON doesn't allow, so the grammar of the whole text is checked first.
-fn object_has_error(text: &str) -> bool {
-    serde_json::from_str::<IgnoredAny>(text).is_ok() && serde_json::from_str::<ErrorField>(text).is_ok_and(|field| field.0)
+fn object_error(text: &str) -> ErrorField {
+    if serde_json::from_str::<IgnoredAny>(text).is_err() {
+        return ErrorField::Unreadable;
+    }
+    match serde_json::from_str::<Found>(text) {
+        Ok(Found(true)) => ErrorField::Present,
+        Ok(Found(false)) => ErrorField::Absent,
+        Err(_) => ErrorField::Unreadable,
+    }
 }
 
 /// Whether an object has an `error` that isn't null.
-struct ErrorField(bool);
+struct Found(bool);
 
-impl<'de> Deserialize<'de> for ErrorField {
+impl<'de> Deserialize<'de> for Found {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         deserializer.deserialize_map(Fields)
     }
@@ -38,18 +67,18 @@ impl<'de> Deserialize<'de> for ErrorField {
 struct Fields;
 
 impl<'de> Visitor<'de> for Fields {
-    type Value = ErrorField;
+    type Value = Found;
 
     fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("a JSON object")
     }
 
-    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<ErrorField, A::Error> {
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Found, A::Error> {
         iter::from_fn(|| map.next_entry::<IsError, Option<IgnoredAny>>().transpose())
             .try_fold(false, |found, entry| {
                 entry.map(|(name, value)| found || (name.0 && value.is_some()))
             })
-            .map(ErrorField)
+            .map(Found)
     }
 }
 

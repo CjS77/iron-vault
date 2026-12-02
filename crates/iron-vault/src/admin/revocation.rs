@@ -10,7 +10,7 @@
 //! all the same, and `not_serving` tells the owner so with no request sent. A notice that cannot be sent is dropped
 //! too, since the command's own answer reports a closed connection.
 
-use iron_vault_kinds::{TokenResponse, TokenResponseError, has_error_field};
+use iron_vault_kinds::{ErrorField, TokenResponse, TokenResponseError, error_field};
 use iron_vault_policy::{ClientCredentials, ProviderRequestPlan, Revocation, check_provider_request, escaped};
 use iron_vault_store::StoreFs;
 use url::Url;
@@ -39,7 +39,7 @@ pub enum RevocationFailure {
     MaybeDelivered,
     /// The provider answered with this 5xx status.
     ServerError(u16),
-    /// The provider's answer could not be read whole.
+    /// The provider's answer could not be read whole, or its 2xx body starts as a JSON object but isn't one.
     Unparseable,
     /// The provider answered with an error, or with this status other than 2xx.
     Refused(u16),
@@ -161,14 +161,18 @@ async fn sent<F: StoreFs + Send + Sync + 'static>(
 
 /// Reads the provider's answer. RFC 7009 has the client ignore the body of a 200, but design/oauth.md § Removal makes a
 /// 2xx answer with an `error` a failure, since some providers refuse with HTTP 200. A body can fail to read as a token
-/// response and still have an `error`, so [`has_error_field`] looks for one of any type but null.
+/// response and still have an `error`, so [`error_field`] looks for one of any type but null; a body that starts as a
+/// JSON object but can't be read as one may hide an `error`, so it fails too.
 fn answered(response: &ProviderResponse) -> Result<(), RevocationFailure> {
     let (status, body) = (response.status(), response.body());
     let refused = matches!(TokenResponse::parse(body), Err(TokenResponseError::Refused(_)));
-    if status.is_success() && !refused && !has_error_field(body) {
-        Ok(())
-    } else {
-        Err(RevocationFailure::Refused(status.as_u16()))
+    if refused || !status.is_success() {
+        return Err(RevocationFailure::Refused(status.as_u16()));
+    }
+    match error_field(body) {
+        ErrorField::Absent => Ok(()),
+        ErrorField::Present => Err(RevocationFailure::Refused(status.as_u16())),
+        ErrorField::Unreadable => Err(RevocationFailure::Unparseable),
     }
 }
 

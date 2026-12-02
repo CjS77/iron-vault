@@ -86,10 +86,70 @@ fn a_2xx_answer_that_is_a_token_response_refusal_is_refused() {
 
 #[test]
 fn any_other_status_is_refused_with_or_without_an_error() {
-    let bodies: [&[u8]; 4] = [b"", b"{}", br#"{"error":5}"#, br#"{"error":"invalid_request"}"#];
+    let bodies: [&[u8]; 5] = [b"", b"{}", b"{", br#"{"error":5}"#, br#"{"error":"invalid_request"}"#];
     [302, 400, 401, 404, 429].into_iter().for_each(|status| {
         bodies
             .into_iter()
             .for_each(|body| assert_eq!(answer(status, body), Err(RevocationFailure::Refused(status))));
     });
+}
+
+#[test]
+fn a_2xx_answer_whose_only_error_is_null_is_a_success() {
+    assert_each_under_200(
+        &[
+            r#"{"error":null}"#,
+            r#"{"error":null,"access_token":5}"#,
+            r#"{"error":null,"error":null}"#,
+        ],
+        Ok(()),
+    );
+}
+
+/// The service reads only JSON objects for an `error`, so a refusal in one of these forms counts as success.
+#[test]
+fn a_2xx_answer_that_does_not_start_as_a_json_object_is_a_success() {
+    let bodies: [&[u8]; 8] = [
+        b" \r\n\t",
+        b"\xef\xbb\xbf",
+        b"OK",
+        b"<html>error</html>",
+        b"error=invalid_request",
+        b"\x1f\x8b\x08\x00",
+        b"[{\"error\":5}]",
+        b"[{\"error\":5}",
+    ];
+    bodies
+        .into_iter()
+        .for_each(|body| assert_eq!(answer(200, body), Ok(()), "{}", body.escape_ascii()));
+}
+
+#[test]
+fn a_2xx_answer_that_starts_as_a_json_object_but_is_not_one_is_unparseable() {
+    let bodies: [&[u8]; 10] = [
+        b"{",
+        b"{\"status\":\"ok\",",
+        b"{\"error\":5",
+        b"{\"error\":\"invalid_request\"",
+        b"{} ok",
+        b"{\"error\":5} x",
+        b"{\"error\":5,}",
+        b"{\"x\":\"\xff\"}",
+        b"{\"error\":5,\"x\":\"\xff\"}",
+        b"\xef\xbb\xbf{\"error\":5",
+    ];
+    bodies
+        .into_iter()
+        .for_each(|body| assert_eq!(answer(200, body), Err(RevocationFailure::Unparseable), "{}", body.escape_ascii()));
+    assert_eq!(answer(204, b"{"), Err(RevocationFailure::Unparseable));
+}
+
+#[test]
+fn a_byte_order_mark_before_a_json_object_is_read_past() {
+    assert_eq!(answer(200, b"\xef\xbb\xbf{}"), Ok(()));
+    assert_eq!(answer(200, b"\xef\xbb\xbf{\"error\":5}"), Err(RevocationFailure::Refused(200)));
+    assert_eq!(
+        answer(200, b"\xef\xbb\xbf{\"error\":\"invalid_request\"}"),
+        Err(RevocationFailure::Refused(200))
+    );
 }

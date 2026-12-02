@@ -238,6 +238,34 @@ async fn rm_answered_by_an_error_that_is_not_a_string_tells_the_owner_to_revoke(
 }
 
 #[tokio::test]
+async fn rm_answered_by_a_json_object_cut_short_tells_the_owner_the_answer_was_unparseable() {
+    const CREDENTIAL: &str = "gmail_rm_cut_short";
+    let logs = captured_logs();
+    let fixture = Fixture::new().await;
+    let service = signed_in(&fixture, CREDENTIAL).await;
+    let cut_short = UNREADABLE_ERROR.trim_end_matches('}').to_owned();
+    let provider = Provider::start_revoking(fixture.ca(), String::new(), String::new(), cut_short).await;
+
+    let removed = rm(&service, &provider, CREDENTIAL).await;
+
+    assert!(matches!(removed.response, AdminResponse::Success), "{removed:?}");
+    let shown = format!("{removed:?}");
+    let told = "the revocation failed (unparseable): revoke the app's access for naomi@example.com";
+    assert!(shown.contains(told), "{shown}");
+    let event = one_event(
+        &logs,
+        "credential.revoke-failed",
+        CREDENTIAL,
+        "WARN",
+        &["credential", "client", "failure"],
+    );
+    assert_eq!(event["failure"].as_str(), Some("unparseable"));
+    assert!(events_for(&logs, "credential.revoked", CREDENTIAL).is_empty());
+    assert!(!shown.contains(BODY_TOKEN) && !logs.text().contains(BODY_TOKEN), "{shown}");
+    assert_no_secret(&logs, &shown);
+}
+
+#[tokio::test]
 async fn rm_of_a_github_app_account_tells_the_owner_to_revoke_at_the_provider() {
     const CREDENTIAL: &str = "github_rm_manual";
     let logs = captured_logs();
