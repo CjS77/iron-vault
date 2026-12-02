@@ -1241,10 +1241,10 @@ This document specifies protocol version 2, the only version the codec reads or 
 version 1 included, is refused before its kind or length is read. The CLI and the service are one binary, so neither
 reads an older version: the owner runs the same release of both.
 
-**Version 1** is what the released alphas speak, from 0.2.0-alpha (tag `v0.2-alpha`, the first release) to
-0.6.0-alpha (tag `v0.6.0-alpha`, the last tagged release). Commands, tags and error codes joined version 1 between
-those releases without a version change, so their version 1 frames differ, and a CLI and a service from two of them
-can fail on a frame one side does not know instead of reporting a version mismatch.
+**Version 1** is what every tagged alpha speaks, from the first tagged version, 0.2.0-alpha (tag `v0.2-alpha`; the
+first GitHub release is 0.4.0-alpha), to 0.6.0-alpha (tag `v0.6.0-alpha`, the last release). Commands, tags and error
+codes joined version 1 between those versions without a version change, so their version 1 frames differ, and a CLI
+and a service from two of them can fail on a frame one side does not know instead of reporting a version mismatch.
 
 **Version 2** is version 1 as 0.6.0-alpha speaks it, with what joined after that release:
 
@@ -1257,10 +1257,8 @@ can fail on a frame one side does not know instead of reporting a version mismat
 - `status` tag 20, the open listener list;
 - the retirement of `status` tag 8's value `3`, memory protection unsupported.
 
-The workspace version was raised to 0.7.0-alpha on 2026-11-25, and the changelog has an entry for that release, but
-the repository has no tag for it, so this document cannot say whether 0.7.0-alpha was released, or from which commit.
-`recovery unlock`, `status` tag 20 and the retired value came after that version change; the other items came before
-it.
+0.7.0-alpha has not been released: as of 2026-12-02 there is no `v0.7.0-alpha` tag and no GitHub release. It is the
+next release and the first to speak version 2.
 
 **When the version changes.** A change to the wire format after a release raises the version once, before the next
 release. Changes between two releases join the unreleased version. So every change to the wire format until the next
