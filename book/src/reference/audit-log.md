@@ -163,8 +163,9 @@ For the OAuth events, `credential` is the account and `client` is the OAuth clie
 `server_error`, `unparseable` or `provider_error` (the provider refused with another error code, such as
 `invalid_client`). For `credential.revoke-failed`, `failure` is `not_serving` (the service was not serving, so
 nothing was sent; this includes a change that was written but whose config check then failed), `client_unreadable`,
-`request_check`, `not_delivered`, `maybe_delivered`, `server_error`, `unparseable` or `refused` (a string `error` that
-the service reads as a refusal, any other top-level `error` but null in a JSON object, or a status other than 2xx).
+`request_check`, `not_delivered`, `maybe_delivered`, `server_error`, `unparseable` (the answer could not be read whole,
+or a 2xx body that starts as a JSON object isn't one) or `refused` (a string `error` that the service reads as a
+refusal, any other top-level `error` but null in a JSON object, or a status other than 2xx).
 `cause` is `refused` (the provider refused the refresh token) or `uncertain` (a rotating refresh may have reached the
 provider). No event carries a token, the client secret or the provider's answer.
 

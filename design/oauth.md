@@ -138,7 +138,10 @@ an object or repeats `error`, or when `error` or a top-level field's name holds 
 
 A `2xx` revocation answer also fails ([Removal](#removal)) when its whole body is one JSON object in UTF-8, at most
 16 KiB, with a top-level `error` of any type but null. That includes a repeated `error`, if at least one isn't null, and
-an `error` that holds a lone surrogate escape or is beside one.
+an `error` that holds a lone surrogate escape or is beside one. Only a body whose first byte, after one UTF-8 byte order
+mark and any whitespace, is `{` is searched. If such a body isn't one JSON object in UTF-8, the answer fails as
+`unparseable`, since an `error` may be hidden in it. Any other body, such as plain text, HTML, a form-encoded or
+compressed body, or JSON that isn't an object, has no `error` field, whatever it says.
 
 **Timing.** The refresh margin is how much lifetime a token must have left to be used without a refresh. It is
 `refresh_margin_seconds` for `never`, capped at half the lifetime so a provider whose tokens live shorter than the
@@ -531,9 +534,12 @@ notice tells the owner to revoke the app's access at the provider.
 
 Revocation, here and in [Login](#login) step 7, runs once the change has settled in Ready and the service-wide lock is
 released, so a slow provider never holds the lock. The service reads the client record again, by the record ID the
-grant names, for the request. Success is a `2xx` answer with no `error` field. Anything else (not serving, the client
-record unreadable, the request undelivered, an `error` field, another status) is a notice telling the owner to revoke at
-the provider and a `credential.revoke-failed` event; the command still succeeds. A change that committed but did not
+grant names, for the request. Success is a `2xx` answer with no `error` field; an `error` that is null isn't one, as in a
+token response. Anything else (not serving, the client record unreadable, the request undelivered, an `error` field, a
+body that starts as a JSON object but isn't one, another status) is a notice telling the owner to revoke at the provider
+and a `credential.revoke-failed` event; the command still succeeds. Only a body that starts as a JSON object is searched
+for `error` ([Provider definitions](#provider-definitions)), so a refusal sent as plain text, HTML, a form-encoded body
+or a compressed body counts as success. A change that committed but did not
 settle in Ready (`committed-not-active`) sends nothing, whatever the client's definition: the grant is let go of all the
 same, so a notice tells the owner to revoke at the provider and `credential.revoke-failed` logs `not_serving`. A write whose commit is uncertain, or a
 login whose serving snapshot is withdrawn while it runs, revokes nothing and tells the owner nothing: the grant's tokens
