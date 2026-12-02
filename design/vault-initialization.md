@@ -19,8 +19,9 @@ Three rules drive the design:
 
 - **Nothing is written until the owner has saved the recovery key.** A crash or a refusal before then leaves the
   state directory as it was.
-- **Every step is durable before the next one starts**, and one durable remove is the commit point
-  ([§13](iron-vault-specification.md#13-vault-structure-and-durable-writes)).
+- **Every step's fsyncs succeed before the next one starts**, a failed fsync stops the run, and one durable remove is
+  the commit point ([§13](iron-vault-specification.md#13-vault-structure-and-durable-writes)). The next run fsyncs both
+  directories before it changes anything ([Running the command again](#running-the-command-again)).
 - **Init never overwrites or removes what it did not write.** It removes only the files an unfinished initialization
   can have written (a config file only when its bytes are the initial config), a leftover
   [recovery check record](recovery.md#initialization) and a stale [owner-lock file](tpm-unlock.md#lock-across-restarts),
@@ -115,7 +116,8 @@ message says a reset was interrupted and to run `iron-vault reset` again. Exampl
 
 - envelope files (`identity.age`, `recipients.age`, `operational.age`, `approver-<approver ID>.age`) without
   `init.unfinished` or a manifest: a crash cannot leave them, because `init.unfinished` is durable before the first of
-  them is written;
+  them is written, and a discard removes it only after their removals are durable, within the
+  [limit of a rerun's fsyncs](#running-the-command-again);
 - two approver key envelopes beside `init.unfinished`: init writes one;
 - record files or `approval.age` without a manifest: what `Vault::open` already reports as damaged shared state;
 - `init.unfinished` beside a record file: only `add` writes a record file, and only an initialized vault adds;
@@ -352,14 +354,32 @@ nothing. What a new run does depends on the initialization state:
 | Unfinished reset | `already-initialized`, saying to run `iron-vault reset` again; nothing is changed |
 | Unrecognized, as a failed step 8 of `init` can leave | `already-initialized`, naming the first files; nothing is changed |
 
+On Uninitialized and Unfinished, before it changes anything, the new run fsyncs the config directory and then the
+state directory. A failed run may have unlinked a file and then failed that directory's fsync. The new run finds the
+file gone and does not remove it again, so without these fsyncs nothing would make the unlink durable before a change
+that depends on it: a signature's before its config file is removed, a vault file's before a marker is removed, or the
+other command's marker's before this run's marker is written. Without them, a power loss could bring the file back
+beside the new run's files and leave Unrecognized. If either fsync fails, the run stops with nothing changed, and its
+message says so and to try again later. The service never retries an fsync by itself.
+
+These fsyncs have a limit: one that succeeds does not prove that an earlier, failed fsync's change reached the disk.
+After a failed writeback, Linux can report a later fsync of the same directory as a success
+([config-approval.md](config-approval.md#settling-an-uncertain-commit) relies on a fresh write for that reason). So the
+new run requires its own fsyncs to succeed, and relies on the filesystem to have kept the failed run's change, which
+no check here can show.
+
+Every directory fsync of `init` and `import` that fails before the commit point, in the discard, in the removals from
+Uninitialized or in a step, leaves Uninitialized or Unfinished, from which either command goes on. A failed fsync
+after the commit point, or in step 8's publish, which the run passes over, leaves Initialized.
+
 ## Write order
 
-Each step is durable before the next starts. The state directory's files are written with `durable_replace` or a
-store function built on it, so each is whole or absent after a crash.
+Each step's fsyncs succeed before the next starts, and a failed fsync stops the run. The state directory's files are
+written with `durable_replace` or a store function built on it, so each is whole or absent after a crash.
 
 | Step | What the service does | Durable change |
 |---|---|---|
-| 1 | Writes the empty file `init.unfinished` in the state directory, unless the [discard](#discarding-an-unfinished-initialization) has just written it. From here on the state directory reads Unfinished until step 9. | `init.unfinished` |
+| 1 | Fsyncs the config directory, then the state directory, and stops with nothing changed if either fails ([Running the command again](#running-the-command-again)). Writes the empty file `init.unfinished` in the state directory, unless the [discard](#discarding-an-unfinished-initialization) has just written it. From here on the state directory reads Unfinished until step 9. | `init.unfinished` |
 | 2 | Wraps the vault identity for the recipient set {operational recipient key, recovery recipient key}, plus the host unlock recipient key with `--host-unlock`, with `wrap_identity` and writes it. Then reads `identity.age` back and unwraps it with `unwrap_identity` once with each identity, and requires every one to give the generated vault identity (same public key). Then writes the [recipient inventory](recipients.md#initialization) with `write_recipient_inventory`: the `operational` and `recovery` entries, labelled `vault passphrase` and `recovery key`, and with `--host-unlock` a `host-unlock` entry labelled `host unlock`, the init time, the vault ID generated with the keys and the digest of the envelope as read back. Reads it back and requires that it opens with the vault identity and equals what was written. The recovery and host unlock identities are dropped. | `identity.age`, then `recipients.age` |
 | 3 | Seals the operational identity to the vault passphrase with `seal_passphrase_envelope` and writes it. The operational identity is dropped. | `operational.age` |
 | 4 | Seals the software signer key to the approval passphrase with `seal_signer_key` and writes it with `write_signer_key`, named by the approver ID generated with the keys. The signer key is dropped. | `approver-<approver ID>.age` |

@@ -360,12 +360,15 @@ Unfinished:
 ### Write order
 
 Every write happens after the owner's `yes` at the recovery key confirmation, under the service-wide lock, after the
-second state check. Each step's writes are durable before the next starts, and every file is written with `durable_replace`,
-which fsyncs the file, renames it and fsyncs its directory ([open question 5](#open-questions)).
+second state check. Each step's fsyncs succeed before the next starts, and every file is written with `durable_replace`,
+which fsyncs the file, renames it and fsyncs its directory ([open question 5](#open-questions)). A failed fsync stops the
+run. Before step 1 changes anything, the run fsyncs the config directory, then the state directory, as `init` does
+([Running the command again](vault-initialization.md#running-the-command-again), which also states the limit of that
+fsync).
 
 | Step | What the service does | Durable change |
 |---|---|---|
-| 1 | Removes a leftover `recovery.toml` and a stale owner-lock file `locked-by-owner` on Uninitialized, as `init` does ([recovery.md](recovery.md#initialization), [vault-initialization.md](vault-initialization.md#discarding-an-unfinished-initialization)), or discards an unfinished vault. Writes the empty file `import.unfinished`; after a discard, this write is part of the discard. | `import.unfinished` |
+| 1 | Fsyncs the config directory, then the state directory; if either fails, stops with nothing changed. Removes a leftover `recovery.toml` and a stale owner-lock file `locked-by-owner` on Uninitialized, as `init` does ([recovery.md](recovery.md#initialization), [vault-initialization.md](vault-initialization.md#discarding-an-unfinished-initialization)), or discards an unfinished vault. Writes the empty file `import.unfinished`; after a discard, this write is part of the discard. | `import.unfinished` |
 | 2 | Writes every record file, in ascending record ID, the bundle's bytes. | `record-<record ID>-<digest prefix>.age` |
 | 3 | Writes every approver key file, in ascending approver ID: the envelope inside its bundled approver key. | `approver-<approver ID>.age` |
 | 4 | Writes `approval.age`, the bundle's bytes. | `approval.age` |
@@ -534,7 +537,7 @@ Four codes join the [admin protocol's table](admin-protocol.md#admin-response-er
 | `45` | `export-failed` | `export`: the snapshot checks found damage before any prompt; or the snapshot or the transfer failed after the authorization was consumed, a transfer deadline passed, or a `lock` cancelled it between frames; the message names the step and, for a file, its name and the error kind; no bundle was completed |
 | `46` | `bundle-invalid` | `import`: the bytes are not a migration bundle this version reads, exceed `MAX_BUNDLE_LEN`, or fail a check with the vault identity; the message names the rule or check, never a byte of the bundle; nothing was written |
 | `47` | `import-denied` | `import`: the export passphrase does not open the exported identity envelope; nothing was written |
-| `48` | `import-failed` | `import`: the host unlock flag was set and the service has no host unlock identity to enrol, raised before any prompt, so nothing was written; or the initialization state or the service clock could not be read, or the check of the bundle did not finish, and nothing was written; or a write failed, and the message names the step, says to run `import` again, which first discards an unfinished vault if there is one, and says to discard the recovery key shown. After any failure at step 10, or if the write's task ends without a result, the outcome is unknown, and the message says to keep the key and run `import` again ([Failing after the reveal](vault-initialization.md#failing-after-the-reveal)) |
+| `48` | `import-failed` | `import`: the host unlock flag was set and the service has no host unlock identity to enrol, raised before any prompt, so nothing was written; or the initialization state or the service clock could not be read, the config or state directory could not be fsynced before any change (the message says to try again later), or the check of the bundle did not finish, and nothing was written; or a write failed, and the message names the step, says to run `import` again, which first discards an unfinished vault if there is one, and says to discard the recovery key shown. After any failure at step 10, or if the write's task ends without a result, the outcome is unknown, and the message says to keep the key and run `import` again ([Failing after the reveal](vault-initialization.md#failing-after-the-reveal)) |
 
 Existing codes widen to the new commands: `busy` (6) and `wrong-state` (13) to both; `passphrase-rejected` (18) to
 both; `approver-set-invalid` (42) to `export`; `declined` (8), `already-initialized` (17) and `memory-unprotected` (27) to
