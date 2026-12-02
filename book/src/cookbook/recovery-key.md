@@ -154,12 +154,19 @@ be undone,** so work through these steps first:
 4. **Restore from a backup, if you have one.** Put back the file the message names, then run `unlock --recovery` again.
    After error 39 that is `recipients.age`, which a backup holds correctly only if no recipient was added or removed
    since; otherwise restore it together with `identity.age` from the same backup. After error 14 no file is named:
-   restore the whole state directory from one backup rather than mixing files from different times. A restored vault
-   is as it was then, so afterwards add again any credential you added since, remove again any recipient you removed
-   since, and follow what `status` says. If a restore doesn't help, put back your copy from step 1.
+   restore the whole state directory from one backup rather than mixing files from different times. Each file you put
+   back must have the owner and mode that [files and locations](../reference/files.md#the-state-directory) lists:
+   `0600`, owned by the service account (`iron-vault` on a protected install), or yourself in development mode.
+   Otherwise the service can't read it and gives error 15. Copying from a backup that kept them, with `cp -p` as root,
+   keeps both. If a restore doesn't help, put back your copy from step 1.
+
+   What you restore is as it was when the backup was made, so a credential or approver removed since then works again.
+   Once the vault is unlocked, redo every change made since the backup (credentials added, replaced or removed;
+   recipients and approvers added or removed), approve the current config again, then follow what `status` says.
 5. **Only then, `reset`.** If no key, passphrase or backup gets you in, [reset the vault](reset-vault.md). It deletes
    every credential, the config and its signatures, and can't be undone. Keep your keys and the copy from step 1 until
-   the new vault is working.
+   the new vault is working. Then destroy the copy from step 1: it still opens with the old recovery key and vault
+   passphrase.
 
 ## Reference
 

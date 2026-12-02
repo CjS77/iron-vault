@@ -8,8 +8,9 @@ forgotten, and sets a new vault passphrase in the same step, so the next start u
 the vault without the unlock method's secret or device, so a forgotten passphrase ... never strands the vault"; this
 command keeps that promise for the passphrase, with two exceptions under the default of [open question
 7](#open-questions): when the recipient inventory is missing or damaged, or the vault already holds 64 recipients, no
-rewrap can be built, and only `reset` is left, or for the first a backup of the inventory. Terms follow the
-[glossary](glossary.md). Recovering a lost approval passphrase, and TPM or hardware-key recovery, are out of scope.
+rewrap can be built, and only `reset` is left, unless, for a missing or damaged inventory, the owner holds a backup of
+it that still describes `identity.age`. Terms follow the [glossary](glossary.md). Recovering a lost approval
+passphrase, and TPM or hardware-key recovery, are out of scope.
 
 Passphrase unlock runs this chain ([storage-formats.md](storage-formats.md#passphrase-envelope)):
 
