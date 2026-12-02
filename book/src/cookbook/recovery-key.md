@@ -142,8 +142,10 @@ The [errors reference](../reference/errors.md#unlock---recovery) has each one. *
 be undone,** so work through these steps first:
 
 1. **Leave the vault files as they are.** Don't edit, delete or move anything in the
-   [state directory](../reference/files.md#the-state-directory). Before you restore a file, copy the whole directory to
-   a place outside it that only root can read (in development mode, only you), so you can put it back.
+   [state directory](../reference/files.md#the-state-directory). Before you restore a file, copy the whole directory
+   with `cp -a` as root, which keeps each file's owner and mode, into a directory only root can enter, such as `/root`
+   (in development mode, as yourself, into one only you can enter), so you can put it back. Once the vault works again,
+   after a restore or after `reset`, destroy this copy: it still opens with the old recovery key and vault passphrase.
 2. **Try every recovery key you have,** including any you added with `recipient add --recovery`. Test each one with
    `iron-vault recovery check`, which works while the service is Locked and has no attempt limit, then run
    `unlock --recovery` with one that passes. Keep every key, even one that failed, but don't rely on one that has never
@@ -156,17 +158,21 @@ be undone,** so work through these steps first:
    since; otherwise restore it together with `identity.age` from the same backup. After error 14 no file is named:
    restore the whole state directory from one backup rather than mixing files from different times. Each file you put
    back must have the owner and mode that [files and locations](../reference/files.md#the-state-directory) lists:
-   `0600`, owned by the service account (`iron-vault` on a protected install), or yourself in development mode.
-   Otherwise the service can't read it and gives error 15. Copying from a backup that kept them, with `cp -p` as root,
+   `0600`, owned by the service account (`iron-vault` on a protected install, yourself in development mode). If the
+   service account can't read a file, you get error 15. A restored state directory must itself be `0700` and owned by
+   the service account, or the service refuses to start. Copying with `cp -a` as root from a backup that kept them
    keeps both. If a restore doesn't help, put back your copy from step 1.
 
-   What you restore is as it was when the backup was made, so a credential or approver removed since then works again.
-   Once the vault is unlocked, redo every change made since the backup (credentials added, replaced or removed;
-   recipients and approvers added or removed), approve the current config again, then follow what `status` says.
+   What you restore is as it was when the backup was made: a credential or approver removed since then works again,
+   and one added since then is gone. If the backup is older than the last approval, `unlock --recovery` ends with
+   error 16 and `status` shows `policy invalid`, where the service accepts only `config approve`: first approve a
+   config that uses only the credentials and origins the backup has, signed by an approver the backup has (one removed
+   since then works again; one added since then doesn't). Once the service is Ready, redo every change made since the
+   backup (credentials added, replaced or removed; recipients and approvers added or removed, including removing again
+   any approver whose passphrase leaked), then approve the current config and follow what `status` says.
 5. **Only then, `reset`.** If no key, passphrase or backup gets you in, [reset the vault](reset-vault.md). It deletes
    every credential, the config and its signatures, and can't be undone. Keep your keys and the copy from step 1 until
-   the new vault is working. Then destroy the copy from step 1: it still opens with the old recovery key and vault
-   passphrase.
+   the new vault is working.
 
 ## Reference
 
