@@ -19,12 +19,12 @@
 //! to the end. Releasing the mutex before `discard_vault` lets `status` answer while the files go; the service-wide
 //! lock, which every store writer takes, is what keeps the directories still.
 
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use iron_vault_store::{
     DiscardError, DiscardFailure, DiscardedVault, ErrorKindLabel, InitializationState, ResetScope, ResetStep, StoreFs,
-    UnverifiedVaultIdError, VaultId, discard_vault, read_unverified_vault_id, reset_scope,
+    UnverifiedVaultIdError, VaultId, VaultIdentity, discard_vault, read_unverified_vault_id, reset_scope,
 };
 use tokio::sync::OwnedMutexGuard;
 
@@ -93,9 +93,19 @@ pub enum ResetRefusal {
     /// The directories could not be read, so nothing was removed.
     Unreadable(String),
     /// The discard stopped; the error names the step and the files removed before it.
-    Failed(DiscardError),
+    Failed {
+        /// Why it stopped.
+        error: DiscardError,
+        /// `true` when host unlock may open the vault at the next start: it stopped at `begin` over an Initialized vault
+        /// whose owner-lock file's write failed or could not be confirmed.
+        may_reopen: bool,
+    },
     /// The task ended without a result, so how far it got is unknown.
-    Interrupted,
+    Interrupted {
+        /// `true` when host unlock may open the vault at the next start: the vault was Initialized, and the owner-lock
+        /// file's write failed or could not be confirmed.
+        may_reopen: bool,
+    },
 }
 
 /// A finished reset.
@@ -166,13 +176,17 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
     /// passphrase attempt limit and waits up to `drain` for the last holder of the old snapshot.
     pub async fn reset(self: &Arc<Self>, plan: ResetPlan, drain: Duration) -> Result<ResetOutcome, ResetRefusal> {
         let service = Arc::clone(self);
+        // A task that ends without a result leaves the owner-lock file's write unconfirmed.
+        let may_reopen = plan.scope.state == InitializationState::Initialized;
         tokio::spawn(async move { service.run_reset(plan, drain).await })
             .await
-            .unwrap_or(Err(ResetRefusal::Interrupted))
+            .unwrap_or(Err(ResetRefusal::Interrupted { may_reopen }))
     }
 
     async fn run_reset(&self, plan: ResetPlan, drain: Duration) -> Result<ResetOutcome, ResetRefusal> {
-        let (service_wide, mut withdrawn, identity) = self.withdraw_for_reset(&plan).await?;
+        let (service_wide, mut withdrawn, identity, owner_locked) = self.withdraw_for_reset(&plan).await?;
+        // Host unlock opens only an Initialized vault, and only with no owner-lock file there.
+        let exposed = !owner_locked && plan.scope.state == InitializationState::Initialized;
         let vault_id = plan.vault.map(|vault| vault.id);
         ResetConfirmed {
             vault_id,
@@ -182,7 +196,7 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
             resumes: plan.resumes(),
         }
         .emit();
-        let discarded = self.discard().await?;
+        let discarded = self.discard(exposed).await?;
         // The passphrase the attempt limit counted guesses against is gone with the vault.
         self.inner.lock().await.attempts.record_success();
         VaultReset {
@@ -205,11 +219,8 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
     /// Runs step 4: announces a lock request, which cancels an approval or vault change waiting at a prompt, waits
     /// for the service-wide lock, checks the service and the directories again under the context's mutex, and
     /// withdraws the vault. The mutex is released on return; the service-wide lock is handed back to be held to the
-    /// end.
-    async fn withdraw_for_reset(
-        &self,
-        plan: &ResetPlan,
-    ) -> Result<(OwnedMutexGuard<()>, Withdrawn, std::sync::Weak<iron_vault_store::VaultIdentity>), ResetRefusal> {
+    /// end, with `true` if and only if the owner-lock file was written.
+    async fn withdraw_for_reset(&self, plan: &ResetPlan) -> Result<Withdrawal, ResetRefusal> {
         let _request = LockRequest::announce(&self.lock_requests);
         let service_wide = Arc::clone(&self.service_wide).lock_owned().await;
         let mut inner = self.inner.lock().await;
@@ -222,33 +233,37 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
             ServiceState::Locked => ServiceState::Locked,
             _ => next(from, ServiceEvent::Lock).map_err(|refused| ResetRefusal::WrongState(refused.state))?,
         };
-        // As `lock` does, before the withdrawal: a crash before the discard's `begin` must not let a host-unlock restart
-        // reopen the intact vault. A failed write is logged and does not stop the reset, whose discard removes the file.
-        self.write_owner_lock().await;
+        // As `lock` does, before the withdrawal, so a host-unlock restart before the discard's `begin` finds the vault
+        // locked. A failed write does not stop the reset, whose discard removes the file; the caller warns if it stops first.
+        let owner_locked = self.write_owner_lock().await;
         let (withdrawn, identity) = self.withdraw(&mut inner, from, to);
-        Ok((service_wide, withdrawn, identity))
+        Ok((service_wide, withdrawn, identity, owner_locked))
     }
 
     /// Runs steps 5 to 7, the store's discard, on the blocking pool, logging `vault.reset-failed` when it stops.
-    async fn discard(&self) -> Result<DiscardedVault, ResetRefusal> {
+    /// `exposed` says that the vault is Initialized with no owner-lock file confirmed, so until `reset.unfinished` is
+    /// durable a host-unlock restart may open it.
+    async fn discard(&self, exposed: bool) -> Result<DiscardedVault, ResetRefusal> {
         let (locks, setup) = (Arc::clone(&self.locks), Arc::clone(&self.setup));
         let discarded = tokio::task::spawn_blocking(move || discard_vault(&locks.state, &locks.config, &setup.fs)).await;
         match discarded {
             Ok(Ok(done)) => Ok(done),
             Ok(Err(error)) => {
                 let (file, error_kind) = failure_facts(&error.cause);
+                let step = failure_step(&error.cause);
                 ResetFailed {
-                    step: failure_step(&error.cause),
+                    step,
                     file,
                     error_kind: &error_kind,
                     removed: &error.removed,
                 }
                 .emit();
-                Err(ResetRefusal::Failed(error))
+                let may_reopen = exposed && step == ResetStep::Begin;
+                Err(ResetRefusal::Failed { error, may_reopen })
             }
             Err(_) => {
                 tracing::error!("the reset's discard task ended without a result");
-                Err(ResetRefusal::Interrupted)
+                Err(ResetRefusal::Interrupted { may_reopen: exposed })
             }
         }
     }
@@ -317,6 +332,10 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
         read.map_err(|_| unreadable("the read did not finish"))
     }
 }
+
+/// What step 4 hands on: the service-wide lock, held to the end; the withdrawn snapshots; a weak reference to the dropped
+/// vault identity; and `true` if and only if the owner-lock file was written.
+type Withdrawal = (OwnedMutexGuard<()>, Withdrawn, Weak<VaultIdentity>, bool);
 
 fn unreadable_id(error: UnverifiedVaultIdError) -> ResetRefusal {
     unreadable(format!("cannot read the vault ID from the manifest: {error}"))

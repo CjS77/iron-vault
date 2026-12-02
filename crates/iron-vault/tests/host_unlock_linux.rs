@@ -365,7 +365,11 @@ async fn init(service: &Arc<ServiceContext>, host_unlock: bool) -> (AdminRespons
 /// Sends `request` and answers its prompts in turn with `answers`, returning the exchange and the number of secrets
 /// revealed. The admin principal is the test's own account whatever the service's profile, since the Container profile
 /// admits root only.
-async fn exchange(service: &Arc<ServiceContext>, request: AdminRequest, answers: &[&str]) -> (Exchanged, usize) {
+async fn exchange<F: StoreFs + Send + Sync + 'static>(
+    service: &Arc<ServiceContext<F>>,
+    request: AdminRequest,
+    answers: &[&str],
+) -> (Exchanged, usize) {
     let paths = service.paths().clone();
     let runtime_dir = paths.runtime_dir.clone().unwrap();
     let socket = AdminSocket::bind(&runtime_dir, paths.owner).unwrap();
@@ -615,6 +619,9 @@ on_both_profiles!(
     init_removes_a_stale_owner_lock_so_the_new_vault_host_unlocks,
     reset_writes_the_owner_lock_before_the_discard,
     a_reset_whose_owner_lock_write_fails_still_completes,
+    a_reset_that_stops_at_begin_with_no_owner_lock_warns_that_a_restart_may_open_the_vault,
+    a_reset_that_stops_at_begin_with_the_owner_lock_written_does_not_warn,
+    a_reset_past_its_commit_point_or_resumed_does_not_warn,
 );
 
 // The owner-lock file (design/tpm-unlock.md, "`lock` across restarts").
@@ -622,15 +629,44 @@ on_both_profiles!(
 const OWNER_LOCK: &str = "locked-by-owner";
 const DRAIN: Duration = Duration::from_secs(5);
 
+const MARKER: &str = "reset.unfinished";
+
+/// Where a reset stops, injected by [`OwnerLockFs`]: each `begin` failure of the trace, and a removal after it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Fault {
+    /// Checking that `approval.age` is a regular file fails, before anything is written.
+    Inspect,
+    /// The config directory's fsync before `reset.unfinished` is written fails.
+    ConfigSync,
+    /// The rename onto `reset.unfinished` fails.
+    Marker,
+    /// The rename onto `reset.unfinished` lands, but the state directory's fsync after it fails.
+    MarkerSync,
+    /// The rename onto `reset.unfinished` panics, so the discard's task ends without a result.
+    MarkerPanic,
+    /// Unlinking `manifest.age` fails, once `reset.unfinished` is durable.
+    ManifestRemoval,
+}
+
+/// The faults that stop a reset before `reset.unfinished` is durable.
+const BEGIN_FAULTS: [Fault; 5] = [
+    Fault::Inspect,
+    Fault::ConfigSync,
+    Fault::Marker,
+    Fault::MarkerSync,
+    Fault::MarkerPanic,
+];
+
 /// The real filesystem, except that while armed the rename onto the owner-lock file (its write) or the unlink of it (its
-/// removal) fails. It also notes whether the owner-lock file existed when the manifest was unlinked, the first removal of
-/// a reset's discard. `FaultFs` keeps its state in a `RefCell`, so a service, which shares its filesystem across blocking
-/// tasks, cannot hold one.
+/// removal) fails, and a reset stops at its armed [`Fault`]. It also notes whether the owner-lock file existed when the
+/// manifest was unlinked, the first removal of a reset's discard. `FaultFs` keeps its state in a `RefCell`, so a service,
+/// which shares its filesystem across blocking tasks, cannot hold one.
 #[derive(Clone, Default)]
 struct OwnerLockFs {
     fail_write: Arc<AtomicBool>,
     fail_removal: Arc<AtomicBool>,
     lock_at_manifest_removal: Arc<StdMutex<Option<bool>>>,
+    fault: Arc<StdMutex<Option<Fault>>>,
 }
 
 impl OwnerLockFs {
@@ -645,10 +681,26 @@ impl OwnerLockFs {
         fs.fail_removal.store(true, Ordering::SeqCst);
         fs
     }
+
+    fn arm(&self, fault: Fault) {
+        *self.fault.lock().unwrap() = Some(fault);
+    }
+
+    fn armed(&self, fault: Fault) -> bool {
+        *self.fault.lock().unwrap() == Some(fault)
+    }
 }
 
 fn names_owner_lock(path: &Path) -> bool {
-    path.file_name().is_some_and(|name| name == OWNER_LOCK)
+    names(path, OWNER_LOCK)
+}
+
+fn names(path: &Path, file: &str) -> bool {
+    path.file_name().is_some_and(|name| name == file)
+}
+
+fn denied<T>() -> io::Result<T> {
+    Err(io::ErrorKind::PermissionDenied.into())
 }
 
 impl StoreFs for OwnerLockFs {
@@ -667,15 +719,20 @@ impl StoreFs for OwnerLockFs {
     }
 
     fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
-        match names_owner_lock(to) && self.fail_write.load(Ordering::SeqCst) {
-            true => Err(io::ErrorKind::PermissionDenied.into()),
+        let marker = names(to, MARKER);
+        if marker && self.armed(Fault::MarkerPanic) {
+            panic!("an injected panic at the rename onto {MARKER}");
+        }
+        match (names_owner_lock(to) && self.fail_write.load(Ordering::SeqCst)) || (marker && self.armed(Fault::Marker)) {
+            true => denied(),
             false => OsFs.rename(from, to),
         }
     }
 
     fn remove_file(&self, path: &Path) -> io::Result<()> {
-        if names_owner_lock(path) && self.fail_removal.load(Ordering::SeqCst) {
-            return Err(io::ErrorKind::PermissionDenied.into());
+        let manifest = names(path, "manifest.age") && self.armed(Fault::ManifestRemoval);
+        if (names_owner_lock(path) && self.fail_removal.load(Ordering::SeqCst)) || manifest {
+            return denied();
         }
         if path.file_name().is_some_and(|name| name == "manifest.age") {
             let present = path.with_file_name(OWNER_LOCK).exists();
@@ -685,7 +742,11 @@ impl StoreFs for OwnerLockFs {
     }
 
     fn sync_dir(&self, dir: &Path) -> io::Result<()> {
-        OsFs.sync_dir(dir)
+        let config = names(dir, "etc") && self.armed(Fault::ConfigSync);
+        match config || (dir.join(MARKER).exists() && self.armed(Fault::MarkerSync)) {
+            true => denied(),
+            false => OsFs.sync_dir(dir),
+        }
     }
 
     fn list_dir(&self, dir: &Path) -> io::Result<Vec<OsString>> {
@@ -693,7 +754,11 @@ impl StoreFs for OwnerLockFs {
     }
 
     fn read_bounded(&self, path: &Path, max_len: u64) -> io::Result<Vec<u8>> {
-        OsFs.read_bounded(path, max_len)
+        // The discard's check that a name is a regular file reads nothing of it.
+        match max_len == 0 && names(path, "approval.age") && self.armed(Fault::Inspect) {
+            true => denied(),
+            false => OsFs.read_bounded(path, max_len),
+        }
     }
 }
 
@@ -898,22 +963,65 @@ async fn init_removes_a_stale_owner_lock_so_the_new_vault_host_unlocks(profile: 
     assert_eq!(state, ServiceState::Ready);
 }
 
-/// Resets the vault in `fixture` through a Ready service over `fs` and returns the service's answer.
-async fn reset_over(fixture: &Fixture, fs: OwnerLockFs, profile: DeploymentProfile) -> AdminResponse {
+/// A `profile` service over `fs` on the vault in `fixture`, made Ready by host unlock, with the handoff's directory and
+/// the host unlock identity's secret text, which a restart needs.
+async fn ready_over(
+    fixture: &Fixture,
+    fs: OwnerLockFs,
+    profile: DeploymentProfile,
+) -> (Arc<ServiceContext<OwnerLockFs>>, HandoffDir, String) {
     let (secret, _) = with_host_key(fixture);
     let dir = HandoffDir::new();
     let handoff = dir.write(&secret);
     let service = Arc::new(start_on(fixture, profile, fs));
     assert_eq!(service.unlock_at_start(&handoff).await, ServiceState::Ready);
-    let id = open_manifest(&identity(), &fs::read(fixture.path("state/manifest.age")).unwrap())
-        .unwrap()
-        .vault_id();
-    let (path, stop) = serve_admin_as_owner(&service);
-    let mut stream = UnixStream::connect(&path).await.unwrap();
-    send(&mut stream, &Frame::Request(AdminRequest::Reset)).await;
-    let exchanged = converse(&mut stream, &[&id.to_string()]).await;
-    let _ = stop.send(());
-    exchanged.response
+    (service, dir, secret)
+}
+
+/// Sends `reset` to `service`, answers its confirmation with `confirmation`, and returns the service's answer.
+async fn reset_confirmed(service: &Arc<ServiceContext<OwnerLockFs>>, confirmation: &str) -> AdminResponse {
+    exchange(service, AdminRequest::Reset, &[confirmation]).await.0.response
+}
+
+/// The vault ID in the manifest in `fixture`: the confirmation of a reset that discards it.
+fn vault_id(fixture: &Fixture) -> String {
+    let manifest = fs::read(fixture.path("state/manifest.age")).unwrap();
+    open_manifest(&identity(), &manifest).unwrap().vault_id().to_string()
+}
+
+/// Resets the vault in `fixture` through a Ready service over `fs` and returns the service's answer.
+async fn reset_over(fixture: &Fixture, fs: OwnerLockFs, profile: DeploymentProfile) -> AdminResponse {
+    let (service, _dir, _) = ready_over(fixture, fs, profile).await;
+    reset_confirmed(&service, &vault_id(fixture)).await
+}
+
+/// Stops `service`, writes the handoff again and starts a `profile` service on the same vault, as a restart, crash or
+/// reboot would; returns the state its host unlock leaves.
+async fn state_after_restart(
+    fixture: &Fixture,
+    profile: DeploymentProfile,
+    service: Arc<ServiceContext<OwnerLockFs>>,
+    dir: &HandoffDir,
+    secret: &str,
+) -> ServiceState {
+    service.stop().await;
+    drop(service);
+    restarted(fixture, profile, &dir.write(secret)).await.1
+}
+
+/// The start of the warning a `reset-failed` message ends with when a restart may open the vault.
+const REOPEN_WARNING: &str = "; writing the owner-lock file failed or could not be confirmed, so if host unlock is set up, a restart, \
+                              crash or reboot may open the vault unattended";
+
+/// The message of a `reset-failed` answer.
+fn reset_failed(response: &AdminResponse) -> &str {
+    match response {
+        AdminResponse::Error {
+            code: ErrorCode::ResetFailed,
+            message,
+        } => message,
+        other => panic!("expected reset-failed, got {other:?}"),
+    }
 }
 
 fn sorted_names(fixture: &Fixture) -> Vec<String> {
@@ -1041,4 +1149,90 @@ async fn a_development_service_writes_and_removes_the_owner_lock_but_never_reads
     assert!(service.unlock(passphrase()).await.unwrap().owner_lock_removed);
     assert!(!owner_lock_exists(&fixture));
     assert_eq!(logs.events(EVENT).len(), before, "a Development service never tries host unlock");
+}
+
+/// With the owner-lock file unwritten, every stop before `reset.unfinished` is durable leaves an Initialized vault that
+/// host unlock opens on the next start, so the answer warns. Where the marker's rename did not land, a restart then
+/// reaches Ready with no `unlock`, which is what the warning is about.
+async fn a_reset_that_stops_at_begin_with_no_owner_lock_warns_that_a_restart_may_open_the_vault(profile: DeploymentProfile) {
+    for fault in BEGIN_FAULTS {
+        let fixture = Fixture::new().await;
+        let fs = OwnerLockFs::failing_write();
+        let (service, dir, secret) = ready_over(&fixture, fs.clone(), profile).await;
+        fs.arm(fault);
+
+        let response = reset_confirmed(&service, &vault_id(&fixture)).await;
+
+        let message = reset_failed(&response);
+        assert!(message.contains(REOPEN_WARNING), "{fault:?}: {message}");
+        assert!(
+            message.ends_with("Running `iron-vault reset` again writes the file again"),
+            "{fault:?}: {message}"
+        );
+        let ended = message.starts_with("the reset's task ended without a result");
+        assert_eq!(ended, fault == Fault::MarkerPanic, "{fault:?}: {message}");
+        assert_eq!(service.state().await, ServiceState::Locked, "{fault:?}");
+        assert!(fixture.path("state/manifest.age").exists(), "{fault:?}");
+        assert!(!owner_lock_exists(&fixture), "{fault:?}");
+        let marker = fixture.path("state").join(MARKER).exists();
+        assert_eq!(marker, fault == Fault::MarkerSync, "{fault:?}");
+        let expected = if marker { ServiceState::Locked } else { ServiceState::Ready };
+        assert_eq!(
+            state_after_restart(&fixture, profile, service, &dir, &secret).await,
+            expected,
+            "{fault:?}"
+        );
+    }
+}
+
+/// With the owner-lock file written, the same stops leave a vault that the next start keeps Locked, so no warning.
+async fn a_reset_that_stops_at_begin_with_the_owner_lock_written_does_not_warn(profile: DeploymentProfile) {
+    for fault in BEGIN_FAULTS {
+        let fixture = Fixture::new().await;
+        let fs = OwnerLockFs::default();
+        let (service, dir, secret) = ready_over(&fixture, fs.clone(), profile).await;
+        fs.arm(fault);
+
+        let response = reset_confirmed(&service, &vault_id(&fixture)).await;
+
+        let message = reset_failed(&response);
+        assert!(!message.contains("owner-lock"), "{fault:?}: {message}");
+        assert!(owner_lock_exists(&fixture), "{fault:?}");
+        assert_eq!(
+            state_after_restart(&fixture, profile, service, &dir, &secret).await,
+            ServiceState::Locked,
+            "{fault:?}"
+        );
+    }
+}
+
+/// Once `reset.unfinished` is durable, or when a reset resumes an interrupted one, the directories read Unfinished reset,
+/// which host unlock never opens, so neither a failed removal nor a resumed reset that stops at `begin` warns, though the
+/// owner-lock file was never written.
+async fn a_reset_past_its_commit_point_or_resumed_does_not_warn(profile: DeploymentProfile) {
+    let fixture = Fixture::new().await;
+    let fs = OwnerLockFs::failing_write();
+    let (service, dir, secret) = ready_over(&fixture, fs.clone(), profile).await;
+    fs.arm(Fault::ManifestRemoval);
+
+    let at_removal = reset_confirmed(&service, &vault_id(&fixture)).await;
+
+    let message = reset_failed(&at_removal);
+    assert!(message.contains("partly discarded") && !message.contains("owner-lock"), "{message}");
+    assert!(fixture.path("state").join(MARKER).exists());
+
+    fs.arm(Fault::Marker);
+    let state_dir = service.paths().state_dir.to_str().unwrap().to_owned();
+    let resumed = reset_confirmed(&service, &state_dir).await;
+
+    let message = reset_failed(&resumed);
+    assert!(
+        message.contains("the vault is unchanged") && !message.contains("owner-lock"),
+        "{message}"
+    );
+    assert!(!owner_lock_exists(&fixture));
+    assert_eq!(
+        state_after_restart(&fixture, profile, service, &dir, &secret).await,
+        ServiceState::Locked
+    );
 }

@@ -75,7 +75,11 @@ fn confirmation_label(plan: &ResetPlan) -> String {
 fn summary(plan: &ResetPlan) -> String {
     let lines = [
         format!("discard {}", discarding(plan)),
-        format!("service: {}; it stops serving at once and stays Locked", state_name(plan.from)),
+        format!(
+            "service: {}; it stops serving at once and stays Locked. If the owner-lock file cannot be written and the reset \
+             stops before it removes anything, a restart may open the vault through host unlock",
+            state_name(plan.from)
+        ),
         credentials_line(plan),
         config_line(plan),
         foreign_line(plan),
@@ -196,22 +200,40 @@ fn refused(refusal: ResetRefusal) -> AdminResponse {
             ErrorCode::ResetFailed,
             format!("cannot read the directories, so nothing was removed: {why}"),
         ),
-        ResetRefusal::Failed(failure) => failed(&failure),
-        ResetRefusal::Interrupted => error(
+        ResetRefusal::Failed { error, may_reopen } => failed(&error, may_reopen),
+        ResetRefusal::Interrupted { may_reopen } => error(
             ErrorCode::ResetFailed,
-            "the reset's task ended without a result; run `iron-vault reset` again, which resumes".to_owned(),
+            format!(
+                "the reset's task ended without a result; run `iron-vault reset` again, which resumes{}",
+                reopen_warning(may_reopen)
+            ),
         ),
     }
 }
 
 /// Returns `reset-failed`, naming the step and the file, and saying whether the vault is unchanged or the next reset
-/// resumes. A vault can be unchanged and still damaged, so the message does not call it intact.
-fn failed(failure: &DiscardError) -> AdminResponse {
+/// resumes. A vault can be unchanged and still damaged, so the message does not call it intact. With `may_reopen` it
+/// ends with [`OWNER_LOCK_UNWRITTEN`].
+fn failed(failure: &DiscardError, may_reopen: bool) -> AdminResponse {
     let advice = match failure_step(&failure.cause) {
         iron_vault_store::ResetStep::Begin => "the vault is unchanged",
         _ => "the vault is partly discarded; run `iron-vault reset` again, which resumes",
     };
-    error(ErrorCode::ResetFailed, format!("{}; {advice}", failure.cause))
+    error(
+        ErrorCode::ResetFailed,
+        format!("{}; {advice}{}", failure.cause, reopen_warning(may_reopen)),
+    )
+}
+
+/// What the owner reads at the end of `reset-failed` when the reset may have stopped before its commit point over an
+/// Initialized vault whose owner-lock file's write failed or could not be confirmed. Running `reset` again writes the file
+/// again; a second `lock` from Locked would write nothing, and an `unlock` would open the vault the owner means to discard.
+const OWNER_LOCK_UNWRITTEN: &str = "; writing the owner-lock file failed or could not be confirmed, so if host unlock is set up, a \
+                                    restart, crash or reboot may open the vault unattended. Don't restart the service; see its \
+                                    log. Running `iron-vault reset` again writes the file again";
+
+fn reopen_warning(may_reopen: bool) -> &'static str {
+    if may_reopen { OWNER_LOCK_UNWRITTEN } else { "" }
 }
 
 fn error(code: ErrorCode, message: String) -> AdminResponse {

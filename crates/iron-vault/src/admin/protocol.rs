@@ -1009,7 +1009,9 @@ pub enum ErrorCode {
     /// `reset`: the directories could not be read, the vault ID could not be read and the state directory's path is not
     /// accepted in its place, or that path is not UTF-8, so nothing was removed; or writing `reset.unfinished` or a
     /// removal failed, and the message names the step and the file and says whether the vault is unchanged or the next
-    /// `reset` resumes; or the task ended without a result, and the message says that the next `reset` resumes.
+    /// `reset` resumes; or the task ended without a result, and the message says that the next `reset` resumes. When it
+    /// may have stopped before `reset.unfinished` was durable, over an Initialized vault whose owner-lock file's write
+    /// failed or could not be confirmed, the message ends by saying that a restart may open the vault through host unlock.
     ResetFailed = 50,
     /// `config approve`, `replace`, `rm`, `recipient remove`, `recipient add`, `approver add`, `approver remove`,
     /// `export` and `login`: the TPM is in dictionary-attack lockout, or the lockout reserve withheld the try. The message gives the
