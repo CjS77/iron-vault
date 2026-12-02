@@ -197,9 +197,8 @@ else
         exit 2
     }
     echo "package checks passed WITHOUT lintian"
-    exit 0
 fi
-echo "package checks passed"
+command -v lintian >/dev/null 2>&1 && echo "package checks passed"
 # Debian's file name, <package>_<version>_<architecture>.deb, from the package's own fields.
 deb_name="$(dpkg-deb -f "$deb" Package)_${built_version}_$(dpkg-deb -f "$deb" Architecture).deb"
 mkdir -p "$root/target/debian"

@@ -645,7 +645,8 @@ treats each of them as the service.
 `--features tpm`, `iron-vault-tpm-signer` itself first, because `cargo-deb` cannot enable a feature of a second package; the
 helper needs `libtss2-dev` and `pkg-config` on the build machine. It needs `cargo-deb`
 (`cargo install cargo-deb --locked`), `dpkg-deb` and `lintian` (`sudo apt install lintian`). Without `lintian` it exits non-zero;
-`IRON_VAULT_SKIP_LINTIAN=1` is the explicit opt-out, and the script then ends with "package checks passed WITHOUT lintian". It fails when:
+`IRON_VAULT_SKIP_LINTIAN=1` is the explicit opt-out, the script then prints "package checks passed WITHOUT lintian"
+and still writes the package to `target/debian/`. It fails when:
 - the package `Version:` is not the crate version with its first `-` turned into `~` plus the revision `-1`, or still holds a
   `-` before the revision (see below);
 - the newest entry of the changelog, `packaging/linux/debian/changelog`, is not that package version, so a version bump
