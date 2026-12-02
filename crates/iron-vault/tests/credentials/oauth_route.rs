@@ -22,16 +22,19 @@ use base64::engine::general_purpose::STANDARD;
 use common::approval_harness::{APPROVAL_PASSPHRASE, Captured, Fixture, approve, captured_logs, get, send_request};
 use common::mock_upstream::{MockUpstream, RecordedRequest, Reply, Script, Step};
 use common::proxy_harness::{CallerRequest, Response, Via};
-use iron_vault::admin::protocol::{AdminRequest, AdminResponse};
+use iron_vault::admin::protocol::{AdminRequest, AdminResponse, ErrorCode, LoginOutcome};
 use iron_vault::service_context::ServiceContext;
+use iron_vault_kinds::CredentialMaterial;
 use iron_vault_policy::ProviderDefinition;
+use iron_vault_store::RecordId;
 use tokio::sync::Notify;
 use tokio::task::JoinSet;
 
 use super::login::{
     CLIENT_ID, CLIENT_SECRET, GMAIL, LoggedIn, Provider, REFRESH_TOKEN, assert_no_login_secret, consented, enroll, events_for,
-    google_answer, jwt, login, run, token_answer,
+    google_answer, jwt, logged_refusal, login, paste_prompt, record_named, records, refusal_label, run, run_present, token_answer,
 };
+use super::revocation::rm;
 
 /// The hosts the test provider answers for: Google's token endpoint and an owner-written definition's.
 const PROVIDER_HOSTS: [&str; 2] = ["oauth2.googleapis.com", "id.acme.example"];
@@ -380,4 +383,133 @@ async fn a_non_ascii_access_token_is_unusable_but_not_a_defect_and_is_not_refres
         .for_each(|form| assert!(!seen.contains(form), "{form} reached the log or the caller:\n{seen}"));
     assert_no_login_secret(&logged_in, &logs, &rig.provider);
     assert_no_refresh_secret(&logs, &responses);
+}
+
+/// A provider that holds each token request until `gate` is notified, then answers it as Google does for Naomi, and
+/// answers each revocation request with `{}`.
+async fn held_provider(rig: &Rig, gate: &Arc<Notify>) -> Provider {
+    let answer = google_answer(NAOMI);
+    let id_token = serde_json::from_str::<serde_json::Value>(&answer)
+        .ok()
+        .and_then(|answer| answer["id_token"].as_str().map(str::to_owned));
+    let held = vec![Step::Wait(Arc::clone(gate)), Step::Chunk(answer.into_bytes())];
+    let script = Script::by_target("application/json", move |target| match target.starts_with("/revoke") {
+        true => vec![Step::Chunk(b"{}".to_vec())],
+        false => held.clone(),
+    });
+    Provider::start_on(rig.fixture.ca(), &PROVIDER_HOSTS, Reply::Script(script), id_token).await
+}
+
+/// Every record in the vault, by name and record ID, in name order.
+fn record_ids(fixture: &Fixture) -> Vec<(String, RecordId)> {
+    let mut held: Vec<_> = records(fixture)
+        .iter()
+        .map(|record| (record.name().as_str().to_owned(), record.id()))
+        .collect();
+    held.sort();
+    held
+}
+
+/// A login through the client record `google_other`, the vault's records as its held token request was let go, and the
+/// provider it signed in at.
+struct Ended {
+    logged_in: LoggedIn,
+    held: Vec<(String, RecordId)>,
+    provider: Provider,
+}
+
+/// Signs Naomi in as `credential` through the client record `google_other`, holding the token request until `rm` has
+/// removed `google_other` when `remove`.
+async fn login_through_other(rig: &Rig, credential: &str, remove: bool) -> Ended {
+    let gate = Arc::new(Notify::new());
+    let provider = held_provider(rig, &gate).await;
+    let request = login(credential, "google_other", &[GMAIL], "gmail.googleapis.com", NAOMI);
+    let meanwhile = async {
+        until(1, || provider.requests().len()).await;
+        if remove {
+            let removed = rm(&rig.service, &provider, "google_other").await;
+            assert!(matches!(removed.response, AdminResponse::Success), "{removed:?}");
+        }
+        let held = record_ids(&rig.fixture);
+        gate.notify_one();
+        held
+    };
+    let signing = run_present(&rig.service, &provider, request, APPROVAL_PASSPHRASE);
+    let (logged_in, held) = tokio::join!(signing, meanwhile);
+    Ended { logged_in, held, provider }
+}
+
+/// Checks that a login whose client record was removed during its token request answered `client-invalid`, logged that
+/// refusal, wrote nothing and never showed the summary or asked for owner presence. Without the client record the new
+/// grant cannot be revoked, so the owner is told to revoke it at the provider.
+fn assert_refused_for_its_client(logs: &Captured, credential: &str, ended: &Ended, fixture: &Fixture) {
+    let (logged_in, shown) = (&ended.logged_in, ended.logged_in.shown());
+    assert_eq!(logged_in.error(), ErrorCode::ClientInvalid, "{shown}");
+    assert!(shown.contains("run `login` again"), "{shown}");
+    assert_eq!(logged_refusal(logs, credential), refusal_label(ErrorCode::ClientInvalid));
+    assert_eq!(record_ids(fixture), ended.held);
+    assert_eq!(logged_in.prompts, [paste_prompt()], "{shown}");
+    assert!(!shown.contains("routes using"), "{shown}");
+    assert!(shown.contains("the revocation failed (client_unreadable)"), "{shown}");
+    assert!(ended.provider.revocations().is_empty(), "{:?}", ended.provider.revocations());
+    assert_no_login_secret(logged_in, logs, &ended.provider);
+}
+
+#[tokio::test]
+async fn a_login_over_a_record_whose_client_is_removed_during_the_token_request_writes_nothing() {
+    let logs = captured_logs();
+    let rig = Rig::start(google_answer(NAOMI), refreshed(), respond(200)).await;
+    rig.google_route("gmail_unclient", "unclient").await;
+    enroll(&rig.service, "google_other", ProviderDefinition::shipped("google").unwrap()).await;
+    let before = get(&rig.fixture, "unclient").await.status;
+
+    let ended = login_through_other(&rig, "gmail_unclient", true).await;
+
+    assert_refused_for_its_client(&logs, "gmail_unclient", &ended, &rig.fixture);
+    assert_eq!(events_for(&logs, "credential.login", "gmail_unclient").len(), 1, "{}", logs.text());
+    assert_eq!(before, 200);
+    assert_eq!(
+        get(&rig.fixture, "unclient").await.status,
+        before,
+        "{:?}",
+        reasons(&logs, "unclient")
+    );
+}
+
+#[tokio::test]
+async fn a_first_login_whose_client_is_removed_during_the_token_request_writes_nothing() {
+    let logs = captured_logs();
+    let rig = Rig::start(google_answer(NAOMI), refreshed(), respond(200)).await;
+    enroll(&rig.service, "google_other", ProviderDefinition::shipped("google").unwrap()).await;
+
+    let ended = login_through_other(&rig, "gmail_unclient_new", true).await;
+
+    assert_refused_for_its_client(&logs, "gmail_unclient_new", &ended, &rig.fixture);
+    assert!(
+        events_for(&logs, "credential.login", "gmail_unclient_new").is_empty(),
+        "{}",
+        logs.text()
+    );
+}
+
+#[tokio::test]
+async fn a_login_over_a_record_whose_client_stays_commits_through_it() {
+    let logs = captured_logs();
+    let rig = Rig::start(google_answer(NAOMI), refreshed(), respond(200)).await;
+    rig.google_route("gmail_kept_client", "kept_client").await;
+    let other = enroll(&rig.service, "google_other", ProviderDefinition::shipped("google").unwrap()).await;
+
+    let ended = login_through_other(&rig, "gmail_kept_client", false).await;
+
+    assert_eq!(
+        ended.logged_in.result().outcome,
+        LoginOutcome::AccountChanged,
+        "{}",
+        ended.logged_in.shown()
+    );
+    let record = record_named(&rig.fixture, "gmail_kept_client").unwrap();
+    assert!(matches!(record.material(), CredentialMaterial::OAuthAccount(account) if account.client() == other));
+    let response = get(&rig.fixture, "kept_client").await;
+    assert_eq!(response.status, 200, "{:?}", reasons(&logs, "kept_client"));
+    assert_no_login_secret(&ended.logged_in, &logs, &ended.provider);
 }
