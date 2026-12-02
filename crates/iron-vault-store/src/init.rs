@@ -8,8 +8,10 @@
 //!
 //! [`crate::InitializationState`] and the `init.unfinished` marker live in `initialization`; this module runs the steps
 //! between writing the marker and removing it. Each numbered step's fsyncs succeed before the next starts, and a failed
-//! one stops the run; the next run fsyncs both directories before it changes anything. Right after a
-//! failure at steps 2 to 9 the vault reads Unfinished, with three exceptions. After
+//! one stops the run, except in step 8: the approval transaction settles a failed commit fsync with a second durable
+//! write ([settling an uncertain commit](../../../design/config-approval.md#settling-an-uncertain-commit)) and passes
+//! over a failed publish fsync, and the run goes on. The next run fsyncs both directories before it changes anything.
+//! Right after a failure at steps 2 to 9 the vault reads Unfinished, with three exceptions. After
 //! [`InitStateError::FinishUncertain`] it reads Initialized, but may read Unfinished after power loss. If step 9's
 //! unlink fails and `init.unfinished` is not there, it can read Initialized. If a failed step 8 leaves
 //! `config.toml.sig.staged` with no config file beside it, it reads Unrecognized, and `init` and `import` refuse it. A

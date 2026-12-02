@@ -20,8 +20,11 @@ Three rules drive the design:
 - **Nothing is written until the owner has saved the recovery key.** A crash or a refusal before then leaves the
   state directory as it was.
 - **Every step's fsyncs succeed before the next one starts**, a failed fsync stops the run, and one durable remove is
-  the commit point ([§13](iron-vault-specification.md#13-vault-structure-and-durable-writes)). The next run fsyncs both
-  directories before it changes anything ([Running the command again](#running-the-command-again)).
+  the commit point ([§13](iron-vault-specification.md#13-vault-structure-and-durable-writes)). Step 8 has two
+  exceptions, both from the approval transaction: a failed fsync of the commit is
+  [settled](config-approval.md#settling-an-uncertain-commit) by a second durable write of `approval.age`, and a failed
+  fsync of the publish is logged and passed over. The next run fsyncs both directories before it changes anything
+  ([Running the command again](#running-the-command-again)).
 - **Init never overwrites or removes what it did not write.** It removes only the files an unfinished initialization
   can have written (a config file only when its bytes are the initial config), a leftover
   [recovery check record](recovery.md#initialization) and a stale [owner-lock file](tpm-unlock.md#lock-across-restarts),
@@ -368,14 +371,18 @@ After a failed writeback, Linux can report a later fsync of the same directory a
 new run requires its own fsyncs to succeed, and relies on the filesystem to have kept the failed run's change, which
 no check here can show.
 
-Every directory fsync of `init` and `import` that fails before the commit point, in the discard, in the removals from
-Uninitialized or in a step, leaves Uninitialized or Unfinished, from which either command goes on. A failed fsync
-after the commit point, or in step 8's publish, which the run passes over, leaves Initialized.
+Every directory fsync of `init` and `import` whose failure stops the run before the commit point, in the discard, in
+the removals from Uninitialized or in a step, leaves Uninitialized or Unfinished, from which either command goes on.
+Two failures in step 8 do not stop the run: a failed fsync of the approval commit, once a second durable write
+[settles](config-approval.md#settling-an-uncertain-commit) it, and a failed fsync of the publish, which the run passes
+over. Both runs go on and end Initialized, as does a failed fsync after the commit point.
 
 ## Write order
 
-Each step's fsyncs succeed before the next starts, and a failed fsync stops the run. The state directory's files are
-written with `durable_replace` or a store function built on it, so each is whole or absent after a crash.
+Each step's fsyncs succeed before the next starts, and a failed fsync stops the run, except in step 8, where the
+approval transaction [settles](config-approval.md#settling-an-uncertain-commit) a failed commit fsync with a second
+durable write and passes over a failed publish fsync. The state directory's files are written with `durable_replace`
+or a store function built on it, so each is whole or absent after a crash.
 
 | Step | What the service does | Durable change |
 |---|---|---|
