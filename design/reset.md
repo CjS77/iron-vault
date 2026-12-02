@@ -223,9 +223,9 @@ which carries no arguments, in order:
      vault whose vault ID cannot be read from manifest.age" (with both possible causes, and that the confirmation is
      the path instead), "the unfinished initialization", "the unfinished import and its `<n>` record files", "the
      files of an interrupted reset", or "vault files with no Initialized vault";
-   - the service state, and that the service stops serving at once and stays Locked, except that if the owner-lock
-     file cannot be written and the reset stops before it removes anything, a restart may open the vault through host
-     unlock;
+   - the service state, and that the service stops serving at once and stays Locked; for an Initialized vault, which
+     host unlock can open, it adds that if the owner-lock file cannot be written and the reset stops before it removes
+     anything, a restart may open the vault through host unlock;
    - the credentials that go with it: in Ready, their names, as `list` shows them; otherwise the count of
      `record-*.age` files, marked unverified, since only the manifest says which records are live;
    - that the config files go too: `config.toml`, its signature and any pending config, each named when present;

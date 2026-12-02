@@ -75,11 +75,7 @@ fn confirmation_label(plan: &ResetPlan) -> String {
 fn summary(plan: &ResetPlan) -> String {
     let lines = [
         format!("discard {}", discarding(plan)),
-        format!(
-            "service: {}; it stops serving at once and stays Locked. If the owner-lock file cannot be written and the reset \
-             stops before it removes anything, a restart may open the vault through host unlock",
-            state_name(plan.from)
-        ),
+        service_line(plan),
         credentials_line(plan),
         config_line(plan),
         foreign_line(plan),
@@ -123,6 +119,22 @@ fn discarding(plan: &ResetPlan) -> String {
         (InitializationState::UnfinishedReset, _) => "the files of an interrupted reset".to_owned(),
         _ => "vault files with no Initialized vault".to_owned(),
     }
+}
+
+/// Says that the service stays Locked. Host unlock opens only an Initialized vault, so only then does it add that a reset
+/// stopped early without the owner-lock file may not.
+fn service_line(plan: &ResetPlan) -> String {
+    let unless = match plan.scope.state {
+        InitializationState::Initialized => {
+            ". If the owner-lock file cannot be written and the reset stops before it removes anything, a restart may open the \
+             vault through host unlock"
+        }
+        _ => "",
+    };
+    format!(
+        "service: {}; it stops serving at once and stays Locked{unless}",
+        state_name(plan.from)
+    )
 }
 
 fn credentials_line(plan: &ResetPlan) -> String {
