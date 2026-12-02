@@ -153,7 +153,12 @@ be undone,** so work through these steps first:
 3. **After error 39, another key won't help:** the key opened the vault, and the damage is in `recipients.age`, which
    every recovery unlock needs. If you remember the vault passphrase after all, `iron-vault unlock` still works,
    because it doesn't read that file.
-4. **Restore from a backup, if you have one.** Put back the file the message names, then run `unlock --recovery` again.
+4. **Restore from a backup, if you have one.** Stop the service before you put any file back, and start it again
+   before you run `unlock --recovery`: on a protected install as
+   [Stop the service](../installation/linux-install.md#stop-the-service) says; with Compose by running
+   `sudo docker compose -f /etc/iron-vault-host/compose.yaml stop iron-vault`, then the same with `start`; in
+   development mode by stopping `iron-vault serve` and running it again. Put back the file the message names, then run
+   `unlock --recovery` again.
    After error 39 that is `recipients.age`, which a backup holds correctly only if no recipient was added or removed
    since; otherwise restore it together with `identity.age` from the same backup. After error 14 no file is named:
    restore the whole state directory from one backup rather than mixing files from different times. Each file you put
@@ -164,12 +169,13 @@ be undone,** so work through these steps first:
    keeps both. If a restore doesn't help, put back your copy from step 1.
 
    What you restore is as it was when the backup was made: a credential or approver removed since then works again,
-   and one added since then is gone. If the backup is older than the last approval, `unlock --recovery` ends with
-   error 16 and `status` shows `policy invalid`, where the service accepts only `config approve`: first approve a
-   config that uses only the credentials and origins the backup has, signed by an approver the backup has (one removed
-   since then works again; one added since then doesn't). Once the service is Ready, redo every change made since the
-   backup (credentials added, replaced or removed; recipients and approvers added or removed, including removing again
-   any approver whose passphrase leaked), then approve the current config and follow what `status` says.
+   and one added since then is gone. If you restored `approval.age` (a whole-directory restore does) from before the
+   last approval, `unlock --recovery` ends with error 16 and `status` shows `policy invalid`, where the service accepts
+   only `config approve`: first approve a config that uses only the credentials and origins the backup has, signed by
+   an approver the backup has (one removed since then works again; one added since then doesn't). Once the service is
+   Ready, redo every change made since the backup (credentials added, replaced or removed; recipients and approvers
+   added or removed, including removing again any approver whose passphrase leaked), then approve the current config
+   and follow what `status` says.
 5. **Only then, `reset`.** If no key, passphrase or backup gets you in, [reset the vault](reset-vault.md). It deletes
    every credential, the config and its signatures, and can't be undone. Keep your keys and the copy from step 1 until
    the new vault is working.
