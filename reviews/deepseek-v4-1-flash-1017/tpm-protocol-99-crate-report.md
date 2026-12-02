@@ -60,6 +60,8 @@ pin the inclusive limits and documentation that overstates two guarantees, not d
 
 ## 4. Key findings and the cross-crate issue
 
+Each finding ends with the action taken in epic EP-51. A commit is the last commit of that ticket on `main`, and the ticket's other commits come just before it.
+
 The crate has no high- or critical-severity finding. All five findings are low and confirmed.
 
 1. **Low/confirmed — `TpmApprovalPin::new` can build a PIN that enrollment would reject (T1-01).**
@@ -67,28 +69,38 @@ The crate has no high- or critical-severity finding. All five findings are low a
    [`answered`](../../crates/iron-vault-tpm-protocol/src/pin.rs#L68) and
    [`from_entries`](../../crates/iron-vault-tpm-protocol/src/pin.rs#L76) enforce. Every current prompt path goes through a
    checked constructor, so no live path reaches the TPM with a too-short PIN; the type itself still permits one.
+
+   **Action:** Won't Fix.
 2. **Low/confirmed — `TpmKeyBlob::encode` grows the full buffer before applying the 4096-byte limit (T1-02).**
    [`blob.rs:49`](../../crates/iron-vault-tpm-protocol/src/blob.rs#L49) appends every part and checks at
    [`blob.rs:54`](../../crates/iron-vault-tpm-protocol/src/blob.rs#L54), while `decode` checks first at
    [`blob.rs:62`](../../crates/iron-vault-tpm-protocol/src/blob.rs#L62). Current callers pass bounded parts, but the
    public constructor allows a large allocation before refusal.
+
+   **Action:** Won't Fix.
 3. **Low/confirmed — the shared crate does not own the three signable message formats (T1-03, cross-cutting).**
    The store defines `IVAP` at [`encoding.rs:21`](../../crates/iron-vault-store/src/approval/encoding.rs#L21) and
    `IVPP`/`IVMA` at [`proof_payload.rs:25`](../../crates/iron-vault-store/src/approval/proof_payload.rs#L25) and
    [`proof_payload.rs:29`](../../crates/iron-vault-store/src/approval/proof_payload.rs#L29), while the signer re-lists
    all three magics, versions and lengths in [`message.rs:12`](../../crates/iron-vault-tpm-signer/src/message.rs#L12).
    This crate exports only the key, signature and approver lengths ([`lib.rs:39`](../../crates/iron-vault-tpm-protocol/src/lib.rs#L39)).
+
+   **Action:** Won't Fix.
 4. **Low/confirmed — the limit boundaries and the response-side over-limit are untested (T1-04).**
    [`tests.rs:97`](../../crates/iron-vault-tpm-protocol/src/tests.rs#L97) and
    [`tests.rs:182`](../../crates/iron-vault-tpm-protocol/src/tests.rs#L182) test only limit + 1; no test accepts exactly
    `MAX_FRAME_LEN` or `MAX_TPM_KEY_BLOB_LEN`, refuses an oversized `Response::Created`, or sweeps blob truncation, so an
    off-by-one turning either `<=` into `<` would pass.
+
+   **Action:** Won't Fix.
 5. **Low/confirmed — two doc statements are more absolute than the code (T1-05).**
    [`lib.rs:61`](../../crates/iron-vault-tpm-protocol/src/lib.rs#L61) says "nothing past the length was read", true for
    `read_frame` but not for `TpmKeyBlob::decode`, which receives an already-read slice
    ([`blob.rs:61`](../../crates/iron-vault-tpm-protocol/src/blob.rs#L61)); and
    [`frame.rs:12`](../../crates/iron-vault-tpm-protocol/src/frame.rs#L12) says a sign request "needs about 1 KiB",
    although its key parts may approach the 4096-byte blob limit.
+
+   **Action:** Fixed (K-502 `efa6f6a3`).
 
 **Preservation — secret handling must not be weakened.** The hidden `Debug` impls
 ([`pin.rs:88`](../../crates/iron-vault-tpm-protocol/src/pin.rs#L88),
@@ -116,6 +128,8 @@ Recorded by T2 rather than T1: `TpmAuthValue` derives `Clone`
 `Clone` ([`secret-handling.md:15`](../../design/secret-handling.md#L15)), and neither TPM secret type appears in the
 inventory ([`secret-handling.md:23`](../../design/secret-handling.md#L23)); that observation is owned by the
 [T2-04 guide](tpm-signer-01-signer-remediation.md#t2-04--record-the-tpm-pin-and-authorization-value-in-the-secret-handling-inventory-cross-cutting).
+
+**Action:** Fixed (K-501 `32fd8ed4`).
 
 ## 5. Assessment
 

@@ -61,6 +61,8 @@ intent sit at 4.50, while Fit, DRY and Documentation are the drags at 4.00. No a
 
 ## 4. Cross-module findings
 
+Each finding ends with the action taken in epic EP-51. A commit is the last commit of that ticket on `main`, and the ticket's other commits come just before it.
+
 The module reports contain the evidence and fixes; the list below ranks only what spans units or the crate's
 consumers, and removes the overlap between them. Severity is the module report's.
 
@@ -77,6 +79,8 @@ consumers, and removes the overlap between them. Severity is the module report's
    [oauth_token_response.rs:99](../../crates/iron-vault-kinds/src/oauth_token_response.rs#L99)), so only the
    owner-supplied static/basic path can create an unreadable record. Fix at the writer (preferred) or with a documented
    field bound; guide: [K1 remediation](kinds-01-resolution-secret-types-remediation.md#k1-01--an-owner-entered-static-or-basic-secret-can-produce-an-unreadable-record).
+
+   **Action:** Fixed (K-481 `c8d642cc`).
 2. **Low/confirmed — A provider error body with a wrongly typed sibling field is classified `Malformed`, not `Refused`
    (K2-01).** `TokenResponse::parse` type-checks the whole body before it reads `error`
    ([oauth_token_response.rs:106](../../crates/iron-vault-kinds/src/oauth_token_response.rs#L106)), so
@@ -85,6 +89,8 @@ consumers, and removes the overlap between them. Severity is the module report's
    refused refresh token is retried instead of reaching needs-login. The consequence lives in the token-slot consumer,
    which is why it spans units; guide:
    [K2 remediation](kinds-02-oauth-remediation.md#k2-01--a-provider-error-body-with-a-wrongly-typed-field-is-malformed-not-refused).
+
+   **Action:** Fixed (K-507 `f326b88a`).
 3. **Low/confirmed — The OAuth text-field rule is duplicated in the admin list decoder (K2-02).**
    `oauth_field::check` is `pub(crate)` ([oauth_field.rs:88](../../crates/iron-vault-kinds/src/oauth_field.rs#L88)), so
    `take_text` reimplements the non-empty, length and control-character checks
@@ -92,6 +98,8 @@ consumers, and removes the overlap between them. Severity is the module report's
    constant is shared. The rule is the same at both boundaries, so a tightening in one place and not the other becomes a
    frame rejection or a status/list divergence. Guide:
    [K2 remediation](kinds-02-oauth-remediation.md#k2-02--the-oauth-text-field-rule-is-duplicated-in-the-admin-list-decoder).
+
+   **Action:** Won't Fix.
 4. **Preservation — Record-token binding and scrub complementarity must not regress (K1/K2 boundary).**
    `AccessToken` carries the record ID and `resolve` refuses a foreign token
    ([oauth_kind.rs:27](../../crates/iron-vault-kinds/src/oauth_kind.rs#L27),
@@ -108,10 +116,14 @@ Two lower-grade themes recur in both units and are not new findings:
   still validates ([material.rs:47](../../crates/iron-vault-kinds/src/material.rs#L47)), and `read_userinfo` says "a
   number" where only an unsigned JSON integer is accepted
   ([oauth_account_proof.rs:158](../../crates/iron-vault-kinds/src/oauth_account_proof.rs#L158)).
+
+  **Action:** Fixed (K-504 `9637d4f6`).
 - **Boundary tests pin one side only (K1-06, K2-04).** K1 tests the URL-safe base64 `+` mapping but not `/`
   ([scrub.rs:140](../../crates/iron-vault-kinds/src/scrub.rs#L140)); K2 tests over-`MAX_RESPONSE_LEN` but not acceptance
   at exactly the limit ([oauth_token_response/tests.rs:142](../../crates/iron-vault-kinds/src/oauth_token_response/tests.rs#L142)).
   An off-by-one in either limit or an alphabet regression would pass.
+
+  **Action:** Won't Fix.
 
 The other duplicated bound — `MAX_RESPONSE_LEN` copied in the service's provider buffer — is deliberate defence in
 depth and is not counted as a DRY defect. No module-level finding was merged away: K1-03 (`RecordId::new_random`), K1-02
