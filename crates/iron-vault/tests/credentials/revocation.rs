@@ -21,6 +21,7 @@ use iron_vault::admin::server::Limits;
 use iron_vault::service_context::ServiceContext;
 use iron_vault::service_state::ServiceState;
 use iron_vault_policy::ProviderDefinition;
+use iron_vault_store::StoreFs;
 use tokio::net::UnixStream;
 
 use super::login::{
@@ -57,7 +58,11 @@ async fn signed_in(fixture: &Fixture, credential: &str) -> Arc<ServiceContext> {
 }
 
 /// Runs `rm credential`, answering owner presence with the approval passphrase, its provider requests going to `provider`.
-pub(super) async fn rm(service: &Arc<ServiceContext>, provider: &Provider, credential: &str) -> Exchanged {
+pub(super) async fn rm<F: StoreFs + Send + Sync + 'static>(
+    service: &Arc<ServiceContext<F>>,
+    provider: &Provider,
+    credential: &str,
+) -> Exchanged {
     let handlers = Handlers::for_service(service).with_provider_clients(service, provider.clients());
     let (path, stop) = serve_admin_with(service, handlers, Limits::default());
     let mut stream = UnixStream::connect(path).await.unwrap();

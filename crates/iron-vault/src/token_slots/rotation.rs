@@ -39,7 +39,7 @@ use secrecy::{ExposeSecret, SecretString};
 use tokio::sync::OwnedMutexGuard;
 use tokio::time::Instant;
 
-use super::refresh::{self, NewTokens};
+use super::refresh;
 use super::{
     AcquireRefusal, AcquiredToken, OAuthPair, ProviderSender, RefreshFailure, SlotState, TokenSlot, TokenSlots, learn_needs_login,
 };
@@ -107,7 +107,7 @@ impl TokenSlots {
             return state.valid(now).filter(|_| !state.unstored).ok_or(AcquireRefusal::TokenUnavailable);
         };
         if state.unstored {
-            complete(&locked, state, pair).await?;
+            complete(&locked, slot, state, pair).await?;
             Refreshed::of(pair, state.rotated, false).emit();
             if let Some(valid) = state.valid(now) {
                 return Ok(valid);
@@ -130,7 +130,7 @@ impl TokenSlots {
         locked: &Locked,
         started: Instant,
     ) -> Result<AcquiredToken, AcquireRefusal> {
-        let sent = copy(state.refresh_token.as_ref().unwrap_or(pair.account.refresh_token()));
+        let sent = slot.refresh_token().unwrap_or_else(|| copy(pair.account.refresh_token()));
         let request = match refresh::request(pair, &sent) {
             Ok(request) => request,
             Err(failure) => return super::failed(state, pair, failure),
@@ -143,7 +143,11 @@ impl TokenSlots {
         let exchanged = refresh::exchange(pair, request, provider).await;
         state.in_flight = false;
         match exchanged {
-            Ok(tokens) => self.complete_rotation(state, pair, locked, tokens, sent, started).await,
+            Ok(tokens) => {
+                let acquired = self.hold(state, tokens.access_token, tokens.lifetime, started);
+                complete_rotation(slot, state, pair, locked, tokens.refresh_token, sent).await?;
+                Ok(acquired)
+            }
             Err(RefreshFailure::Refused) => Err(learn_needs_login(slot, state, pair, NeedsLoginCause::Refused)),
             Err(failure @ RefreshFailure::NotDelivered) => {
                 // The provider never saw the token, so it is still current. If this write fails the marker stays: a
@@ -155,44 +159,42 @@ impl TokenSlots {
         }
     }
 
-    /// Puts a rotating refresh's tokens in the slot, held back, then publishes the access token once the completion
-    /// write has stored the refresh token. A provider that sent none did not rotate, so the token sent stays current.
-    async fn complete_rotation(
-        &self,
-        state: &mut SlotState,
-        pair: &OAuthPair<'_>,
-        locked: &Locked,
-        tokens: NewTokens,
-        sent: SecretString,
-        started: Instant,
-    ) -> Result<AcquiredToken, AcquireRefusal> {
-        let rotated = tokens.refresh_token.is_some();
-        let refresh_token = tokens.refresh_token.unwrap_or(sent);
-        let acquired = self.hold(state, tokens.access_token, tokens.lifetime, started);
-        state.refresh_token = Some(refresh_token);
-        (state.unstored, state.rotated) = (true, rotated);
-        complete(locked, state, pair).await?;
-        Refreshed::of(pair, rotated, false).emit();
-        Ok(acquired)
-    }
-
     /// Stores a refresh token a `rotation = "never"` provider sent, with the completion write alone, when the
     /// service-wide lock is free. A failed write leaves it in the slot only; the record's token still works.
-    pub(super) async fn store_unexpected(&self, state: &mut SlotState, pair: &OAuthPair<'_>) {
-        let (Some(locked), Some(refresh_token)) = (self.try_lock_writer(), state.refresh_token.as_ref()) else {
+    pub(super) async fn store_unexpected(&self, slot: &TokenSlot, state: &mut SlotState, pair: &OAuthPair<'_>) {
+        let (Some(locked), Some(refresh_token)) = (self.try_lock_writer(), slot.refresh_token()) else {
             return;
         };
-        if write(&locked, pair, refresh_token, RefreshMarker::Clear).await.is_ok() {
+        if write(&locked, pair, &refresh_token, RefreshMarker::Clear).await.is_ok() {
             state.unstored = false;
         }
     }
 }
 
+/// Puts a rotating refresh's refresh token in the slot, the access token already held there held back, then publishes
+/// the access token once the completion write has stored the refresh token. A provider that sent none did not rotate, so
+/// the token sent stays current.
+async fn complete_rotation(
+    slot: &TokenSlot,
+    state: &mut SlotState,
+    pair: &OAuthPair<'_>,
+    locked: &Locked,
+    rotated_to: Option<SecretString>,
+    sent: SecretString,
+) -> Result<(), AcquireRefusal> {
+    let rotated = rotated_to.is_some();
+    slot.set_refresh_token(Some(rotated_to.unwrap_or(sent)));
+    (state.unstored, state.rotated) = (true, rotated);
+    complete(locked, slot, state, pair).await?;
+    Refreshed::of(pair, rotated, false).emit();
+    Ok(())
+}
+
 /// Writes the slot's refresh token with the marker cleared, which publishes a held-back access token. A failure keeps
 /// it held back and is audited.
-async fn complete(locked: &Locked, state: &mut SlotState, pair: &OAuthPair<'_>) -> Result<(), AcquireRefusal> {
-    let refresh_token = state.refresh_token.as_ref().ok_or(AcquireRefusal::TokenUnavailable)?;
-    match write(locked, pair, refresh_token, RefreshMarker::Clear).await {
+async fn complete(locked: &Locked, slot: &TokenSlot, state: &mut SlotState, pair: &OAuthPair<'_>) -> Result<(), AcquireRefusal> {
+    let refresh_token = slot.refresh_token().ok_or(AcquireRefusal::TokenUnavailable)?;
+    match write(locked, pair, &refresh_token, RefreshMarker::Clear).await {
         Ok(()) => {
             state.unstored = false;
             Ok(())

@@ -58,7 +58,7 @@ use std::time::Duration;
 use iron_vault_kinds::{AccessToken, CredentialMaterial, OAuthAccount, OAuthClient, RecordId};
 use iron_vault_policy::{ProviderDefinition, Rotation};
 use iron_vault_store::CredentialRecord;
-use secrecy::SecretString;
+use secrecy::{ExposeSecret, SecretString};
 use tokio::sync::Mutex;
 use tokio::time::Instant;
 
@@ -98,6 +98,11 @@ struct Slots {
 /// mutex, and never cleared, because only a new login clears it, and a login writes a record with a new record ID.
 pub struct TokenSlot {
     state: Mutex<SlotState>,
+    /// A refresh token newer than the serving snapshot's copy of the record: the provider's latest, so the next refresh
+    /// sends it and every record write carries it. It is set only under the state's mutex, but sits under a mutex of its
+    /// own, never held across an await, so that `rm` or a login that abandons the record's grant copies it without
+    /// waiting for a refresh ([`refresh_token`](TokenSlots::refresh_token)).
+    refresh_token: StdMutex<Option<SecretString>>,
     needs_login: OnceLock<NeedsLoginCause>,
     /// The rotation of the provider the record's client names, set at the first acquire. A record ID names one client
     /// record for its life, so it never changes; [`TokenSlots::held_back`] reads it without the mutex.
@@ -108,10 +113,7 @@ pub struct TokenSlot {
 #[derive(Default)]
 struct SlotState {
     token: Option<HeldToken>,
-    /// A refresh token newer than the serving snapshot's copy of the record: the provider's latest, so the next refresh
-    /// sends it and every record write carries it.
-    refresh_token: Option<SecretString>,
-    /// Whether no write has stored `refresh_token` yet. For `rotation = "always"` this holds the access token back.
+    /// Whether no write has stored the slot's refresh token yet. For `rotation = "always"` this holds the access token back.
     unstored: bool,
     /// Whether the provider's answer carried the refresh token waiting for a write, which `credential.refreshed`
     /// reports once a retried write stores it.
@@ -228,7 +230,7 @@ impl TokenSlots {
             return Err(AcquireRefusal::NeedsLogin(*cause));
         }
         if let Some(cause) = needs_login(account)
-            && !state.has_own_refresh_token()
+            && !slot.has_own_refresh_token()
         {
             return Err(AcquireRefusal::NeedsLogin(cause));
         }
@@ -236,7 +238,7 @@ impl TokenSlots {
         // A lock during the refresh must leave no token usable: neither in the slot, which waiters still reach, nor here.
         if self.is_closed() {
             state.token = None;
-            state.refresh_token = None;
+            slot.set_refresh_token(None);
             state.unstored = false;
             return Err(AcquireRefusal::TokenUnavailable);
         }
@@ -283,6 +285,19 @@ impl TokenSlots {
             }
         }
         held_back
+    }
+
+    /// Returns a copy of the refresh token the slot of `record` holds, or `None` when the record has no slot or its slot
+    /// holds none, so the record's own token is the newest the service has. For `rm`, or a login that abandons the
+    /// record's grant, to revoke the newest refresh token
+    /// ([oauth.md § Removal](../../../design/oauth.md#removal)).
+    ///
+    /// It never waits for a refresh. With `rotation = "always"` the caller holds the service-wide lock, which a rotation
+    /// holds from before its provider request until its last write, so the token cannot change before the caller's write.
+    /// With `rotation = "never"` a refresh already sending its request can still put a newer token in the slot after
+    /// this copy.
+    pub fn refresh_token(&self, record: RecordId) -> Option<SecretString> {
+        self.existing(record)?.refresh_token()
     }
 
     /// Keeps only the slots of the records in `records`: a new snapshot's healthy account records.
@@ -362,24 +377,32 @@ impl TokenSlots {
         provider: &impl ProviderSender,
         started: Instant,
     ) -> Result<AcquiredToken, AcquireRefusal> {
-        let refresh_token = state.refresh_token.as_ref().unwrap_or(pair.account.refresh_token());
+        let own = slot.refresh_token();
+        let refresh_token = own.as_ref().unwrap_or(pair.account.refresh_token());
         match refresh::send(pair, refresh_token, provider).await {
-            Ok(tokens) => Ok(self.store(state, pair, tokens, started).await),
+            Ok(tokens) => Ok(self.store(slot, state, pair, tokens, started).await),
             Err(RefreshFailure::Refused) => Err(learn_needs_login(slot, state, pair, NeedsLoginCause::Refused)),
             Err(failure) => failed(state, pair, failure),
         }
     }
 
     /// Puts a non-rotating refresh's tokens in the slot, and stores a refresh token the provider sent anyway.
-    async fn store(&self, state: &mut SlotState, pair: &OAuthPair<'_>, tokens: NewTokens, started: Instant) -> AcquiredToken {
+    async fn store(
+        &self,
+        slot: &TokenSlot,
+        state: &mut SlotState,
+        pair: &OAuthPair<'_>,
+        tokens: NewTokens,
+        started: Instant,
+    ) -> AcquiredToken {
         let rotated = tokens.refresh_token.is_some();
         if let Some(newer) = tokens.refresh_token {
-            state.refresh_token = Some(newer);
+            slot.set_refresh_token(Some(newer));
             state.unstored = true;
         }
         let acquired = self.hold(state, tokens.access_token, tokens.lifetime, started);
         if state.unstored {
-            self.store_unexpected(state, pair).await;
+            self.store_unexpected(slot, state, pair).await;
         }
         Refreshed {
             credential: pair.account_record.name(),
@@ -453,9 +476,34 @@ impl TokenSlot {
     fn new() -> Self {
         Self {
             state: Mutex::new(SlotState::default()),
+            refresh_token: StdMutex::new(None),
             needs_login: OnceLock::new(),
             rotation: OnceLock::new(),
         }
+    }
+
+    /// A copy of the slot's refresh token, wiped when it drops.
+    fn refresh_token(&self) -> Option<SecretString> {
+        self.own_refresh_token()
+            .as_ref()
+            .map(|token| SecretString::from(token.expose_secret()))
+    }
+
+    /// Replaces the slot's refresh token. The caller holds the state's mutex.
+    fn set_refresh_token(&self, token: Option<SecretString>) {
+        *self.own_refresh_token() = token;
+    }
+
+    /// Whether the slot holds a refresh token of its own, which supersedes the serving snapshot's copy of the record. Every
+    /// refresh and write sends the slot's token, never the copy's, so a marked copy's token, which may be retired, is
+    /// never sent.
+    fn has_own_refresh_token(&self) -> bool {
+        self.own_refresh_token().is_some()
+    }
+
+    fn own_refresh_token(&self) -> MutexGuard<'_, Option<SecretString>> {
+        // Every critical section is one read or one assignment, so a poisoned lock still holds a whole value.
+        self.refresh_token.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -471,13 +519,6 @@ impl SlotState {
     /// Whether the slot holds a rotating refresh's access token back until a write stores its refresh token.
     fn holds_back(&self, rotation: Rotation) -> bool {
         self.unstored && rotation == Rotation::Always
-    }
-
-    /// Whether the slot holds a refresh token of its own, which supersedes the serving snapshot's copy of the record. Every
-    /// refresh and write sends the slot's token, never the copy's, so a marked copy's token, which may be retired, is
-    /// never sent.
-    fn has_own_refresh_token(&self) -> bool {
-        self.refresh_token.is_some()
     }
 
     /// The held token if it has more than the refresh margin left.

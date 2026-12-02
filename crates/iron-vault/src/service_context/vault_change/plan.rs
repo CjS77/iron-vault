@@ -45,6 +45,7 @@ use crate::deployment::AccountsUnreadable;
 use crate::service_state::{AdminOperation, ServiceEvent, ServiceState};
 use crate::serving_snapshot::{Admission, ServingSnapshot};
 use crate::standing::{CredentialStanding, RecordSummary, Standing};
+use crate::token_slots::TokenSlots;
 use crate::vault_change_check::{AffectedRoute, PlannedChange, vault_change_check};
 use crate::vault_change_summary::VaultChangeSummary;
 
@@ -350,8 +351,8 @@ impl<F: StoreFs + Send + Sync + 'static> Settler<F> {
     /// Opens a fresh vault, writes and drops the vault, on the blocking pool, since it reads, decrypts and fsyncs vault
     /// files. A task that ends without a result may have committed.
     async fn write_on_blocking_pool(&self, identity: Arc<VaultIdentity>, write: Write) -> Written {
-        let (locks, setup) = (Arc::clone(&self.locks), Arc::clone(&self.setup));
-        tokio::task::spawn_blocking(move || write_record(&locks, &setup.fs, identity, write))
+        let (locks, setup, slots) = (Arc::clone(&self.locks), Arc::clone(&self.setup), self.holder.token_slots());
+        tokio::task::spawn_blocking(move || write_record(&locks, &setup.fs, identity, write, slots.as_deref()))
             .await
             .unwrap_or_else(|_| Written::Uncertain("the vault write did not finish".to_owned()))
     }
@@ -371,8 +372,15 @@ fn write_of(change: PlannedChange, material: Option<CredentialMaterial>) -> Resu
     }
 }
 
-/// Replaces or removes the record through a vault opened for this write alone.
-fn write_record(locks: &ServiceLocks, fs: &impl StoreFs, identity: Arc<VaultIdentity>, write: Write) -> Written {
+/// Replaces or removes the record through a vault opened for this write alone. A removed account record's grant takes
+/// the newest refresh token, from its slot in `slots` if it has one there.
+fn write_record(
+    locks: &ServiceLocks,
+    fs: &impl StoreFs,
+    identity: Arc<VaultIdentity>,
+    write: Write,
+    slots: Option<&TokenSlots>,
+) -> Written {
     let mut vault = match open_vault(&locks.state, fs, identity) {
         Ok((vault, _)) => vault,
         Err(error) => return Written::Refused(VaultChangeRefusal::Failed(error.to_string())),
@@ -380,7 +388,7 @@ fn write_record(locks: &ServiceLocks, fs: &impl StoreFs, identity: Arc<VaultIden
     let credential = write.name().clone();
     // Copied before the removal, from the vault the removal goes through, so it is the record removed.
     let grant = match &write {
-        Write::Remove(name) => held_grant(&vault, name),
+        Write::Remove(name) => held_grant(&vault, name, slots),
         Write::Replace { .. } => None,
     };
     let written = match write {

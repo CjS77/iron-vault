@@ -3,8 +3,9 @@
 //! ([oauth.md § Removal](../../../../../design/oauth.md#removal), [§ Login](../../../../../design/oauth.md#login) step 7;
 //! [glossary: *Abandoned grant*](../../../../../design/glossary.md#terms)).
 //!
-//! A write copies the refresh token out of the record it removes or replaces, on the vault it goes through, so the token
-//! can be revoked once the change has settled in Ready. A change that committed but settled elsewhere hands the grant
+//! A write copies the newest refresh token of the record it removes or replaces, so the token can be revoked once the
+//! change has settled in Ready: the record's token slot's, if it holds one that a failed write left out of the record,
+//! else the record's own, on the vault the write goes through. A change that committed but settled elsewhere hands the grant
 //! back beside its refusal, in a [`RefusedChange`], so the owner is still told to revoke it at the provider. The client
 //! record is read again when the revocation is sent, as a login
 //! reads it for each of its provider requests, so no client secret waits beside the token.
@@ -15,6 +16,7 @@ use iron_vault_store::{RecordId, Vault};
 use secrecy::{ExposeSecret, SecretString};
 
 use super::VaultChangeRefusal;
+use crate::token_slots::TokenSlots;
 
 /// A refresh token no account record uses any more, with what its revocation names. No `Clone` or `Debug`, since it
 /// holds the refresh token.
@@ -49,16 +51,24 @@ impl From<VaultChangeRefusal> for RefusedChange {
 }
 
 /// Copies the grant of the account record `name` in `vault`; `None` when the name holds no healthy account record.
-pub(super) fn held_grant(vault: &Vault, name: &CredentialName) -> Option<AbandonedGrant> {
-    let CredentialMaterial::OAuthAccount(held) = vault.record(name)?.material() else {
+///
+/// The refresh token is the newest the service has: the one in the record's slot in `slots`, if it holds one, else the
+/// record's. The slot is looked up by the ID of the record in `vault`, before the write replaces it with a new ID. The
+/// caller holds the service-wide lock, so with `rotation = "always"` the slot's token cannot change before the write.
+pub(super) fn held_grant(vault: &Vault, name: &CredentialName, slots: Option<&TokenSlots>) -> Option<AbandonedGrant> {
+    let record = vault.record(name)?;
+    let CredentialMaterial::OAuthAccount(held) = record.material() else {
         return None;
     };
+    // Copied straight from the slot's or the record's `&str`, so no plain `String` holds it.
+    let refresh_token = slots
+        .and_then(|slots| slots.refresh_token(record.id()))
+        .unwrap_or_else(|| SecretString::from(held.refresh_token().expose_secret()));
     Some(AbandonedGrant {
         credential: name.clone(),
         client: held.client(),
         client_name: vault.manifest().entries().get(&held.client()).map(|entry| entry.name().clone()),
         account: held.account().clone(),
-        // Copied straight from the record's `&str`, so no plain `String` holds it.
-        refresh_token: SecretString::from(held.refresh_token().expose_secret()),
+        refresh_token,
     })
 }

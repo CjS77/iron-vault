@@ -268,14 +268,7 @@ async fn a_refresh_token_the_provider_sends_is_kept_in_memory_and_warned_about()
         (Some("WARN"), Some(true))
     );
     assert!(!out.contains("ya29.first") && !out.contains("1//rt-v2"), "{out}");
-    let slot = slots.existing(account.id()).unwrap();
-    let kept = slot
-        .state
-        .lock()
-        .await
-        .refresh_token
-        .as_ref()
-        .map(|token| token.expose_secret().to_owned());
+    let kept = slots.refresh_token(account.id()).map(|token| token.expose_secret().to_owned());
     assert_eq!(kept.as_deref(), Some("1//rt-v2"));
 }
 

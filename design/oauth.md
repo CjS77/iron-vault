@@ -374,7 +374,9 @@ whether the access token is held back until that refresh token is stored, the ne
 last refresh attempt started. Token slots are owned by the service context,
 keyed by record ID, and handed to each serving snapshot behind an `Arc`, so a reload doesn't lose them. Each slot sits
 behind a `tokio::sync::Mutex`, which makes refresh single-flight: requests that find a refresh running wait for its
-result in order. A new snapshot keeps only the slots of its own healthy account records. `lock`, a failed config check,
+result in order. The rotated refresh token is set only under that mutex but sits under a short mutex of its own, never
+held across an await, so a write that abandons the record's grant copies it without waiting for a refresh
+([Removal](#removal)). A new snapshot keeps only the slots of its own healthy account records. `lock`, a failed config check,
 Unavailable, `stop` and a dropped service context clear all slots; the snapshot dropping is not enough, since the slots
 outlive it.
 
@@ -531,6 +533,16 @@ static kind uses, and also of the refresh token and the client secret, which sho
 `rm` of an account record needs owner presence, as now. The service removes the record durably first, then revokes
 with the material it still holds in memory: `rfc7009` sends the refresh token to the revocation URL. With `none`, a
 notice tells the owner to revoke the app's access at the provider.
+
+The token revoked, here and in [Login](#login) step 7, is the grant's newest refresh token. The write that removes or
+replaces the record copies it from the record's token slot when a failed write left the slot holding a refresh token
+the record doesn't, and from the record otherwise. The copy never waits for a refresh in flight.
+
+- With `rotation = "always"`, a refresh holds the service-wide lock for its whole transaction, and so does the write, so
+  the token can't change between the copy and the write.
+- With `never`, a refresh holds only the slot's mutex while its request is out. A refresh already sending its request
+  when the copy is made can still put a newer refresh token in the slot afterwards. That token isn't revoked, and
+  `credential.revoked` can still be logged for the token that was.
 
 Revocation, here and in [Login](#login) step 7, runs once the change has settled in Ready and the service-wide lock is
 released, so a slow provider never holds the lock. The service reads the client record again, by the record ID the

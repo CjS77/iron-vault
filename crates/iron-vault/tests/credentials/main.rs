@@ -23,4 +23,5 @@ mod peer_accounts;
 mod replace;
 mod replace_account;
 mod revocation;
+mod revocation_rotated;
 mod rm;

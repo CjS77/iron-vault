@@ -35,6 +35,7 @@ use crate::audit::credential::LoginAdded;
 use crate::audit::vault::emit_commit_uncertain;
 use crate::service_state::{AdminOperation, ServiceEvent, ServiceState};
 use crate::serving_snapshot::Admission;
+use crate::token_slots::TokenSlots;
 use crate::vault_change_check::PlannedChange;
 
 /// The account record a login writes, and the client record it signed in through, by name, for the audit event.
@@ -385,10 +386,10 @@ impl<F: StoreFs + Send + Sync + 'static> Settler<F> {
     /// Writes the record through a vault opened for this write alone, on the blocking pool. A task that ends without a
     /// result may have committed.
     async fn write_account_on_blocking_pool(&self, identity: Arc<VaultIdentity>, new: NewAccount, over: Option<Over>) -> AccountWritten {
-        let (locks, setup) = (Arc::clone(&self.locks), Arc::clone(&self.setup));
+        let (locks, setup, slots) = (Arc::clone(&self.locks), Arc::clone(&self.setup), self.holder.token_slots());
         let written = tokio::task::spawn_blocking(move || match over {
             None => add_account_record(&locks, &setup.fs, identity, new),
-            Some(over) => replace_account_record(&locks, &setup.fs, identity, new, &over),
+            Some(over) => replace_account_record(&locks, &setup.fs, identity, new, &over, slots.as_deref()),
         });
         written
             .await
@@ -420,13 +421,14 @@ fn add_account_record(locks: &ServiceLocks, fs: &impl StoreFs, identity: Arc<Vau
 }
 
 /// Replaces the account record `over` names with the login's, once [`over_checked`] passes on the vault the write goes
-/// through.
+/// through. An abandoned grant takes the newest refresh token, from the old record's slot in `slots` if it has one there.
 fn replace_account_record(
     locks: &ServiceLocks,
     fs: &impl StoreFs,
     identity: Arc<VaultIdentity>,
     new: NewAccount,
     over: &Over,
+    slots: Option<&TokenSlots>,
 ) -> AccountWritten {
     let mut vault = match open_vault(&locks.state, fs, identity) {
         Ok((vault, _)) => vault,
@@ -439,7 +441,7 @@ fn replace_account_record(
     // Only another account or client leaves the old grant held by no record
     // ([oauth.md § Login](../../../../../design/oauth.md#login) step 7).
     let abandoned = (outcome == LoginOutcome::AccountChanged)
-        .then(|| held_grant(&vault, &new.name))
+        .then(|| held_grant(&vault, &new.name, slots))
         .flatten();
     let NewAccount {
         name, account, origins, ..

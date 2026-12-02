@@ -29,7 +29,7 @@ use iron_vault::serving_snapshot::Admission;
 use iron_vault::upstream::client::UpstreamClient;
 use iron_vault_kinds::{CredentialMaterial, OAuthClient, PkceVerifier, ProviderError, RefreshMarker};
 use iron_vault_policy::{CredentialName, Port, ProviderDefinition};
-use iron_vault_store::{CredentialRecord, PermittedOrigins, RecordId, StateFileName};
+use iron_vault_store::{CredentialRecord, PermittedOrigins, RecordId, StateFileName, StoreFs};
 use secrecy::{ExposeSecret, SecretString};
 use tokio::io::AsyncReadExt;
 use tokio::net::UnixStream;
@@ -184,13 +184,17 @@ pub(super) fn name(text: &str) -> CredentialName {
 
 /// Enrolls the OAuth client record `client` sealing `definition`, as `add --kind oauth-client` would, with [`CLIENT_ID`]
 /// and [`CLIENT_SECRET`].
-pub(super) async fn enroll(service: &Arc<ServiceContext>, client: &str, definition: &str) -> RecordId {
+pub(super) async fn enroll<F: StoreFs + Send + Sync + 'static>(
+    service: &Arc<ServiceContext<F>>,
+    client: &str,
+    definition: &str,
+) -> RecordId {
     enroll_as(service, client, definition, (CLIENT_ID, CLIENT_SECRET)).await
 }
 
 /// Enrolls `client` as [`enroll`] does, with the client ID `id` and the client secret `secret`.
-pub(super) async fn enroll_as(
-    service: &Arc<ServiceContext>,
+pub(super) async fn enroll_as<F: StoreFs + Send + Sync + 'static>(
+    service: &Arc<ServiceContext<F>>,
     client: &str,
     definition: &str,
     (id, secret): (&str, &'static str),
@@ -272,19 +276,29 @@ impl LoggedIn {
 
 /// Runs `request` against `service`, its provider requests going to `provider`, answering the paste prompt with
 /// `paste` of the consent URL, or not at all.
-pub(super) async fn run(service: &Arc<ServiceContext>, provider: &Provider, request: AdminRequest, paste: Option<Paste>) -> LoggedIn {
+pub(super) async fn run<F: StoreFs + Send + Sync + 'static>(
+    service: &Arc<ServiceContext<F>>,
+    provider: &Provider,
+    request: AdminRequest,
+    paste: Option<Paste>,
+) -> LoggedIn {
     run_within(service, provider, request, paste, None, Limits::default(), ready(())).await
 }
 
 /// Runs `request` as [`run`] does with the consented address pasted, answering an owner presence prompt with
 /// `passphrase`.
-pub(super) async fn run_present(service: &Arc<ServiceContext>, provider: &Provider, request: AdminRequest, passphrase: &str) -> LoggedIn {
+pub(super) async fn run_present<F: StoreFs + Send + Sync + 'static>(
+    service: &Arc<ServiceContext<F>>,
+    provider: &Provider,
+    request: AdminRequest,
+    passphrase: &str,
+) -> LoggedIn {
     run_held(service, provider, request, passphrase, ready(())).await
 }
 
 /// Runs `request` as [`run_present`] does, holding it at the paste prompt until `meanwhile` has ended.
-pub(super) async fn run_held(
-    service: &Arc<ServiceContext>,
+pub(super) async fn run_held<F: StoreFs + Send + Sync + 'static>(
+    service: &Arc<ServiceContext<F>>,
     provider: &Provider,
     request: AdminRequest,
     passphrase: &str,
@@ -294,8 +308,8 @@ pub(super) async fn run_held(
     run_within(service, provider, request, Some(consented), Some(passphrase), limits, meanwhile).await
 }
 
-async fn run_within(
-    service: &Arc<ServiceContext>,
+async fn run_within<F: StoreFs + Send + Sync + 'static>(
+    service: &Arc<ServiceContext<F>>,
     provider: &Provider,
     request: AdminRequest,
     paste: Option<Paste>,

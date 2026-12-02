@@ -488,6 +488,12 @@ impl SnapshotHolder {
         }
     }
 
+    /// Returns this epoch's token slots, or `None` when the epoch has none, as after a lock. A vault change reads an
+    /// abandoned grant's newest refresh token from them ([`TokenSlots::refresh_token`]).
+    pub fn token_slots(&self) -> Option<Arc<TokenSlots>> {
+        self.current.read().unwrap_or_else(PoisonError::into_inner).slots.clone()
+    }
+
     fn serve_in_epoch(&self, snapshot: ServingSnapshot, writer: Option<Arc<dyn AccountWriter>>) {
         let mut current = self.current.write().unwrap_or_else(PoisonError::into_inner);
         let mut snapshot = current.adopt(snapshot, writer);
