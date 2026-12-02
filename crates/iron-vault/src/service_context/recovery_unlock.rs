@@ -36,7 +36,7 @@ use super::recipients::step_failure_kind;
 use super::recovery::record_check;
 use super::reminder::{ReminderSchedule, SharedSchedule, with_schedule};
 use super::{Inner, ServiceContext, ServiceLocks, UnlockRefusal, log_foreign_files, owner_lock, refuse_unlock};
-use crate::attempt_limit::{AttemptLimiter, AttemptsCoolingDown};
+use crate::attempt_limit::AttemptsCoolingDown;
 use crate::audit::AuditEvent;
 use crate::audit::recipient::{Added, ChangeRecovered, InventoryDamaged, Removed};
 use crate::audit::vault::{RecoveryUnlockFailed, RecoveryUnlockRefused, RecoveryUnlocked as RecoveryUnlockEvent};
@@ -224,7 +224,7 @@ impl<F: StoreFs + Send + Sync + 'static> ServiceContext<F> {
 
     /// Returns the recovery key attempt limiter, so a test can see that a wrong key does not touch the other one.
     #[cfg(any(test, feature = "test-support"))]
-    pub async fn recovery_attempt_limiter(&self) -> tokio::sync::MappedMutexGuard<'_, AttemptLimiter> {
+    pub async fn recovery_attempt_limiter(&self) -> tokio::sync::MappedMutexGuard<'_, crate::attempt_limit::AttemptLimiter> {
         tokio::sync::MutexGuard::map(self.inner.lock().await, |inner| &mut inner.recovery_attempts)
     }
 }
