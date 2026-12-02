@@ -87,7 +87,7 @@ fn warnings(independence: Option<&str>, recovery: &RecoveryStatus) -> Vec<String
         independence.map(|part| format!("the vault no longer meets the independence rule ({part}); fix that before you clear any TPM"));
     let unverified = (!recovery.verified()).then(|| {
         let state = match recovery {
-            RecoveryStatus::Checked { .. } => "overdue",
+            RecoveryStatus::Checked { .. } => "is overdue",
             RecoveryStatus::NeverChecked { .. } => "has never run",
             RecoveryStatus::Unknown { .. } => "is not on record",
         };
