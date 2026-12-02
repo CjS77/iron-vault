@@ -263,11 +263,12 @@ which carries no arguments, in order:
    withdrawal and step 5's write of `reset.unfinished` then cannot let a host-unlock restart reopen the unchanged
    vault. A failed write is logged at WARN with the error kind only and the reset goes on: step 6 removes the file
    either way, so a finished reset leaves none.
-5. **Begin.** The service records `vault.reset-confirmed`, then writes `reset.unfinished` with `durable_replace`.
-   That write is the commit point. A failed write ends with `reset-failed`, naming the step `begin`; a failed log
-   write stops the service, as every failed audit write does. Either way the service is Locked and no file has been
-   removed. A write that fails before its rename leaves the directories as they were. One whose rename lands but whose
-   state directory fsync fails leaves `reset.unfinished` visible over the unchanged vault, which then reads Unfinished
+5. **Begin.** The service records `vault.reset-confirmed`, then fsyncs the config directory and then the state
+   directory ([why](#running-reset-again)), then writes `reset.unfinished` with `durable_replace`. That write is the
+   commit point. A failed fsync or write ends with `reset-failed`, naming the step `begin`; a failed log write stops
+   the service, as every failed audit write does. Either way the service is Locked and no file has been removed. A
+   failed fsync, or a write that fails before its rename, leaves the directories as they were. One whose rename lands
+   but whose state directory fsync fails leaves `reset.unfinished` visible over the unchanged vault, which then reads Unfinished
    reset, refused by every command but `reset`, until the next `reset` finishes it; this fails closed.
 6. **Discard.** With the mutex already released and the service-wide lock still held, it runs the
    [removal order](#removal-order), in one blocking call that also does the step 5 write, and ends with `reset-failed`, naming the step and file, on the first failure.
@@ -345,7 +346,8 @@ Under the service-wide lock, after `reset.unfinished` is durable:
    before configs, as in `init`'s [discard](vault-initialization.md#discarding-an-unfinished-initialization).
 4. **`reset.unfinished`**, at [step 7](#the-exchange).
 
-Each removal tolerates a file that is already gone, so a rerun after a crash resumes wherever the last run stopped.
+Each removal tolerates a file that is already gone, so a rerun after a crash resumes wherever the last run stopped;
+step 5's fsyncs make what the last run unlinked durable first ([Running reset again](#running-reset-again)).
 A file that cannot be removed (a permission change, an I/O error) stops the run with `reset-failed`;
 `reset.unfinished` stays, and the next reset resumes. Reset never follows a symlink or descends into a directory: a
 store-owned name that is not a regular file stops the run with `reset-failed`, naming it, for the administrator to
@@ -368,6 +370,21 @@ vault, which starts at zero ([decision 3](#owner-decisions)). No old approval ca
 payload names the old vault ID and its signature is the old approver key's, and the new vault has a new ID and a new
 approver.
 
+### Running reset again
+
+A rerun skips a file an earlier run unlinked, and that run may have stopped because the directory fsync after the
+unlink failed. Nothing in the rerun then fsyncs that directory, so without more the unlink could be lost in a power
+loss after the rerun removes `reset.unfinished`: `config.toml` or its signature would come back beside no vault file,
+and the directories would read Unrecognized rather than Uninitialized. So every run, at step 5, fsyncs the config
+directory and then the state directory before it writes `reset.unfinished`, the same fsyncs `init` and `import` make
+before they change anything ([vault-initialization.md](vault-initialization.md#running-the-command-again)). A run that
+finishes has made each earlier unlink durable before step 7.
+
+A failed fsync stops the run with `reset-failed` at `begin`. Nothing was changed, so the message says to try again
+later; nothing retries it. An interrupted reset keeps `reset.unfinished` and still reads Unfinished reset, and a first
+reset leaves the vault as it was. The fsyncs must succeed before the run goes on, but their success does not prove
+that the earlier unlink reached the disk: after a failed writeback, Linux can report a later fsync as a success.
+
 ## Crash table
 
 What each command does after a crash, or any failure, in each step. A crash inside a step leaves the state of the row
@@ -382,9 +399,9 @@ before it or of its own row, because each durable write or remove is whole or ab
 | `finish`: `reset.unfinished` removed | Uninitialized, or Unrecognized with a foreign file | Locked | `unlock-failed`: not initialized | `nothing-to-reset` | proceeds, or refuses naming the foreign file |
 
 A failure without a crash (`reset-failed`) leaves the same row with the service still running and Locked. A failure at
-`begin` leaves the `none` row, unless the rename of `reset.unfinished` landed and only the state directory's fsync
-failed: then the file is visible and the `begin` row applies, Unfinished reset over the unchanged vault, until the next
-`reset` finishes it.
+`begin` leaves the row the reset started from: for a first reset the `none` row, unless the rename of
+`reset.unfinished` landed and only the state directory's fsync failed: then the file is visible and the `begin` row
+applies, Unfinished reset over the unchanged vault, until the next `reset` finishes it.
 
 ## Result
 
@@ -401,7 +418,7 @@ codes 45 to 48).
 | `declined` (existing) | the confirmation does not match, at step 3; or at step 4 a vault file is there but the initialization state changed, the vault ID in the manifest changed, or an ID that could not be read at step 1 is known |
 | `nothing-to-reset` (new) | no vault file is there, at step 1 or step 4; the message says what to run next |
 | `reset-failed` (new) | at step 1 or step 4, the directories could not be read, or the vault ID could not be read and the path [cannot stand in for it](#when-the-vault-id-cannot-be-read), or at step 1 the state directory's path is not UTF-8: nothing was removed |
-| | from step 5 on, the discard's checks, writing `reset.unfinished` or a removal failed; the message gives the cause, which names the file when it is about one, and says whether the vault is unchanged (`begin`) or the next reset resumes (every later step) |
+| | from step 5 on, the discard's checks, the fsync of either directory before `reset.unfinished` is written, writing it, or a removal failed; the message gives the cause, which names the file when it is about one, and says whether the vault is unchanged (`begin`) or the next reset resumes (every later step) |
 | | the task ended without a result; the message says the next reset resumes |
 
 The CLI's own refusal when there is no terminal is not a service error: it is reported on stderr with exit code 3, and

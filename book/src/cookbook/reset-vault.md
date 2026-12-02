@@ -109,8 +109,8 @@ iron-vault list
 - **`nothing-to-reset`.** No vault file is there. Run `iron-vault init`, or move the file the message names aside.
 - **`declined`.** What you typed did not match, or the vault changed while the summary was on screen. Nothing was removed;
   run `reset` again.
-- **`reset-failed`.** A file could not be read or removed. Fix the cause the message names and run `iron-vault reset`
-  again. If `status` shows `reset unfinished`, some files may already be gone, and `unlock` and `init` refuse until
+- **`reset-failed`.** A file could not be read or removed, or a directory could not be synced. Fix the cause the
+  message names, or for a sync wait a while, and run `iron-vault reset` again. If `status` shows `reset unfinished`, some files may already be gone, and `unlock` and `init` refuse until
   `reset` finishes.
 - **`reset-failed`: `cannot read the vault ID from the manifest`.** Nothing was removed. For a permission or storage
   error, fix it and run `reset` again. If `manifest.age` is not a regular file, look at what is there and move it
