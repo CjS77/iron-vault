@@ -59,7 +59,7 @@ Every frame is a 7-byte header followed by its body. Integers are big-endian.
 
 | Offset | Size | Field | Value |
 |---|---|---|---|
-| 0 | 2 | protocol version | `u16`, `1` |
+| 0 | 2 | protocol version | `u16`, `2` |
 | 2 | 1 | frame kind | `u8`, see below |
 | 3 | 4 | body length | `u32`, at most 65 536 |
 | 7 | body length | body | depends on the frame kind |
@@ -1237,24 +1237,43 @@ share ([migration-authorization.md](migration-authorization.md#error-codes)). Co
 
 ## Versions
 
-This document specifies protocol version 1, the only version the codec reads or writes. A frame of any other version
-is refused before its kind or length is read. Version 1 has not been released, so the notice frame, the reveal frame,
-byte values, `config approve` (command 2), `caller-token` (command 3), `unlock` (command 4), `lock` (command 5),
-`status` (command 6), `init` (command 7), `add` (command 8), `list` (command 9), `replace` (command 10), `rm`
-(command 11), `recovery check` (command 12), `recipient list` (command 13), `recipient add` (command 14),
-`recipient remove` (command 15), `approver list` (command 16), `approver add` (command 17), `approver remove` (command 18), `status` tags 13 to 20,
-the prompt's `switchable` tag 3, the switch frame (kind 8), error codes 7 to 39, error codes 40 to 44, the bundle data
-frame (kind 9), `export` (command 19), `import` (command 20), `forget-machine` (command 22), `login` (command 23), `recovery unlock` (command 24), error codes 45 to 48 and error codes 53
-to 62 join it rather than starting
-version 2.
-That is a default for the owner to confirm
-([open question 11](config-approval.md#open-questions)).
+This document specifies protocol version 2, the only version the codec reads or writes. A frame of any other version,
+version 1 included, is refused before its kind or length is read. The CLI and the service are one binary, so neither
+reads an older version: the owner runs the same release of both.
+
+**Version 1** is what the released alphas speak, from 0.2.0-alpha (tag `v0.2-alpha`, the first release) to
+0.6.0-alpha (tag `v0.6.0-alpha`, the last tagged release). Commands, tags and error codes joined version 1 between
+those releases without a version change, so their version 1 frames differ, and a CLI and a service from two of them
+can fail on a frame one side does not know instead of reporting a version mismatch.
+
+**Version 2** is version 1 as 0.6.0-alpha speaks it, with what joined after that release:
+
+- `add` (command 8): kind `3`, oauth_client, and tag 5, the provider definition, which every `add` request carries,
+  empty for kinds `1` and `2`;
+- `login` (command 23), its result, and error codes 53 to 62;
+- `recovery unlock` (command 24) and its result;
+- credential standings `4` to `9`, in `status`'s credential list and in `list`, and `list`'s kinds `3` and `4` with
+  their client and account details;
+- `status` tag 20, the open listener list;
+- the retirement of `status` tag 8's value `3`, memory protection unsupported.
+
+The workspace version was raised to 0.7.0-alpha on 2026-11-25, and the changelog has an entry for that release, but
+the repository has no tag for it, so this document cannot say whether 0.7.0-alpha was released, or from which commit.
+`recovery unlock`, `status` tag 20 and the retired value came after that version change; the other items came before
+it.
+
+**When the version changes.** A change to the wire format after a release raises the version once, before the next
+release. Changes between two releases join the unreleased version. So every change to the wire format until the next
+release joins version 2, and the first one after that release starts version 3. A change to the wire format is any
+frame kind, command, tag, value or error code that is added, removed or given another encoding or meaning. The owner
+decided to raise the version on 2026-12-02, superseding
+[config-approval.md open question 11](config-approval.md#open-questions).
 
 Only the service sends responses, so the version rule is asymmetric:
 
 - **The service** answers a frame with an unsupported version with one `unsupported-version` error response, encoded
-  at its own version, and closes. A newer CLI can still read the header of that response and tell the owner which
-  version the service speaks.
+  at its own version, and closes. A CLI of another version, older or newer, reads the header of that response first
+  and tells the owner which version the service speaks.
 - **The CLI** that receives a frame with an unsupported version reports the mismatch, naming both versions, and
   closes.
 

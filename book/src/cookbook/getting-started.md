@@ -54,7 +54,7 @@ iron-vault status
 ```
 
 ```text
-the service is running: development profile, admin protocol version 1
+the service is running: development profile, admin protocol version 2
 service: locked
 profile: development — no isolation from malware running as alice
 vault: not initialized (run iron-vault init)

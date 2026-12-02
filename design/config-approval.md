@@ -724,9 +724,10 @@ open, and takes its default until the owner decides.
     Unavailable, or for the first approval, the summary diffs against the empty config, says "no active config" and
     lists everything as added. An Unavailable service still has a committed approval, so the alternative diffs against
     the committed config, whose bytes are then read from `config.toml` if they verify.
-11. **The notice frame in protocol version 1.** *Decided: default accepted (2026-11-09).* *Default:* the notice frame,
-    byte values, `config approve` and error codes 7 to 12 join version 1 without a version bump, because version 1 has
-    not been released.
+11. **The notice frame in protocol version 1.** *Superseded (owner, 2026-12-02)* by raising the admin protocol to
+    version 2, since version 1 has shipped in the alphas ([admin-protocol.md](admin-protocol.md#versions)). The decision
+    of 2026-11-09 was the default: the notice frame, byte values, `config approve` and error codes 7 to 12 join version 1
+    without a version bump, because version 1 had not been released.
 12. **Where the CLI reads the config.** *Decided: default accepted (2026-11-09).* *Default:* `config approve <file>`
     only. stdin is not accepted, because when stdin is not a terminal it carries the answers to the prompts. K-128's
     spec read stdin when no file is given; K-128 followed this default instead.

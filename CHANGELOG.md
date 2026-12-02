@@ -15,6 +15,10 @@ Linux package carries the same version with `~` before the pre-release tag (`0.7
   approved it.** After the upgrade, the service is Unavailable (`policy invalid`) once the vault opens, and serves no
   route until you approve a corrected config. Then check `status` for a listener that didn't open; see the
   [repair steps](book/src/reference/configuration.md#an-approved-config-with-a-shared-endpoint).
+- **The admin protocol is version 2.** A CLI and a service from different releases now refuse to talk to each other,
+  and the CLI says that their versions differ, instead of failing on `status` or another changed command with a
+  malformed frame. Install the same release of both; in a protected install both are `/usr/bin/iron-vault`, so restart
+  the service after an upgrade if it still runs the old binary.
 
 ### Added
 

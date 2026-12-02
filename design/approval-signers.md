@@ -462,9 +462,9 @@ ID that is not 16 bytes, is a malformed frame. A label that breaks its rule, or 
 approver count as `u8`. `approver remove`'s result is tag 2, the approver count as `u8`.
 
 The [prompt frame](admin-protocol.md#prompt-kind-2) gains tag 3, `switchable`, a flag, on every prompt. Frame kind
-`8`, the **switch frame**, is sent by the CLI and has an empty body ([Switching](#switching)). Version 1 has not been
-released, so these join it, as the notice frame did
-([config-approval.md open question 11](config-approval.md#open-questions)).
+`8`, the **switch frame**, is sent by the CLI and has an empty body ([Switching](#switching)). These joined protocol
+version 1 without a version change, as the notice frame did, and first shipped in 0.4.0-alpha; version 2 keeps them
+([admin-protocol.md](admin-protocol.md#versions)).
 
 ### Error codes
 
